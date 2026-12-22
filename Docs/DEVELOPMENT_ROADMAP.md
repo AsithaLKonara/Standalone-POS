@@ -13,9 +13,9 @@ Execution discipline: **one task at a time** — design completely (requirement,
 
 ## Milestone 2 — Product Management (P0)
 
-- [ ] **2.1** Categories & Units repositories and services
-- [ ] **2.2** Product CRUD + multiple barcodes + SKU/barcode uniqueness validation + soft delete
-- [ ] **2.3** Indexed product search & pagination (verified for large catalogs)
+- [x] **2.1** Categories & Units repositories and services
+- [x] **2.2** Product CRUD + multiple barcodes + SKU/barcode uniqueness validation + soft delete
+- [x] **2.3** Indexed product search & pagination (verified for large catalogs)
 - [ ] **2.4** Products WinForms screen
 
 ## Milestone 3 — POS & Checkout (P0 — Core Release Blocker)
