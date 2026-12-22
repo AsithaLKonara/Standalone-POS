@@ -1,4 +1,4 @@
-﻿# XONIT Retail POS — Self-contained win-x64 publish script
+# XONIT Retail POS — Self-contained win-x64 publish script
 # Run on Windows (or macOS/Linux with .NET 8/10 SDK) before building the Inno Setup installer.
 param(
     [string]$Configuration = "Release",

@@ -24,22 +24,18 @@ public sealed class LoginForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(420, 320);
+        ClientSize = new Size(440, 360);
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        var card = new Panel
-        {
-            BackColor = XonitTheme.Surface,
-            Location = new Point(24, 24),
-            Size = new Size(372, 272),
-            BorderStyle = BorderStyle.FixedSingle
-        };
+        var card = XonitTheme.CreateCard(new Padding(24));
+        card.Location = new Point(24, 24);
+        card.Size = new Size(392, 312);
 
         var title = new Label
         {
             Text = "XONIT Retail POS",
-            Font = XonitTheme.HeadingFont,
+            Font = XonitTheme.TitleFont,
             ForeColor = XonitTheme.DarkNavy,
             Location = new Point(24, 22),
             AutoSize = true
@@ -50,35 +46,44 @@ public sealed class LoginForm : Form
             Text = "Offline-first supermarket checkout",
             Font = XonitTheme.SmallFont,
             ForeColor = XonitTheme.TextSecondary,
-            Location = new Point(24, 52),
+            Location = new Point(24, 54),
             AutoSize = true
         };
 
-        _usernameBox = new TextBox { Location = new Point(24, 104), Size = new Size(324, 26), Text = "admin" };
-        _passwordBox = new TextBox { Location = new Point(24, 158), Size = new Size(324, 26), UseSystemPasswordChar = true };
+        _usernameBox = new TextBox { Location = new Point(24, 108), Size = new Size(344, 28), Text = "admin", Font = XonitTheme.BodyFont };
+        _passwordBox = new TextBox { Location = new Point(24, 162), Size = new Size(344, 28), UseSystemPasswordChar = true, Font = XonitTheme.BodyFont };
 
         _errorLabel = new Label
         {
             ForeColor = XonitTheme.Danger,
             Font = XonitTheme.SmallFont,
-            Location = new Point(24, 190),
-            Size = new Size(324, 20)
+            Location = new Point(24, 196),
+            Size = new Size(344, 20)
         };
 
-        _loginButton = XonitTheme.CreatePrimaryButton("Sign In");
-        _loginButton.Location = new Point(24, 214);
-        _loginButton.Size = new Size(324, 38);
+        _loginButton = XonitTheme.CreatePrimaryButton("Sign In", 40);
+        _loginButton.Location = new Point(24, 220);
+        _loginButton.Size = new Size(344, 40);
         _loginButton.Click += async (_, _) => await SignInAsync();
+
+        var recoverLink = new LinkLabel
+        {
+            Text = "Forgot password? Use recovery code",
+            Location = new Point(24, 272),
+            AutoSize = true,
+            LinkColor = XonitTheme.Primary,
+            Font = XonitTheme.SmallFont
+        };
+        recoverLink.LinkClicked += async (_, _) => await OpenRecoveryDialogAsync();
 
         card.Controls.AddRange(new Control[]
         {
             title, subtitle,
-            new Label { Text = "Username", Location = new Point(24, 84), AutoSize = true, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextPrimary },
-            _usernameBox,
-            new Label { Text = "Password", Location = new Point(24, 138), AutoSize = true, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextPrimary },
-            _passwordBox,
+            XonitTheme.CreateFieldLabel("USERNAME", 24, 88), _usernameBox,
+            XonitTheme.CreateFieldLabel("PASSWORD", 24, 142), _passwordBox,
             _errorLabel,
-            _loginButton
+            _loginButton,
+            recoverLink
         });
 
         Controls.Add(card);
@@ -105,5 +110,40 @@ public sealed class LoginForm : Form
         {
             _loginButton.Enabled = true;
         }
+    }
+
+    private async Task OpenRecoveryDialogAsync()
+    {
+        using var dlg = XonitTheme.CreateModalDialog("Reset Password with Recovery Code", 400, 270);
+        var userBox = new TextBox { Location = new Point(20, 42), Width = 356, Text = _usernameBox.Text };
+        var codeBox = new TextBox { Location = new Point(20, 96), Width = 356, PlaceholderText = "XXXX-XXXX-XXXX-XXXX" };
+        var newPassBox = new TextBox { Location = new Point(20, 150), Width = 356, UseSystemPasswordChar = true };
+        var resetBtn = XonitTheme.CreatePrimaryButton("Reset Password", 38);
+        resetBtn.Location = new Point(20, 198);
+        resetBtn.Width = 356;
+        resetBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                await _auth.ResetPasswordWithRecoveryCodeAsync(userBox.Text, codeBox.Text, newPassBox.Text);
+                MessageBox.Show("Password reset successfully. You can now sign in.", "Password Reset", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Recovery Failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+
+        dlg.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("USERNAME", 20, 22), userBox,
+            XonitTheme.CreateFieldLabel("RECOVERY CODE", 20, 76), codeBox,
+            XonitTheme.CreateFieldLabel("NEW PASSWORD (MIN 6 CHARS)", 20, 130), newPassBox,
+            resetBtn
+        });
+        dlg.ShowDialog(this);
+        await Task.CompletedTask;
     }
 }

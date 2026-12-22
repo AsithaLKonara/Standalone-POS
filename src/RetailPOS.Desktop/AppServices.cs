@@ -2,6 +2,7 @@ using RetailPOS.Application.Services;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Backup;
 using RetailPOS.Infrastructure.Database;
+using RetailPOS.Infrastructure.Hardware;
 using RetailPOS.Infrastructure.Logging;
 using RetailPOS.Infrastructure.Repositories;
 using RetailPOS.Infrastructure.Security;
@@ -63,6 +64,21 @@ public sealed class AppServices : IDisposable
         var runner = new DatabaseMigrationRunner(ConnectionFactory);
         var applied = await runner.MigrateAsync(cancellationToken).ConfigureAwait(false);
         Logger.Information("Database initialized at {DbPath}. Applied {Count} migration(s).", Paths.DatabasePath, applied);
+    }
+
+    public async Task<IReceiptPrinter?> CreateReceiptPrinterAsync(CancellationToken cancellationToken = default)
+    {
+        var target = await Settings.GetValueAsync("printer.target", cancellationToken).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(target) ? null : new EscPosReceiptPrinter(target.Trim());
+    }
+
+    public async Task<string> GetOrCreateInstallationIdAsync(CancellationToken cancellationToken = default)
+    {
+        var existing = await Settings.GetValueAsync("license.installation_id", cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(existing)) return existing;
+        var generated = $"XONIT-{Guid.NewGuid():N}"[..16].ToUpperInvariant();
+        await Settings.SetValueAsync("license.installation_id", generated, cancellationToken).ConfigureAwait(false);
+        return generated;
     }
 
     public void Dispose()
