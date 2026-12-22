@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(PosDesktopTargetFramework)</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <RootNamespace>RetailPOS.Desktop</RootNamespace>
+    <AssemblyName>XONIT.RetailPOS</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RetailPOS.Core\RetailPOS.Core.csproj" />
+    <ProjectReference Include="..\RetailPOS.Application\RetailPOS.Application.csproj" />
+    <ProjectReference Include="..\RetailPOS.Infrastructure\RetailPOS.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

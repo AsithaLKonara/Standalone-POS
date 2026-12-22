@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <!-- Single place to bump to net10.0 when building on .NET 10 SDK -->
+    <PosTargetFramework>net8.0</PosTargetFramework>
+    <PosDesktopTargetFramework>net8.0-windows</PosDesktopTargetFramework>
+  </PropertyGroup>
+</Project>
