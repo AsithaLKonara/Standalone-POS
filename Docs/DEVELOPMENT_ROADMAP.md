@@ -5,7 +5,7 @@ Execution discipline: **one task at a time** — design completely (requirement,
 ## Milestone 1 — Foundation (P0)
 
 - [x] **1.1** Initialize repository, core docs, `.gitignore`, and .NET solution structure (`Core`, `Application`, `Infrastructure`, `Desktop`, `Updater`, `Tests`)
-- [ ] **1.2** Core domain entities, enums, exceptions, money/quantity value helpers, and repository/hardware interfaces
+- [x] **1.2** Core domain entities, enums, exceptions, money/quantity value helpers, and repository/hardware interfaces
 - [ ] **1.3** SQLite connection factory (WAL, foreign keys, busy timeout), app data paths, and version-controlled migration runner with initial schema (`001_initial_schema.sql`)
 - [ ] **1.4** Security service (PBKDF2 password hashing, recovery codes, failed login throttling) and `UserRepository` / `AuthService`
 - [ ] **1.5** Logging setup (Serilog), `AppSettings` repository, and `AuditLog` repository

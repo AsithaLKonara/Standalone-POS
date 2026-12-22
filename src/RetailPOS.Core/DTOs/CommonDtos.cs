@@ -1,0 +1,64 @@
+using RetailPOS.Core.Enums;
+
+namespace RetailPOS.Core.DTOs;
+
+public sealed record PagedResult<T>(
+    IReadOnlyList<T> Items,
+    int TotalCount,
+    int Page,
+    int PageSize)
+{
+    public int TotalPages => PageSize <= 0 ? 0 : (int)Math.Ceiling((double)TotalCount / PageSize);
+}
+
+public sealed class ProductSearchQuery
+{
+    public string? SearchText { get; set; }
+    public long? CategoryId { get; set; }
+    public bool IncludeInactive { get; set; }
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = 50;
+}
+
+public sealed class Receipt
+{
+    public string StoreName { get; set; } = "XONIT Retail Store";
+    public string? StoreAddress { get; set; }
+    public string? StorePhone { get; set; }
+    public string ReceiptNumber { get; set; } = string.Empty;
+    public string TerminalId { get; set; } = "TERM-01";
+    public string CashierName { get; set; } = string.Empty;
+    public DateTime SaleTimeLocal { get; set; }
+    public PaperWidth PaperWidth { get; set; } = PaperWidth.Mm80;
+    public List<ReceiptLineItem> Lines { get; set; } = new();
+    public long SubtotalMinor { get; set; }
+    public long TotalDiscountMinor { get; set; }
+    public long TotalMinor { get; set; }
+    public long PaidMinor { get; set; }
+    public long ChangeMinor { get; set; }
+    public List<ReceiptPaymentLine> Payments { get; set; } = new();
+    public string FooterMessage { get; set; } = "Thank you for shopping with us!";
+    public bool IsReprint { get; set; }
+}
+
+public sealed record ReceiptLineItem(
+    string ProductName,
+    long QuantityMilli,
+    string UnitCode,
+    long UnitPriceMinor,
+    long DiscountMinor,
+    long LineTotalMinor);
+
+public sealed record ReceiptPaymentLine(PaymentMethod Method, long AmountMinor, string? Reference);
+
+public sealed record DashboardKpis(
+    string BusinessDateLocal,
+    long RevenueMinor,
+    int TransactionCount,
+    long GrossProfitMinor,
+    long TotalDiscountsMinor,
+    long ReturnsMinor,
+    int LowStockCount,
+    int ExpiredBatchCount,
+    int CriticalExpiryCount,
+    int WarningExpiryCount);
