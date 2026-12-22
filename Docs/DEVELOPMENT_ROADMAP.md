@@ -8,7 +8,7 @@ Execution discipline: **one task at a time** — design completely (requirement,
 - [x] **1.2** Core domain entities, enums, exceptions, money/quantity value helpers, and repository/hardware interfaces
 - [x] **1.3** SQLite connection factory (WAL, foreign keys, busy timeout), app data paths, and version-controlled migration runner with initial schema (`001_initial_schema.sql`)
 - [x] **1.4** Security service (PBKDF2 password hashing, recovery codes, failed login throttling) and `UserRepository` / `AuthService`
-- [ ] **1.5** Logging setup (Serilog), `AppSettings` repository, and `AuditLog` repository
+- [x] **1.5** Logging setup (Serilog), `AppSettings` repository, and `AuditLog` repository
 - [ ] **1.6** WinForms shell (`RetailPOS.Desktop`): XONIT light theme, login form, first-run admin setup, main navigation shell
 
 ## Milestone 2 — Product Management (P0)
