@@ -20,10 +20,10 @@ Execution discipline: **one task at a time** — design completely (requirement,
 
 ## Milestone 3 — POS & Checkout (P0 — Core Release Blocker)
 
-- [ ] **3.1** Barcode scanner input handler & cart state service (add/remove/qty/discounts/recovery)
-- [ ] **3.2** Atomic checkout service & `SalesRepository` (cash, card, split, change, idempotency key, snapshots)
-- [ ] **3.3** Held carts (hold/resume) and unfinished cart recovery
-- [ ] **3.4** Receipt model, ESC/POS formatter (58mm/80mm), and receipt reprint lookup
+- [x] **3.1** Barcode scanner input handler & cart state service (add/remove/qty/discounts/recovery)
+- [x] **3.2** Atomic checkout service & `SalesRepository` (cash, card, split, change, idempotency key, snapshots)
+- [x] **3.3** Held carts (hold/resume) and unfinished cart recovery
+- [x] **3.4** Receipt model, ESC/POS formatter (58mm/80mm), and receipt reprint lookup
 - [ ] **3.5** POS WinForms screen with F1–F12 / Esc keyboard workflow
 
 ## Milestone 4 — Inventory & Batches (P0)
@@ -31,7 +31,7 @@ Execution discipline: **one task at a time** — design completely (requirement,
 - [x] **4.1** Suppliers, Purchases, `StockBatches`, and `StockMovements` repositories
 - [x] **4.2** FEFO batch allocation engine (with oldest-received fallback and expired/blocked exclusion)
 - [x] **4.3** Expiry status calculator & alerts (Expired / Critical / Warning / Upcoming / Normal) + loss recording
-- [ ] **4.4** Customer returns & supplier returns workflows
+- [x] **4.4** Customer returns & supplier returns workflows
 - [ ] **4.5** Inventory & Restocking WinForms screens
 
 ## Milestone 5 — Reports & Analytics (P0)
