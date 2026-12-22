@@ -36,8 +36,8 @@ Execution discipline: **one task at a time** — design completely (requirement,
 
 ## Milestone 5 — Reports & Analytics (P0)
 
-- [ ] **5.1** Canonical `ReportRepository` & `ReportService` (dashboard KPIs, gross profit from actual batch COGS)
-- [ ] **5.2** All 9 reports (Sales, Product Sales, Profit, Payment, Inventory, Expiry, Stock Movement, Returns, Loss)
+- [x] **5.1** Canonical `ReportRepository` & `ReportService` (dashboard KPIs, gross profit from actual batch COGS)
+- [x] **5.2** All 9 reports (Sales, Product Sales, Profit, Payment, Inventory, Expiry, Stock Movement, Returns, Loss)
 - [ ] **5.3** Reports & Dashboard WinForms screens
 
 ## Milestone 6 — Hardware Integration
