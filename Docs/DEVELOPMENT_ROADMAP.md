@@ -42,9 +42,9 @@ Execution discipline: **one task at a time** — design completely (requirement,
 
 ## Milestone 6 — Hardware Integration
 
-- [ ] **6.1** Thermal printer adapter (ESC/POS + Windows driver, test print, 58mm/80mm)
-- [ ] **6.2** Weighing scale adapter (RS232/serial protocol + manual fallback)
-- [ ] **6.3** Pole/customer display adapter (serial/VFD)
+- [x] **6.1** Thermal printer adapter (ESC/POS + Windows driver, test print, 58mm/80mm)
+- [x] **6.2** Weighing scale adapter (RS232/serial protocol + manual fallback)
+- [x] **6.3** Pole/customer display adapter (serial/VFD)
 - [ ] **6.4** Settings WinForms screen (printer, scale, display, backup)
 
 ## Milestone 7 — Commercial Features
