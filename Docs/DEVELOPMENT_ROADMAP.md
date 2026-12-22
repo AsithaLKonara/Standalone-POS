@@ -28,9 +28,9 @@ Execution discipline: **one task at a time** — design completely (requirement,
 
 ## Milestone 4 — Inventory & Batches (P0)
 
-- [ ] **4.1** Suppliers, Purchases, `StockBatches`, and `StockMovements` repositories
-- [ ] **4.2** FEFO batch allocation engine (with oldest-received fallback and expired/blocked exclusion)
-- [ ] **4.3** Expiry status calculator & alerts (Expired / Critical / Warning / Upcoming / Normal) + loss recording
+- [x] **4.1** Suppliers, Purchases, `StockBatches`, and `StockMovements` repositories
+- [x] **4.2** FEFO batch allocation engine (with oldest-received fallback and expired/blocked exclusion)
+- [x] **4.3** Expiry status calculator & alerts (Expired / Critical / Warning / Upcoming / Normal) + loss recording
 - [ ] **4.4** Customer returns & supplier returns workflows
 - [ ] **4.5** Inventory & Restocking WinForms screens
 
