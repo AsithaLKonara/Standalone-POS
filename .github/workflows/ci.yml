@@ -1,0 +1,38 @@
+name: CI Build & Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore XONIT.RetailPOS.sln
+
+      - name: Build
+        run: dotnet build XONIT.RetailPOS.sln --no-restore -c Release
+
+      - name: Test
+        run: dotnet test XONIT.RetailPOS.sln --no-build -c Release --verbosity normal
+
+      - name: Publish win-x64 (artifact)
+        run: |
+          dotnet publish src/RetailPOS.Desktop/RetailPOS.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64
+          dotnet publish src/RetailPOS.Updater/RetailPOS.Updater.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64/updater
+
+      - name: Upload Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XONIT-RetailPOS-win-x64
+          path: publish/win-x64
