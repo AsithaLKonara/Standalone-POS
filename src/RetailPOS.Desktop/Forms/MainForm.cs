@@ -1,6 +1,7 @@
 using System.Drawing;
 using RetailPOS.Core.Entities;
 using RetailPOS.Desktop.Components;
+using RetailPOS.Desktop.Controls;
 
 namespace RetailPOS.Desktop.Forms;
 
@@ -11,6 +12,7 @@ public sealed class MainForm : Form
     private readonly Panel _contentPanel;
     private readonly Label _headerTitle;
     private readonly Dictionary<string, Button> _navButtons = new();
+    private PosView? _activePosView;
 
     public MainForm(AppServices services, User currentUser)
     {
@@ -132,6 +134,15 @@ public sealed class MainForm : Form
         Controls.Add(header);
         Controls.Add(sidebar);
 
+        KeyPreview = true;
+        KeyDown += async (_, e) =>
+        {
+            if (_activePosView is not null && await _activePosView.HandleShortcutKeyAsync(e.KeyCode))
+            {
+                e.Handled = true;
+            }
+        };
+
         Navigate("pos", "Point of Sale");
     }
 
@@ -144,35 +155,17 @@ public sealed class MainForm : Form
         }
 
         _contentPanel.Controls.Clear();
-        _contentPanel.Controls.Add(BuildPlaceholderView(title));
-    }
+        _activePosView = null;
 
-    private Control BuildPlaceholderView(string title)
-    {
-        var panel = new Panel
+        Control view = key switch
         {
-            Dock = DockStyle.Fill,
-            BackColor = XonitTheme.Surface,
-            BorderStyle = BorderStyle.FixedSingle,
-            Padding = new Padding(24)
+            "pos" => _activePosView = new PosView(_services, _currentUser),
+            "products" => new ProductsView(_services),
+            "inventory" or "restocking" => new InventoryView(_services, _currentUser),
+            "reports" => new ReportsView(_services),
+            "settings" => new SettingsView(_services),
+            _ => new PosView(_services, _currentUser)
         };
-
-        panel.Controls.Add(new Label
-        {
-            Text = $"{title} module ready for wiring.",
-            Font = XonitTheme.SubheadingFont,
-            ForeColor = XonitTheme.TextPrimary,
-            Location = new Point(24, 24),
-            AutoSize = true
-        });
-        panel.Controls.Add(new Label
-        {
-            Text = $"Database: {_services.Paths.DatabasePath}",
-            Font = XonitTheme.SmallFont,
-            ForeColor = XonitTheme.TextSecondary,
-            Location = new Point(24, 54),
-            AutoSize = true
-        });
-        return panel;
+        _contentPanel.Controls.Add(view);
     }
 }

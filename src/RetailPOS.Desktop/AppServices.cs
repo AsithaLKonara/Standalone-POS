@@ -1,5 +1,6 @@
 using RetailPOS.Application.Services;
 using RetailPOS.Core.Interfaces;
+using RetailPOS.Infrastructure.Backup;
 using RetailPOS.Infrastructure.Database;
 using RetailPOS.Infrastructure.Logging;
 using RetailPOS.Infrastructure.Repositories;
@@ -19,8 +20,19 @@ public sealed class AppServices : IDisposable
     public IUserRepository Users { get; }
     public ISettingsRepository Settings { get; }
     public IAuditLogRepository AuditLogs { get; }
+    public ICategoryRepository Categories { get; }
+    public IUnitRepository Units { get; }
+    public IProductRepository Products { get; }
+    public IInventoryRepository Inventory { get; }
+    public IStockMovementRepository StockMovements { get; }
+    public ISalesRepository Sales { get; }
+    public ReportRepository Reports { get; }
+    public SqliteBackupService Backups { get; }
     public IPasswordHasher PasswordHasher { get; }
     public AuthService Auth { get; }
+    public ProductService ProductService { get; }
+    public InventoryService InventoryService { get; }
+    public CheckoutService CheckoutService { get; }
 
     public AppServices(AppDataPaths paths)
     {
@@ -31,8 +43,19 @@ public sealed class AppServices : IDisposable
         Users = new UserRepository(ConnectionFactory);
         Settings = new SettingsRepository(ConnectionFactory);
         AuditLogs = new AuditLogRepository(ConnectionFactory);
+        Categories = new CategoryRepository(ConnectionFactory);
+        Units = new UnitRepository(ConnectionFactory);
+        Products = new ProductRepository(ConnectionFactory);
+        Inventory = new InventoryRepository(ConnectionFactory);
+        StockMovements = new StockMovementRepository(ConnectionFactory);
+        Sales = new SalesRepository(ConnectionFactory);
+        Reports = new ReportRepository(ConnectionFactory);
+        Backups = new SqliteBackupService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
+        ProductService = new ProductService(Products, Categories, Units);
+        InventoryService = new InventoryService(Inventory);
+        CheckoutService = new CheckoutService(Sales);
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
