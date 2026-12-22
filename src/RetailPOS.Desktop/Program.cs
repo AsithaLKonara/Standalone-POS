@@ -6,7 +6,7 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new Form
+        System.Windows.Forms.Application.Run(new Form
         {
             Text = "XONIT Retail POS",
             Width = 1024,

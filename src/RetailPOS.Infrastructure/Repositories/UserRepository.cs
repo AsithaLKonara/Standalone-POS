@@ -1,0 +1,156 @@
+using Dapper;
+using RetailPOS.Core.Entities;
+using RetailPOS.Core.Interfaces;
+using RetailPOS.Infrastructure.Database;
+
+namespace RetailPOS.Infrastructure.Repositories;
+
+public sealed class UserRepository : IUserRepository
+{
+    private readonly ISqliteConnectionFactory _connectionFactory;
+
+    public UserRepository(ISqliteConnectionFactory connectionFactory)
+    {
+        _connectionFactory = connectionFactory;
+    }
+
+    public async Task<int> CountUsersAsync(CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM Users;").ConfigureAwait(false);
+    }
+
+    public async Task<User?> GetByIdAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var row = await conn.QuerySingleOrDefaultAsync<UserRow>(
+            "SELECT * FROM Users WHERE UserId = @UserId;",
+            new { UserId = userId }).ConfigureAwait(false);
+        return row?.ToEntity();
+    }
+
+    public async Task<User?> GetByUsernameAsync(string username, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var row = await conn.QuerySingleOrDefaultAsync<UserRow>(
+            "SELECT * FROM Users WHERE Username = @Username COLLATE NOCASE;",
+            new { Username = username }).ConfigureAwait(false);
+        return row?.ToEntity();
+    }
+
+    public async Task<long> CreateAsync(User user, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO Users (
+                Username, DisplayName, PasswordHash, PasswordSalt, HashIterations,
+                RecoveryCodeHash, RecoveryCodeSalt, FailedLoginAttempts, LockedUntilUtc,
+                IsActive, CreatedAtUtc, UpdatedAtUtc, LastLoginAtUtc
+            ) VALUES (
+                @Username, @DisplayName, @PasswordHash, @PasswordSalt, @HashIterations,
+                @RecoveryCodeHash, @RecoveryCodeSalt, @FailedLoginAttempts, @LockedUntilUtc,
+                @IsActive, @CreatedAtUtc, @UpdatedAtUtc, @LastLoginAtUtc
+            );
+            SELECT last_insert_rowid();
+            """,
+            new
+            {
+                user.Username,
+                user.DisplayName,
+                user.PasswordHash,
+                user.PasswordSalt,
+                user.HashIterations,
+                user.RecoveryCodeHash,
+                user.RecoveryCodeSalt,
+                user.FailedLoginAttempts,
+                LockedUntilUtc = user.LockedUntilUtc?.ToUniversalTime().ToString("O"),
+                IsActive = user.IsActive ? 1 : 0,
+                CreatedAtUtc = user.CreatedAtUtc.ToUniversalTime().ToString("O"),
+                UpdatedAtUtc = user.UpdatedAtUtc.ToUniversalTime().ToString("O"),
+                LastLoginAtUtc = user.LastLoginAtUtc?.ToUniversalTime().ToString("O")
+            }).ConfigureAwait(false);
+    }
+
+    public async Task UpdatePasswordAsync(long userId, string passwordHash, string passwordSalt, int iterations, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            """
+            UPDATE Users
+            SET PasswordHash = @PasswordHash,
+                PasswordSalt = @PasswordSalt,
+                HashIterations = @Iterations,
+                FailedLoginAttempts = 0,
+                LockedUntilUtc = NULL,
+                UpdatedAtUtc = @UpdatedAtUtc
+            WHERE UserId = @UserId;
+            """,
+            new
+            {
+                UserId = userId,
+                PasswordHash = passwordHash,
+                PasswordSalt = passwordSalt,
+                Iterations = iterations,
+                UpdatedAtUtc = DateTime.UtcNow.ToString("O")
+            }).ConfigureAwait(false);
+    }
+
+    public async Task UpdateLoginTrackingAsync(long userId, int failedAttempts, DateTime? lockedUntilUtc, DateTime? lastLoginAtUtc, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            """
+            UPDATE Users
+            SET FailedLoginAttempts = @FailedAttempts,
+                LockedUntilUtc = @LockedUntilUtc,
+                LastLoginAtUtc = COALESCE(@LastLoginAtUtc, LastLoginAtUtc),
+                UpdatedAtUtc = @UpdatedAtUtc
+            WHERE UserId = @UserId;
+            """,
+            new
+            {
+                UserId = userId,
+                FailedAttempts = failedAttempts,
+                LockedUntilUtc = lockedUntilUtc?.ToUniversalTime().ToString("O"),
+                LastLoginAtUtc = lastLoginAtUtc?.ToUniversalTime().ToString("O"),
+                UpdatedAtUtc = DateTime.UtcNow.ToString("O")
+            }).ConfigureAwait(false);
+    }
+
+    private sealed class UserRow
+    {
+        public long UserId { get; set; }
+        public string Username { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string PasswordHash { get; set; } = string.Empty;
+        public string PasswordSalt { get; set; } = string.Empty;
+        public int HashIterations { get; set; }
+        public string? RecoveryCodeHash { get; set; }
+        public string? RecoveryCodeSalt { get; set; }
+        public int FailedLoginAttempts { get; set; }
+        public string? LockedUntilUtc { get; set; }
+        public long IsActive { get; set; }
+        public string CreatedAtUtc { get; set; } = string.Empty;
+        public string UpdatedAtUtc { get; set; } = string.Empty;
+        public string? LastLoginAtUtc { get; set; }
+
+        public User ToEntity() => new()
+        {
+            UserId = UserId,
+            Username = Username,
+            DisplayName = DisplayName,
+            PasswordHash = PasswordHash,
+            PasswordSalt = PasswordSalt,
+            HashIterations = HashIterations,
+            RecoveryCodeHash = RecoveryCodeHash,
+            RecoveryCodeSalt = RecoveryCodeSalt,
+            FailedLoginAttempts = FailedLoginAttempts,
+            LockedUntilUtc = string.IsNullOrEmpty(LockedUntilUtc) ? null : DateTime.Parse(LockedUntilUtc, null, System.Globalization.DateTimeStyles.RoundtripKind),
+            IsActive = IsActive != 0,
+            CreatedAtUtc = DateTime.Parse(CreatedAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind),
+            UpdatedAtUtc = DateTime.Parse(UpdatedAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind),
+            LastLoginAtUtc = string.IsNullOrEmpty(LastLoginAtUtc) ? null : DateTime.Parse(LastLoginAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind)
+        };
+    }
+}
