@@ -49,10 +49,10 @@ Execution discipline: **one task at a time** — design completely (requirement,
 
 ## Milestone 7 — Commercial Features
 
-- [ ] **7.1** Lifetime license verification & offline activation (signed license)
-- [ ] **7.2** SQLite WAL-safe online backup & restore (daily auto, manual, USB, retention, integrity check)
-- [ ] **7.3** `RetailPOS.Updater` (download, SHA-256 + signature verification, DB backup, migrate, rollback)
-- [ ] **7.4** Inno Setup installer & uninstaller scripts
+- [x] **7.1** Lifetime license verification & offline activation (signed license)
+- [x] **7.2** SQLite WAL-safe online backup & restore (daily auto, manual, USB, retention, integrity check)
+- [x] **7.3** `RetailPOS.Updater` (download, SHA-256 + signature verification, DB backup, migrate, rollback)
+- [x] **7.4** Inno Setup installer & uninstaller scripts
 
 ## Milestone 8 — Testing & Release
 
