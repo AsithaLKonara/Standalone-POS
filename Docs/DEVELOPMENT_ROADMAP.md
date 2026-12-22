@@ -56,6 +56,6 @@ Execution discipline: **one task at a time** — design completely (requirement,
 
 ## Milestone 8 — Testing & Release
 
-- [ ] **8.1** Large-scale DB benchmark tests (50,000+ products, barcode lookup < 200ms, checkout < 500ms)
-- [ ] **8.2** Power-interruption / atomic transaction integrity & update recovery tests
+- [x] **8.1** Large-scale DB benchmark tests (50,000+ products, barcode lookup < 200ms, checkout < 500ms)
+- [x] **8.2** Power-interruption / atomic transaction integrity & update recovery tests
 - [ ] **8.3** Legacy Windows 10 22H2 (4 GB RAM, i3 2nd Gen, HDD) validation & pilot release
