@@ -10,11 +10,15 @@ using Serilog;
 
 namespace RetailPOS.Desktop;
 
+public sealed record LicenseStatusResult(bool IsActivated, bool IsVerified, string Summary, LicensePayload? Payload);
+
 /// <summary>
 /// Lightweight composition root (no heavy DI framework overhead for fast startup on 4 GB RAM PCs).
 /// </summary>
 public sealed class AppServices : IDisposable
 {
+    public const int DefaultDailyBackupRetention = 30;
+
     public AppDataPaths Paths { get; }
     public ISqliteConnectionFactory ConnectionFactory { get; }
     public ILogger Logger { get; }
@@ -33,7 +37,8 @@ public sealed class AppServices : IDisposable
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
     public InventoryService InventoryService { get; }
-    public CheckoutService CheckoutService { get; }
+    public SalesReturnService SalesReturnService { get; }
+    public CheckoutService CheckoutService { get; private set; }
 
     public AppServices(AppDataPaths paths)
     {
@@ -55,7 +60,8 @@ public sealed class AppServices : IDisposable
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
         ProductService = new ProductService(Products, Categories, Units);
-        InventoryService = new InventoryService(Inventory);
+        InventoryService = new InventoryService(Inventory, Products);
+        SalesReturnService = new SalesReturnService(Sales, Inventory);
         CheckoutService = new CheckoutService(Sales);
     }
 
@@ -64,6 +70,24 @@ public sealed class AppServices : IDisposable
         var runner = new DatabaseMigrationRunner(ConnectionFactory);
         var applied = await runner.MigrateAsync(cancellationToken).ConfigureAwait(false);
         Logger.Information("Database initialized at {DbPath}. Applied {Count} migration(s).", Paths.DatabasePath, applied);
+
+        await RefreshCheckoutServiceAsync(cancellationToken).ConfigureAwait(false);
+        await EnsureDailyBackupAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RefreshCheckoutServiceAsync(CancellationToken cancellationToken = default)
+    {
+        var storeName = await Settings.GetValueAsync("store.name", cancellationToken).ConfigureAwait(false);
+        var storeId = await Settings.GetValueAsync("store.id", cancellationToken).ConfigureAwait(false);
+        var terminalId = await Settings.GetValueAsync("terminal.id", cancellationToken).ConfigureAwait(false);
+        var printer = await CreateReceiptPrinterAsync(cancellationToken).ConfigureAwait(false);
+
+        CheckoutService = new CheckoutService(
+            Sales,
+            printer,
+            string.IsNullOrWhiteSpace(storeId) ? "STORE-01" : storeId.Trim(),
+            string.IsNullOrWhiteSpace(terminalId) ? "TERM-01" : terminalId.Trim(),
+            string.IsNullOrWhiteSpace(storeName) ? "XONIT Retail Store" : storeName.Trim());
     }
 
     public async Task<IReceiptPrinter?> CreateReceiptPrinterAsync(CancellationToken cancellationToken = default)
@@ -79,6 +103,84 @@ public sealed class AppServices : IDisposable
         var generated = $"XONIT-{Guid.NewGuid():N}"[..16].ToUpperInvariant();
         await Settings.SetValueAsync("license.installation_id", generated, cancellationToken).ConfigureAwait(false);
         return generated;
+    }
+
+    public async Task<LicenseStatusResult> GetLicenseStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var licenseJson = await Settings.GetValueAsync("license.signed_json", cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(licenseJson))
+            return new LicenseStatusResult(false, false, "No license file installed (offline trial/unlicensed).", null);
+
+        var pubKeyPem = await LoadPublicKeyPemAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(pubKeyPem))
+            return new LicenseStatusResult(true, false, "License stored locally (public key not configured for signature verification).", null);
+
+        var installId = await GetOrCreateInstallationIdAsync(cancellationToken).ConfigureAwait(false);
+        var result = new LicenseVerifier(pubKeyPem).Verify(licenseJson, installId);
+        return result.IsValid && result.Payload is not null
+            ? new LicenseStatusResult(true, true, $"Licensed to {result.Payload.CustomerName} ({result.Payload.Edition})", result.Payload)
+            : new LicenseStatusResult(false, false, $"Invalid license: {result.Error}", null);
+    }
+
+    public async Task<LicenseStatusResult> ValidateAndSaveLicenseAsync(string licenseJson, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(licenseJson))
+            return new LicenseStatusResult(false, false, "License file is empty.", null);
+
+        var pubKeyPem = await LoadPublicKeyPemAsync(cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(pubKeyPem))
+        {
+            var installId = await GetOrCreateInstallationIdAsync(cancellationToken).ConfigureAwait(false);
+            var verify = new LicenseVerifier(pubKeyPem).Verify(licenseJson, installId);
+            if (!verify.IsValid)
+                return new LicenseStatusResult(false, false, $"License rejected: {verify.Error}", null);
+
+            await Settings.SetValueAsync("license.signed_json", licenseJson, cancellationToken).ConfigureAwait(false);
+            return new LicenseStatusResult(true, true, $"Activated for {verify.Payload!.CustomerName} ({verify.Payload.Edition})", verify.Payload);
+        }
+
+        // Still validate JSON envelope shape when public key is not yet provisioned.
+        try
+        {
+            var parsed = System.Text.Json.JsonSerializer.Deserialize<SignedLicenseFile>(licenseJson);
+            if (parsed is null || string.IsNullOrWhiteSpace(parsed.PayloadBase64) || string.IsNullOrWhiteSpace(parsed.SignatureBase64))
+                return new LicenseStatusResult(false, false, "License JSON is malformed (missing PayloadBase64 or SignatureBase64).", null);
+        }
+        catch (Exception ex)
+        {
+            return new LicenseStatusResult(false, false, $"License JSON could not be parsed: {ex.Message}", null);
+        }
+
+        await Settings.SetValueAsync("license.signed_json", licenseJson, cancellationToken).ConfigureAwait(false);
+        return new LicenseStatusResult(true, false, "License envelope saved (configure license_public_key.pem to verify RSA signature).", null);
+    }
+
+    private async Task<string?> LoadPublicKeyPemAsync(CancellationToken cancellationToken)
+    {
+        var fromSettings = await Settings.GetValueAsync("license.public_key_pem", cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(fromSettings)) return fromSettings;
+
+        var keyPath = Path.Combine(Paths.ConfigDirectory, "license_public_key.pem");
+        return File.Exists(keyPath) ? await File.ReadAllTextAsync(keyPath, cancellationToken).ConfigureAwait(false) : null;
+    }
+
+    private async Task EnsureDailyBackupAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (Backups.HasBackupForDate(Paths.DailyBackupsDirectory, "daily", DateTime.UtcNow))
+                return;
+
+            var record = await Backups.CreateBackupAsync(Paths.DailyBackupsDirectory, "daily", cancellationToken).ConfigureAwait(false);
+            var pruned = Backups.PruneOldBackups(Paths.DailyBackupsDirectory, "daily", DefaultDailyBackupRetention);
+            Logger.Information("Daily auto-backup completed ({Integrity}): {Path}. Pruned {Pruned} old backup(s).",
+                record.IntegrityStatus, record.FilePath, pruned);
+        }
+        catch (Exception ex)
+        {
+            // Never block POS startup on a failed auto-backup.
+            Logger.Warning(ex, "Daily auto-backup failed on startup.");
+        }
     }
 
     public void Dispose()

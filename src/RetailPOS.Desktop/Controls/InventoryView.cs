@@ -4,19 +4,28 @@ using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Core.ValueObjects;
 using RetailPOS.Desktop.Components;
+using RetailPOS.Desktop.Forms;
 
 namespace RetailPOS.Desktop.Controls;
+
+public enum InventoryInitialMode
+{
+    AllBatches = 0,
+    LowStockAlerts = 1,
+    ExpiryAlerts = 2
+}
 
 public sealed class InventoryView : UserControl
 {
     private readonly AppServices _services;
     private readonly User _user;
     private readonly DataGridView _grid;
+    private readonly ComboBox _expiryFilterCombo;
     private readonly Label _expiredValueLabel;
     private readonly Label _alertCountLabel;
     private IReadOnlyList<StockBatch> _batches = Array.Empty<StockBatch>();
 
-    public InventoryView(AppServices services, User user)
+    public InventoryView(AppServices services, User user, InventoryInitialMode initialMode = InventoryInitialMode.AllBatches)
     {
         _services = services;
         _user = user;
@@ -66,7 +75,22 @@ public sealed class InventoryView : UserControl
         custReturnBtn.Width = 128;
         custReturnBtn.Click += async (_, _) => await OpenCustomerReturnDialogAsync();
 
-        toolbar.Controls.AddRange(new Control[] { refreshBtn, receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn });
+        _expiryFilterCombo = new ComboBox { Location = new Point(755, 13), Width = 175, DropDownStyle = ComboBoxStyle.DropDownList };
+        _expiryFilterCombo.Items.AddRange(new object[]
+        {
+            "All Active Batches",
+            "Expiring / Expired (60d)",
+            "Expired Only",
+            "Critical (<= 7d)",
+            "Warning (<= 30d)",
+            "Upcoming (<= 60d)",
+            "Normal (> 60d)",
+            "No Expiry Date"
+        });
+        _expiryFilterCombo.SelectedIndex = initialMode == InventoryInitialMode.ExpiryAlerts ? 1 : 0;
+        _expiryFilterCombo.SelectedIndexChanged += async (_, _) => await LoadExpiryAlertsAsync();
+
+        toolbar.Controls.AddRange(new Control[] { refreshBtn, receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, _expiryFilterCombo });
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
         gridCard.Dock = DockStyle.Fill;
@@ -99,17 +123,28 @@ public sealed class InventoryView : UserControl
 
     private async Task LoadExpiryAlertsAsync()
     {
-        _batches = await _services.InventoryService.GetExpiryAlertsAsync(365, DateTime.Today);
-        long expiredValue = 0;
-        int alert60 = 0;
+        var filterOption = _expiryFilterCombo.SelectedIndex switch
+        {
+            1 => ExpiryFilterOption.ExpiringOrExpired60,
+            2 => ExpiryFilterOption.Expired,
+            3 => ExpiryFilterOption.Critical7,
+            4 => ExpiryFilterOption.Warning30,
+            5 => ExpiryFilterOption.Upcoming60,
+            6 => ExpiryFilterOption.Normal,
+            7 => ExpiryFilterOption.NoExpiry,
+            _ => ExpiryFilterOption.All
+        };
 
+        _batches = await _services.InventoryService.SearchBatchesAsync(
+            new BatchFilterQuery { ExpiryFilter = filterOption, IncludeDepleted = false },
+            DateTime.Today);
+
+        _grid.SuspendLayout();
         _grid.Rows.Clear();
         foreach (var b in _batches)
         {
             var status = b.GetExpiryStatus(DateTime.Today);
             var batchValue = Quantity.MultiplyPriceByQuantity(b.UnitCostMinor, b.RemainingQuantityMilli);
-            if (status == ExpiryStatus.Expired) expiredValue += batchValue;
-            if (status is ExpiryStatus.Expired or ExpiryStatus.Critical or ExpiryStatus.Warning or ExpiryStatus.Upcoming) alert60++;
 
             var rowIdx = _grid.Rows.Add(
                 b.BatchNumber,
@@ -126,9 +161,11 @@ public sealed class InventoryView : UserControl
             else if (status == ExpiryStatus.Critical) { cell.Style.ForeColor = XonitTheme.Warning; cell.Style.BackColor = XonitTheme.WarningSoft; }
             else if (status == ExpiryStatus.Normal) { cell.Style.ForeColor = XonitTheme.Success; cell.Style.BackColor = XonitTheme.SuccessSoft; }
         }
+        _grid.ResumeLayout();
 
-        _alertCountLabel.Text = alert60.ToString();
-        _expiredValueLabel.Text = Money.Format(expiredValue);
+        var summary = await _services.InventoryService.GetAlertSummaryAsync(DateTime.Today);
+        _alertCountLabel.Text = (summary.ExpiredBatchCount + summary.CriticalExpiryCount + summary.WarningExpiryCount + summary.UpcomingExpiryCount).ToString();
+        _expiredValueLabel.Text = Money.Format(summary.ExpiredStockValueMinor);
     }
 
     private async Task BlockSelectedBatchAsync()
@@ -211,67 +248,59 @@ public sealed class InventoryView : UserControl
 
     private async Task OpenCustomerReturnDialogAsync()
     {
-        using var dlg = XonitTheme.CreateModalDialog("Customer Return", 460, 320);
-        var receiptBox = new TextBox { Location = new Point(20, 42), Width = 300, PlaceholderText = "Original receipt number..." };
+        using var dlg = XonitTheme.CreateModalDialog("Customer Return", 480, 320);
+        var receiptBox = new TextBox { Location = new Point(20, 42), Width = 320, PlaceholderText = "Original receipt number..." };
         var findBtn = XonitTheme.CreateSecondaryButton("Find", 28);
-        findBtn.Location = new Point(328, 39);
+        findBtn.Location = new Point(348, 39);
         findBtn.Width = 108;
-        var itemCombo = new ComboBox { Location = new Point(20, 98), Width = 416, DropDownStyle = ComboBoxStyle.DropDownList };
-        var qtyBox = new TextBox { Location = new Point(20, 150), Width = 196, Text = "1" };
-        var inspectCombo = new ComboBox { Location = new Point(236, 150), Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+        var itemCombo = new ComboBox { Location = new Point(20, 98), Width = 436, DropDownStyle = ComboBoxStyle.DropDownList };
+        var qtyBox = new TextBox { Location = new Point(20, 150), Width = 206, Text = "1" };
+        var inspectCombo = new ComboBox { Location = new Point(246, 150), Width = 210, DropDownStyle = ComboBoxStyle.DropDownList };
         inspectCombo.Items.AddRange(new object[] { "Acceptable (Restock)", "Damaged (No Restock)", "Expired (No Restock)" });
         inspectCombo.SelectedIndex = 0;
-        var reasonBox = new TextBox { Location = new Point(20, 202), Width = 416, Text = "Customer return" };
+        var reasonBox = new TextBox { Location = new Point(20, 202), Width = 436, Text = "Customer return" };
         var saveBtn = XonitTheme.CreatePrimaryButton("Record Return", 38);
         saveBtn.Location = new Point(20, 250);
-        saveBtn.Width = 416;
+        saveBtn.Width = 436;
 
         Sale? foundSale = null;
         findBtn.Click += async (_, _) =>
         {
-            foundSale = await _services.Sales.GetByReceiptNumberAsync(receiptBox.Text.Trim());
+            foundSale = await _services.SalesReturnService.FindSaleByReceiptAsync(receiptBox.Text);
             itemCombo.Items.Clear();
             if (foundSale is null) { MessageBox.Show("Receipt not found.", "Not Found", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            foreach (var it in foundSale.Items) itemCombo.Items.Add($"{it.ProductName} (x{Quantity.Format(it.QuantityMilli)})");
+            var returnedQty = await _services.SalesReturnService.GetReturnedQuantitiesAsync(foundSale.SaleId);
+            foreach (var it in foundSale.Items)
+            {
+                var prev = returnedQty.TryGetValue(it.SaleItemId, out var r) ? r : 0L;
+                var rem = Math.Max(0L, it.QuantityMilli - prev);
+                itemCombo.Items.Add($"{it.ProductName} (Sold: {Quantity.Format(it.QuantityMilli)}, Returnable: {Quantity.Format(rem)})");
+            }
             if (itemCombo.Items.Count > 0) itemCombo.SelectedIndex = 0;
         };
 
         saveBtn.Click += async (_, _) =>
         {
             if (foundSale is null || itemCombo.SelectedIndex < 0) return;
-            var it = foundSale.Items[itemCombo.SelectedIndex];
-            decimal.TryParse(qtyBox.Text, out var qty);
-            var qtyMilli = Quantity.ToMilliUnits(qty);
-            var inspect = (ItemInspectionStatus)(inspectCombo.SelectedIndex + 1);
-            var refund = Quantity.MultiplyPriceByQuantity(it.UnitPriceMinor, qtyMilli);
-            var batches = await _services.Inventory.GetBatchesForProductAsync(it.ProductId, includeDepleted: true);
-
-            await _services.Sales.RecordReturnAsync(new ReturnRecord
+            try
             {
-                ReturnNumber = $"RET-{DateTime.Now:yyyyMMddHHmmss}",
-                ReturnType = ReturnType.Customer,
-                SaleId = foundSale.SaleId,
-                ReturnDateLocal = DateTime.Today.ToString("yyyy-MM-dd"),
-                CreatedByUserId = _user.UserId,
-                TotalRefundMinor = refund,
-                Reason = reasonBox.Text.Trim(),
-                Items = new List<ReturnItem>
+                var it = foundSale.Items[itemCombo.SelectedIndex];
+                if (!decimal.TryParse(qtyBox.Text, out var qty) || qty <= 0)
                 {
-                    new()
-                    {
-                        ProductId = it.ProductId,
-                        SaleItemId = it.SaleItemId,
-                        BatchId = batches.FirstOrDefault()?.BatchId,
-                        QuantityMilli = qtyMilli,
-                        UnitAmountMinor = it.UnitPriceMinor,
-                        LineTotalMinor = refund,
-                        InspectionStatus = inspect,
-                        Reason = reasonBox.Text.Trim()
-                    }
+                    MessageBox.Show("Enter a valid positive return quantity.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
                 }
-            });
-            dlg.DialogResult = DialogResult.OK;
-            dlg.Close();
+                var qtyMilli = Quantity.ToMilliUnits(qty);
+                var inspect = (ItemInspectionStatus)(inspectCombo.SelectedIndex + 1);
+                await _services.SalesReturnService.ProcessCustomerReturnAsync(
+                    foundSale, it, qtyMilli, inspect, reasonBox.Text.Trim(), _user.UserId, DateTime.Today);
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Return Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
 
         dlg.Controls.AddRange(new Control[]
@@ -279,7 +308,7 @@ public sealed class InventoryView : UserControl
             XonitTheme.CreateFieldLabel("Original Receipt Number", 20, 22), receiptBox, findBtn,
             XonitTheme.CreateFieldLabel("Select Item", 20, 78), itemCombo,
             XonitTheme.CreateFieldLabel("Return Qty", 20, 130), qtyBox,
-            XonitTheme.CreateFieldLabel("Inspection Status", 236, 130), inspectCombo,
+            XonitTheme.CreateFieldLabel("Inspection Status", 246, 130), inspectCombo,
             XonitTheme.CreateFieldLabel("Reason", 20, 182), reasonBox,
             saveBtn
         });
@@ -288,18 +317,17 @@ public sealed class InventoryView : UserControl
 
     private async Task OpenReceiveBatchDialogAsync()
     {
-        var products = (await _services.ProductService.SearchAsync(new ProductSearchQuery { Page = 1, PageSize = 100 })).Items;
-        if (products.Count == 0)
-        {
-            MessageBox.Show("Register a product first before receiving stock.", "Receive Batch", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        using var picker = new ProductPickerDialog(_services, "Select Product for Batch Receipt");
+        if (picker.ShowDialog(this) != DialogResult.OK || picker.SelectedProduct is null)
             return;
-        }
 
-        using var dlg = XonitTheme.CreateModalDialog("Receive Stock Batch", 440, 320);
-        var prodCombo = new ComboBox { Location = new Point(155, 22), Width = 250, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = products.ToList(), DisplayMember = "ProductName", ValueMember = "ProductId" };
+        var selectedProduct = picker.SelectedProduct;
+
+        using var dlg = XonitTheme.CreateModalDialog($"Receive Stock Batch — {selectedProduct.ProductName}", 440, 320);
+        var prodLabel = new Label { Location = new Point(155, 24), Width = 250, AutoEllipsis = true, Font = XonitTheme.BodyBoldFont, Text = $"{selectedProduct.ProductName} ({selectedProduct.Sku})" };
         var batchBox = new TextBox { Location = new Point(155, 58), Width = 250, Text = $"B-{DateTime.Now:yyyyMMddHHmm}" };
         var qtyBox = new TextBox { Location = new Point(155, 94), Width = 250, Text = "10" };
-        var costBox = new TextBox { Location = new Point(155, 130), Width = 250, Text = "0.00" };
+        var costBox = new TextBox { Location = new Point(155, 130), Width = 250, Text = Money.FromMinorUnits(selectedProduct.CostPriceMinor).ToString("0.00") };
         var expiryPicker = new DateTimePicker { Location = new Point(155, 166), Width = 250, ShowCheckBox = true, Checked = true, Value = DateTime.Today.AddDays(30) };
 
         var saveBtn = XonitTheme.CreatePrimaryButton("Receive Batch", 38);
@@ -313,7 +341,7 @@ public sealed class InventoryView : UserControl
                 decimal.TryParse(costBox.Text, out var cost);
                 await _services.InventoryService.ReceiveBatchAsync(new StockBatch
                 {
-                    ProductId = (long)prodCombo.SelectedValue!,
+                    ProductId = selectedProduct.ProductId,
                     BatchNumber = batchBox.Text,
                     ReceivedQuantityMilli = Quantity.ToMilliUnits(qty),
                     UnitCostMinor = Money.ToMinorUnits(cost),
@@ -327,7 +355,7 @@ public sealed class InventoryView : UserControl
 
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("Product", 24, 26), prodCombo,
+            XonitTheme.CreateFieldLabel("Product", 24, 26), prodLabel,
             XonitTheme.CreateFieldLabel("Batch Number", 24, 62), batchBox,
             XonitTheme.CreateFieldLabel("Quantity", 24, 98), qtyBox,
             XonitTheme.CreateFieldLabel("Unit Cost", 24, 134), costBox,

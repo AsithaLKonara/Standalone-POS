@@ -23,7 +23,7 @@ public sealed class ReportsView : UserControl
     private readonly DataGridView _lossGrid;
     private readonly DataGridView _movementGrid;
 
-    public ReportsView(AppServices services)
+    public ReportsView(AppServices services, Action<InventoryInitialMode>? onOpenInventoryAlerts = null)
     {
         _services = services;
         Dock = DockStyle.Fill;
@@ -47,15 +47,22 @@ public sealed class ReportsView : UserControl
             applyBtn
         });
 
-        // All 7 KPI cards (Plan.md §4.6)
+        // All 7 KPI cards (Plan.md §4.6); Low Stock & Expiry Alerts jump straight to filtered Inventory view
         var kpiPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 100, BackColor = XonitTheme.Background, Padding = new Padding(0, 8, 0, 4), WrapContents = true };
-        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Today Revenue", _revenueValue, XonitTheme.Primary, XonitTheme.PrimarySoft, 155, 76));
+        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Revenue", _revenueValue, XonitTheme.Primary, XonitTheme.PrimarySoft, 155, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Transactions", _txValue, XonitTheme.DarkNavy, XonitTheme.SurfaceMuted, 120, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Gross Profit", _profitValue, XonitTheme.Success, XonitTheme.SuccessSoft, 155, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Discounts", _discountValue, XonitTheme.Warning, XonitTheme.WarningSoft, 130, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Returns", _returnsValue, XonitTheme.Danger, XonitTheme.DangerSoft, 130, 76));
-        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Low Stock", _lowStockValue, XonitTheme.Warning, XonitTheme.WarningSoft, 110, 76));
-        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Expiry Alerts", _expiryValue, XonitTheme.Danger, XonitTheme.DangerSoft, 115, 76));
+        var lowStockCard = XonitTheme.CreateKpiCard("Low Stock", _lowStockValue, XonitTheme.Warning, XonitTheme.WarningSoft, 110, 76);
+        var expiryCard = XonitTheme.CreateKpiCard("Expiry Alerts", _expiryValue, XonitTheme.Danger, XonitTheme.DangerSoft, 115, 76);
+        if (onOpenInventoryAlerts is not null)
+        {
+            WireClick(lowStockCard, () => onOpenInventoryAlerts(InventoryInitialMode.LowStockAlerts));
+            WireClick(expiryCard, () => onOpenInventoryAlerts(InventoryInitialMode.ExpiryAlerts));
+        }
+        kpiPanel.Controls.Add(lowStockCard);
+        kpiPanel.Controls.Add(expiryCard);
 
         var tabs = new TabControl { Dock = DockStyle.Fill, Font = XonitTheme.BodyFont };
 
@@ -111,6 +118,17 @@ public sealed class ReportsView : UserControl
         Load += async (_, _) => await LoadReportsAsync();
     }
 
+    private static void WireClick(Control root, Action onClick)
+    {
+        root.Cursor = Cursors.Hand;
+        root.Click += (_, _) => onClick();
+        foreach (Control child in root.Controls)
+        {
+            child.Cursor = Cursors.Hand;
+            child.Click += (_, _) => onClick();
+        }
+    }
+
     private static TabPage MakeTab(string title, Control grid)
     {
         var page = new TabPage(title) { BackColor = XonitTheme.Surface, Padding = new Padding(4) };
@@ -126,7 +144,7 @@ public sealed class ReportsView : UserControl
         var fromUtc = _fromPicker.Value.Date.ToUniversalTime();
         var toUtc = _toPicker.Value.Date.AddDays(1).AddTicks(-1).ToUniversalTime();
 
-        var kpis = await _services.Reports.GetDashboardKpisAsync(today.ToString("yyyy-MM-dd"), today);
+        var kpis = await _services.Reports.GetKpisForRangeAsync(fromStr, toStr, today);
         _revenueValue.Text = Money.Format(kpis.RevenueMinor);
         _txValue.Text = kpis.TransactionCount.ToString();
         _profitValue.Text = Money.Format(kpis.GrossProfitMinor);

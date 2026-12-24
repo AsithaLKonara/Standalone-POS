@@ -1,5 +1,6 @@
 using System.Globalization;
 using Dapper;
+using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Core.Exceptions;
@@ -67,7 +68,7 @@ public sealed class InventoryRepository : IInventoryRepository
         return rows.Select(r => r.ToEntity()).ToList();
     }
 
-    public async Task<IReadOnlyList<StockBatch>> GetBatchesExpiringBeforeAsync(DateTime cutoffDateLocal, bool includeExpired = true, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<StockBatch>> GetBatchesExpiringBeforeAsync(DateTime cutoffDateLocal, bool includeExpired = true, DateTime? todayLocal = null, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var lowerBound = includeExpired ? string.Empty : "AND b.ExpiryDate >= @TodayLocal";
@@ -83,7 +84,84 @@ public sealed class InventoryRepository : IInventoryRepository
               {lowerBound}
             ORDER BY b.ExpiryDate ASC, b.ReceivedAtUtc ASC;
             """,
-            new { Cutoff = DateStr(cutoffDateLocal), TodayLocal = DateStr(DateTime.Today) }).ConfigureAwait(false);
+            new { Cutoff = DateStr(cutoffDateLocal), TodayLocal = DateStr(todayLocal ?? DateTime.Today) }).ConfigureAwait(false);
+        return rows.Select(r => r.ToEntity()).ToList();
+    }
+
+    public async Task<IReadOnlyList<StockBatch>> SearchBatchesAsync(BatchFilterQuery query, DateTime todayLocal, CancellationToken cancellationToken = default)
+    {
+        var today = todayLocal.Date;
+        var where = new List<string>();
+        var parameters = new DynamicParameters();
+        parameters.Add("Today", DateStr(today));
+        parameters.Add("Plus7", DateStr(today.AddDays(7)));
+        parameters.Add("Plus30", DateStr(today.AddDays(30)));
+        parameters.Add("Plus60", DateStr(today.AddDays(60)));
+
+        if (!query.IncludeDepleted && query.Status != BatchStatus.Depleted)
+            where.Add("b.RemainingQuantityMilli > 0");
+
+        if (query.Status.HasValue)
+        {
+            where.Add("b.Status = @Status");
+            parameters.Add("Status", (int)query.Status.Value);
+        }
+
+        if (query.SupplierId.HasValue)
+        {
+            where.Add("b.SupplierId = @SupplierId");
+            parameters.Add("SupplierId", query.SupplierId.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.SearchText))
+        {
+            where.Add("""
+                (b.BatchNumber LIKE @Term COLLATE NOCASE
+                 OR p.ProductName LIKE @Term COLLATE NOCASE
+                 OR p.Sku LIKE @Term COLLATE NOCASE
+                 OR COALESCE(s.Name, '') LIKE @Term COLLATE NOCASE)
+                """);
+            parameters.Add("Term", $"%{query.SearchText.Trim()}%");
+        }
+
+        switch (query.ExpiryFilter)
+        {
+            case ExpiryFilterOption.ExpiringOrExpired60:
+                where.Add("b.ExpiryDate IS NOT NULL AND b.ExpiryDate <= @Plus60");
+                break;
+            case ExpiryFilterOption.Expired:
+                where.Add("b.ExpiryDate IS NOT NULL AND b.ExpiryDate < @Today");
+                break;
+            case ExpiryFilterOption.Critical7:
+                where.Add("b.ExpiryDate IS NOT NULL AND b.ExpiryDate >= @Today AND b.ExpiryDate <= @Plus7");
+                break;
+            case ExpiryFilterOption.Warning30:
+                where.Add("b.ExpiryDate IS NOT NULL AND b.ExpiryDate > @Plus7 AND b.ExpiryDate <= @Plus30");
+                break;
+            case ExpiryFilterOption.Upcoming60:
+                where.Add("b.ExpiryDate IS NOT NULL AND b.ExpiryDate > @Plus30 AND b.ExpiryDate <= @Plus60");
+                break;
+            case ExpiryFilterOption.Normal:
+                where.Add("b.ExpiryDate IS NOT NULL AND b.ExpiryDate > @Plus60");
+                break;
+            case ExpiryFilterOption.NoExpiry:
+                where.Add("b.ExpiryDate IS NULL");
+                break;
+        }
+
+        var whereSql = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : string.Empty;
+
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<BatchRow>(
+            $"""
+            SELECT b.*, p.ProductName, p.Sku, s.Name AS SupplierName
+            FROM StockBatches b
+            INNER JOIN Products p ON p.ProductId = b.ProductId
+            LEFT JOIN Suppliers s ON s.SupplierId = b.SupplierId
+            {whereSql}
+            ORDER BY CASE WHEN b.ExpiryDate IS NULL THEN 1 ELSE 0 END, b.ExpiryDate ASC, b.ReceivedAtUtc ASC;
+            """,
+            parameters).ConfigureAwait(false);
         return rows.Select(r => r.ToEntity()).ToList();
     }
 

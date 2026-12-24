@@ -16,6 +16,7 @@ public sealed class SettingsView : UserControl
     private readonly TextBox _scalePortBox;
     private readonly TextBox _backupDirBox;
     private readonly Label _installIdLabel;
+    private readonly Label _licenseStatusLabel;
     private readonly DataGridView _backupGrid;
 
     public SettingsView(AppServices services, User currentUser)
@@ -79,6 +80,15 @@ public sealed class SettingsView : UserControl
         licenseBtn.Width = 180;
         licenseBtn.Click += async (_, _) => await ActivateLicenseAsync();
 
+        _licenseStatusLabel = new Label
+        {
+            Text = "Checking license...",
+            Font = XonitTheme.SmallFont,
+            ForeColor = XonitTheme.TextSecondary,
+            Location = new Point(575, 174),
+            Size = new Size(340, 42)
+        };
+
         topCard.Controls.AddRange(new Control[]
         {
             XonitTheme.CreateFieldLabel("STORE NAME", 20, 26), _storeNameBox,
@@ -89,7 +99,7 @@ public sealed class SettingsView : UserControl
             saveBtn, testPrintBtn, backupBtn, restoreBtn,
             XonitTheme.CreateFieldLabel("INSTALLATION ID (LIFETIME LICENSE)", 575, 22),
             _installIdLabel,
-            changePwdBtn, licenseBtn
+            changePwdBtn, licenseBtn, _licenseStatusLabel
         });
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
@@ -117,7 +127,17 @@ public sealed class SettingsView : UserControl
         _scalePortBox.Text = await _services.Settings.GetValueAsync("scale.port") ?? "COM3";
         _backupDirBox.Text = await _services.Settings.GetValueAsync("backup.directory") ?? _services.Paths.ManualBackupsDirectory;
         _installIdLabel.Text = await _services.GetOrCreateInstallationIdAsync();
+        await RefreshLicenseStatusAsync();
         await RefreshBackupHistoryAsync();
+    }
+
+    private async Task RefreshLicenseStatusAsync()
+    {
+        var status = await _services.GetLicenseStatusAsync();
+        _licenseStatusLabel.Text = status.Summary;
+        _licenseStatusLabel.ForeColor = status.IsVerified
+            ? XonitTheme.Success
+            : (status.IsActivated ? XonitTheme.Warning : XonitTheme.TextSecondary);
     }
 
     private async Task SaveSettingsAsync()
@@ -127,6 +147,7 @@ public sealed class SettingsView : UserControl
         await _services.Settings.SetValueAsync("printer.target", _printerBox.Text.Trim());
         await _services.Settings.SetValueAsync("scale.port", _scalePortBox.Text.Trim());
         await _services.Settings.SetValueAsync("backup.directory", _backupDirBox.Text.Trim());
+        await _services.RefreshCheckoutServiceAsync();
         MessageBox.Show("Settings saved.", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -172,8 +193,8 @@ public sealed class SettingsView : UserControl
 
         try
         {
-            await _services.Backups.RestoreBackupAsync(ofd.FileName);
-            MessageBox.Show("Database restored successfully. Restart recommended.", "Restored", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            await _services.Backups.RestoreBackupAsync(ofd.FileName, _services.Paths.ManualBackupsDirectory);
+            MessageBox.Show("Database restored successfully (a pre-restore safety backup was saved). Restart recommended.", "Restored", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Restore Failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
@@ -212,8 +233,10 @@ public sealed class SettingsView : UserControl
         using var ofd = new OpenFileDialog { Filter = "License JSON (*.json;*.lic)|*.json;*.lic", Title = "Select Signed Offline License File" };
         if (ofd.ShowDialog(this) != DialogResult.OK) return;
         var json = await File.ReadAllTextAsync(ofd.FileName);
-        await _services.Settings.SetValueAsync("license.signed_json", json);
-        MessageBox.Show("License file saved locally for offline verification.", "License Activated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        var result = await _services.ValidateAndSaveLicenseAsync(json);
+        await RefreshLicenseStatusAsync();
+        var icon = result.IsVerified ? MessageBoxIcon.Information : (result.IsActivated ? MessageBoxIcon.Warning : MessageBoxIcon.Error);
+        MessageBox.Show(result.Summary, result.IsActivated ? "License Activation" : "License Rejected", MessageBoxButtons.OK, icon);
     }
 
     private async Task RefreshBackupHistoryAsync()

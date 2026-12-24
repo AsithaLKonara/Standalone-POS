@@ -5,16 +5,19 @@ using RetailPOS.Desktop.Controls;
 
 namespace RetailPOS.Desktop.Forms;
 
-public sealed class MainForm : Form
+public sealed class MainForm : Form, IMessageFilter
 {
     private readonly AppServices _services;
-    private readonly User _currentUser;
+    private User _currentUser;
     private readonly Panel _contentPanel;
     private readonly Label _headerTitle;
+    private readonly Label _userLabel;
     private readonly Dictionary<string, Button> _navButtons = new();
     private readonly System.Windows.Forms.Timer _inactivityTimer;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private PosView? _activePosView;
+    private string _activeKey = "pos";
+    private string _activeTitle = "Point of Sale";
 
     public MainForm(AppServices services, User currentUser)
     {
@@ -108,7 +111,7 @@ public sealed class MainForm : Form
             TextAlign = ContentAlignment.MiddleLeft
         };
 
-        var userLabel = new Label
+        _userLabel = new Label
         {
             Text = $"Cashier: {_currentUser.DisplayName}",
             ForeColor = XonitTheme.TextSecondary,
@@ -119,7 +122,7 @@ public sealed class MainForm : Form
         };
 
         header.Controls.Add(_headerTitle);
-        header.Controls.Add(userLabel);
+        header.Controls.Add(_userLabel);
 
         _contentPanel = new Panel { Dock = DockStyle.Fill, BackColor = XonitTheme.Background, Padding = new Padding(14) };
 
@@ -135,8 +138,7 @@ public sealed class MainForm : Form
                 e.Handled = true;
         };
         MouseMove += (_, _) => _lastActivityUtc = DateTime.UtcNow;
-
-        // 15-minute inactivity auto-lock (Plan.md §8)
+        System.Windows.Forms.Application.AddMessageFilter(this);
         _inactivityTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
         _inactivityTimer.Tick += (_, _) =>
         {
@@ -145,24 +147,50 @@ public sealed class MainForm : Form
         };
         _inactivityTimer.Start();
 
+        FormClosed += (_, _) =>
+        {
+            _inactivityTimer.Stop();
+            System.Windows.Forms.Application.RemoveMessageFilter(this);
+        };
+
         Navigate("pos", "Point of Sale");
+    }
+
+    public bool PreFilterMessage(ref Message m)
+    {
+        const int WM_KEYDOWN = 0x0100;
+        const int WM_LBUTTONDOWN = 0x0201;
+        const int WM_RBUTTONDOWN = 0x0204;
+        const int WM_MOUSEMOVE = 0x0200;
+        if (m.Msg is WM_KEYDOWN or WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MOUSEMOVE)
+            _lastActivityUtc = DateTime.UtcNow;
+        return false;
     }
 
     private void LockSession()
     {
         _inactivityTimer.Stop();
         using var login = new LoginForm(_services.Auth);
-        if (login.ShowDialog(this) != DialogResult.OK)
+        if (login.ShowDialog(this) != DialogResult.OK || login.AuthenticatedUser is null)
         {
             Close();
             return;
         }
+
+        var userChanged = _currentUser.UserId != login.AuthenticatedUser.UserId;
+        _currentUser = login.AuthenticatedUser;
+        _userLabel.Text = $"Cashier: {_currentUser.DisplayName}";
+        if (userChanged)
+            Navigate(_activeKey, _activeTitle);
+
         _lastActivityUtc = DateTime.UtcNow;
         _inactivityTimer.Start();
     }
 
     private void Navigate(string key, string title)
     {
+        _activeKey = key;
+        _activeTitle = title;
         _headerTitle.Text = title;
         foreach (var (k, btn) in _navButtons)
             btn.BackColor = k == key ? XonitTheme.Primary : XonitTheme.DarkNavy;
@@ -176,10 +204,23 @@ public sealed class MainForm : Form
             "products" => new ProductsView(_services),
             "inventory" => new InventoryView(_services, _currentUser),
             "restocking" => new RestockingView(_services, _currentUser),
-            "reports" => new ReportsView(_services),
+            "reports" => new ReportsView(_services, mode => OpenInventoryWithMode(mode)),
             "settings" => new SettingsView(_services, _currentUser),
             _ => _activePosView = new PosView(_services, _currentUser)
         };
         _contentPanel.Controls.Add(view);
+    }
+
+    private void OpenInventoryWithMode(InventoryInitialMode mode)
+    {
+        _activeKey = "inventory";
+        _activeTitle = "Inventory & Expiry";
+        _headerTitle.Text = _activeTitle;
+        foreach (var (k, btn) in _navButtons)
+            btn.BackColor = k == "inventory" ? XonitTheme.Primary : XonitTheme.DarkNavy;
+
+        _contentPanel.Controls.Clear();
+        _activePosView = null;
+        _contentPanel.Controls.Add(new InventoryView(_services, _currentUser, mode));
     }
 }

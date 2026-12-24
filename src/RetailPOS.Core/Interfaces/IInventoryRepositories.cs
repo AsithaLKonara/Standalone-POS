@@ -1,3 +1,4 @@
+using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 
@@ -8,7 +9,8 @@ public interface IInventoryRepository
     Task<StockBatch?> GetBatchByIdAsync(long batchId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<StockBatch>> GetBatchesForProductAsync(long productId, bool includeDepleted = false, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<StockBatch>> GetSellableBatchesFefoAsync(long productId, DateTime todayLocal, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<StockBatch>> GetBatchesExpiringBeforeAsync(DateTime cutoffDateLocal, bool includeExpired = true, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<StockBatch>> GetBatchesExpiringBeforeAsync(DateTime cutoffDateLocal, bool includeExpired = true, DateTime? todayLocal = null, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<StockBatch>> SearchBatchesAsync(BatchFilterQuery query, DateTime todayLocal, CancellationToken cancellationToken = default);
     Task<long> GetSellableStockMilliAsync(long productId, DateTime todayLocal, CancellationToken cancellationToken = default);
     Task<long> ReceiveBatchAsync(StockBatch batch, long? userId, CancellationToken cancellationToken = default);
     Task UpdateBatchStatusAsync(long batchId, BatchStatus status, CancellationToken cancellationToken = default);

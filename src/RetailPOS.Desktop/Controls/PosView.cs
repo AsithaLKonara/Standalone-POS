@@ -365,7 +365,9 @@ public sealed class PosView : UserControl
                 MessageBox.Show("Receipt not found.", "Not Found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            var receipt = _services.CheckoutService.BuildReceipt(sale, _cashier.DisplayName, sale.CreatedAtUtc.ToLocalTime(), isReprint: true);
+            var originalCashier = await _services.Users.GetByIdAsync(sale.CashierUserId);
+            var cashierName = originalCashier?.DisplayName ?? _cashier.DisplayName;
+            var receipt = _services.CheckoutService.BuildReceipt(sale, cashierName, sale.CreatedAtUtc.ToLocalTime(), isReprint: true);
             dlg.Hide();
             using var preview = new ReceiptPreviewDialog(receipt, _services);
             preview.ShowDialog(this);

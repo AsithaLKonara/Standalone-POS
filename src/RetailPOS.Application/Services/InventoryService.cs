@@ -1,3 +1,4 @@
+using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Core.Exceptions;
@@ -11,8 +12,13 @@ public sealed record FefoAllocation(long BatchId, string BatchNumber, long Quant
 public sealed class InventoryService
 {
     private readonly IInventoryRepository _inventory;
+    private readonly IProductRepository? _products;
 
-    public InventoryService(IInventoryRepository inventory) => _inventory = inventory;
+    public InventoryService(IInventoryRepository inventory, IProductRepository? products = null)
+    {
+        _inventory = inventory;
+        _products = products;
+    }
 
     /// <summary>
     /// Allocates requested quantity using FEFO (First Expired, First Out).
@@ -77,9 +83,58 @@ public sealed class InventoryService
     public Task BlockBatchAsync(long batchId, CancellationToken ct = default) =>
         _inventory.UpdateBatchStatusAsync(batchId, BatchStatus.Blocked, ct);
 
-    public async Task<IReadOnlyList<StockBatch>> GetExpiryAlertsAsync(int withinDays, DateTime todayLocal, CancellationToken ct = default)
+    public Task UnblockBatchAsync(long batchId, CancellationToken ct = default) =>
+        _inventory.UpdateBatchStatusAsync(batchId, BatchStatus.Active, ct);
+
+    public Task<IReadOnlyList<StockBatch>> GetExpiryAlertsAsync(int withinDays, DateTime todayLocal, CancellationToken ct = default)
     {
         var cutoff = todayLocal.Date.AddDays(withinDays);
-        return await _inventory.GetBatchesExpiringBeforeAsync(cutoff, includeExpired: true, ct).ConfigureAwait(false);
+        return _inventory.GetBatchesExpiringBeforeAsync(cutoff, includeExpired: true, todayLocal: todayLocal, cancellationToken: ct);
+    }
+
+    public Task<IReadOnlyList<StockBatch>> SearchBatchesAsync(BatchFilterQuery query, DateTime todayLocal, CancellationToken ct = default) =>
+        _inventory.SearchBatchesAsync(query, todayLocal, ct);
+
+    public async Task<StockExpiryAlertSummary> GetAlertSummaryAsync(DateTime todayLocal, CancellationToken ct = default)
+    {
+        var allActiveBatches = await _inventory.SearchBatchesAsync(
+            new BatchFilterQuery { IncludeDepleted = false }, todayLocal, ct).ConfigureAwait(false);
+
+        int expired = 0, critical = 0, warning = 0, upcoming = 0, blocked = 0;
+        long expiredValue = 0;
+        foreach (var b in allActiveBatches)
+        {
+            if (b.Status == BatchStatus.Blocked) blocked++;
+            var expStatus = b.GetExpiryStatus(todayLocal);
+            switch (expStatus)
+            {
+                case ExpiryStatus.Expired:
+                    expired++;
+                    expiredValue += Quantity.MultiplyPriceByQuantity(b.UnitCostMinor, b.RemainingQuantityMilli);
+                    break;
+                case ExpiryStatus.Critical:
+                    critical++;
+                    break;
+                case ExpiryStatus.Warning:
+                    warning++;
+                    break;
+                case ExpiryStatus.Upcoming:
+                    upcoming++;
+                    break;
+            }
+        }
+
+        int outOfStock = 0, lowStock = 0;
+        if (_products is not null)
+        {
+            var outPage = await _products.SearchAsync(
+                new ProductSearchQuery { StockFilter = StockStatusFilter.OutOfStock, Page = 1, PageSize = 1 }, ct).ConfigureAwait(false);
+            var lowPage = await _products.SearchAsync(
+                new ProductSearchQuery { StockFilter = StockStatusFilter.LowStock, Page = 1, PageSize = 1 }, ct).ConfigureAwait(false);
+            outOfStock = outPage.TotalCount;
+            lowStock = lowPage.TotalCount;
+        }
+
+        return new StockExpiryAlertSummary(outOfStock, lowStock, expired, critical, warning, upcoming, blocked, expiredValue);
     }
 }

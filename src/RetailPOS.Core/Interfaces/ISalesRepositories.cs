@@ -18,6 +18,8 @@ public interface ISalesRepository
     Task<IReadOnlyList<HeldCart>> GetHeldCartsAsync(CancellationToken cancellationToken = default);
     Task DeleteHeldCartAsync(long heldCartId, CancellationToken cancellationToken = default);
     Task<long> RecordReturnAsync(ReturnRecord returnRecord, CancellationToken cancellationToken = default);
+    Task<IReadOnlyDictionary<long, long>> GetReturnedQuantitiesBySaleAsync(long saleId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<SaleBatchAllocation>> GetBatchAllocationsForSaleItemAsync(long saleItemId, CancellationToken cancellationToken = default);
 }
 
 public interface IReportRepository

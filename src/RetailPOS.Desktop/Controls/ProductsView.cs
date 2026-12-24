@@ -1,6 +1,7 @@
 using System.Drawing;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
+using RetailPOS.Core.Enums;
 using RetailPOS.Core.ValueObjects;
 using RetailPOS.Desktop.Components;
 
@@ -9,7 +10,16 @@ namespace RetailPOS.Desktop.Controls;
 public sealed class ProductsView : UserControl
 {
     private readonly AppServices _services;
+    private readonly Action? _onAlertsChanged;
+
+    private readonly Label _totalCountLabel = new();
+    private readonly Label _lowStockCountLabel = new();
+    private readonly Label _outOfStockCountLabel = new();
+
     private readonly TextBox _searchBox;
+    private readonly ComboBox _categoryFilterCombo;
+    private readonly ComboBox _stockFilterCombo;
+    private readonly CheckBox _includeInactiveCheck;
     private readonly DataGridView _grid;
     private readonly Label _pageInfoLabel;
     private readonly Button _prevBtn;
@@ -17,54 +27,186 @@ public sealed class ProductsView : UserControl
     private IReadOnlyList<Product> _items = Array.Empty<Product>();
     private int _currentPage = 1;
     private int _totalPages = 1;
+    private bool _initializing = true;
     private const int PageSize = 50;
 
-    public ProductsView(AppServices services)
+    public ProductsView(AppServices services, Action? onAlertsChanged = null)
     {
         _services = services;
+        _onAlertsChanged = onAlertsChanged;
         Dock = DockStyle.Fill;
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // Top toolbar card
-        var toolbar = XonitTheme.CreateCard(new Padding(12));
+        // Compact clickable stock summary KPI strip
+        var kpiStrip = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 84,
+            BackColor = XonitTheme.Background,
+            WrapContents = true
+        };
+        kpiStrip.Controls.Add(MakeClickableKpi("Active Products", _totalCountLabel, XonitTheme.Primary, XonitTheme.PrimarySoft, 175, async () =>
+        {
+            SelectStockFilter(StockStatusFilter.All);
+            _currentPage = 1;
+            await LoadProductsAsync();
+        }));
+        kpiStrip.Controls.Add(MakeClickableKpi("Low Stock Alert", _lowStockCountLabel, XonitTheme.Warning, XonitTheme.WarningSoft, 175, async () =>
+        {
+            SelectStockFilter(StockStatusFilter.LowStock);
+            _currentPage = 1;
+            await LoadProductsAsync();
+        }));
+        kpiStrip.Controls.Add(MakeClickableKpi("Out of Stock", _outOfStockCountLabel, XonitTheme.Danger, XonitTheme.DangerSoft, 175, async () =>
+        {
+            SelectStockFilter(StockStatusFilter.OutOfStock);
+            _currentPage = 1;
+            await LoadProductsAsync();
+        }));
+
+        // Top toolbar card (wrapped rows so nothing clips at 1060px)
+        var toolbar = XonitTheme.CreateCard(new Padding(10, 8, 10, 8));
         toolbar.Dock = DockStyle.Top;
-        toolbar.Height = 58;
+        toolbar.AutoSize = true;
+        toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        _searchBox = new TextBox { PlaceholderText = "Search by name, SKU, or barcode...", Width = 280, Location = new Point(12, 16) };
-        _searchBox.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; _currentPage = 1; await LoadProductsAsync(); } };
+        var filterFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = XonitTheme.Surface,
+            Margin = Padding.Empty
+        };
 
-        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 32);
-        searchBtn.Location = new Point(300, 12);
-        searchBtn.Width = 80;
+        _searchBox = new TextBox
+        {
+            PlaceholderText = "Search name, SKU, or barcode...",
+            Width = 230,
+            Margin = new Padding(0, 5, 8, 6)
+        };
+        _searchBox.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                _currentPage = 1;
+                await LoadProductsAsync();
+            }
+        };
+
+        _categoryFilterCombo = new ComboBox
+        {
+            Width = 175,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Margin = new Padding(0, 5, 8, 6),
+            DisplayMember = "Text",
+            ValueMember = "Value"
+        };
+        _categoryFilterCombo.SelectedIndexChanged += async (_, _) =>
+        {
+            if (!_initializing) { _currentPage = 1; await LoadProductsAsync(); }
+        };
+
+        _stockFilterCombo = new ComboBox
+        {
+            Width = 175,
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Margin = new Padding(0, 5, 8, 6),
+            DisplayMember = "Text",
+            ValueMember = "Value"
+        };
+        _stockFilterCombo.Items.AddRange(new object[]
+        {
+            new FilterItem<StockStatusFilter>("All Stock Levels", StockStatusFilter.All),
+            new FilterItem<StockStatusFilter>("Needs Attention (Low/Out)", StockStatusFilter.NeedsAttention),
+            new FilterItem<StockStatusFilter>("Out of Stock Only", StockStatusFilter.OutOfStock),
+            new FilterItem<StockStatusFilter>("Low Stock Only", StockStatusFilter.LowStock),
+            new FilterItem<StockStatusFilter>("In Stock Only", StockStatusFilter.InStock)
+        });
+        _stockFilterCombo.SelectedIndex = 0;
+        _stockFilterCombo.SelectedIndexChanged += async (_, _) =>
+        {
+            if (!_initializing) { _currentPage = 1; await LoadProductsAsync(); }
+        };
+
+        _includeInactiveCheck = new CheckBox
+        {
+            Text = "Include inactive",
+            AutoSize = true,
+            Margin = new Padding(4, 7, 10, 6),
+            ForeColor = XonitTheme.TextSecondary
+        };
+        _includeInactiveCheck.CheckedChanged += async (_, _) =>
+        {
+            if (!_initializing) { _currentPage = 1; await LoadProductsAsync(); }
+        };
+
+        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 29);
+        searchBtn.Width = 74;
+        searchBtn.Margin = new Padding(0, 2, 6, 4);
         searchBtn.Click += async (_, _) => { _currentPage = 1; await LoadProductsAsync(); };
 
-        var addBtn = XonitTheme.CreatePrimaryButton("+ New Product", 32);
-        addBtn.Location = new Point(390, 12);
-        addBtn.Width = 118;
+        var clearBtn = XonitTheme.CreateSecondaryButton("Clear", 29);
+        clearBtn.Width = 64;
+        clearBtn.Margin = new Padding(0, 2, 0, 4);
+        clearBtn.Click += async (_, _) =>
+        {
+            _initializing = true;
+            _searchBox.Clear();
+            if (_categoryFilterCombo.Items.Count > 0) _categoryFilterCombo.SelectedIndex = 0;
+            _stockFilterCombo.SelectedIndex = 0;
+            _includeInactiveCheck.Checked = false;
+            _initializing = false;
+            _currentPage = 1;
+            await LoadProductsAsync();
+        };
+
+        filterFlow.Controls.AddRange(new Control[]
+        {
+            _searchBox, _categoryFilterCombo, _stockFilterCombo, _includeInactiveCheck, searchBtn, clearBtn
+        });
+
+        var actionFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = XonitTheme.Surface,
+            Padding = new Padding(0, 4, 0, 0),
+            Margin = Padding.Empty
+        };
+
+        var addBtn = XonitTheme.CreatePrimaryButton("+ New Product", 31);
+        addBtn.Width = 122;
+        addBtn.Margin = new Padding(0, 0, 6, 2);
         addBtn.Click += async (_, _) => await OpenProductDialogAsync(null);
 
-        var editBtn = XonitTheme.CreateSecondaryButton("Edit", 32);
-        editBtn.Location = new Point(516, 12);
+        var editBtn = XonitTheme.CreateSecondaryButton("Edit", 31);
         editBtn.Width = 74;
+        editBtn.Margin = new Padding(0, 0, 6, 2);
         editBtn.Click += async (_, _) => { var p = GetSelected(); if (p is not null) await OpenProductDialogAsync(p); };
 
-        var barcodeBtn = XonitTheme.CreateSecondaryButton("Barcodes", 32);
-        barcodeBtn.Location = new Point(598, 12);
+        var barcodeBtn = XonitTheme.CreateSecondaryButton("Barcodes", 31);
         barcodeBtn.Width = 90;
+        barcodeBtn.Margin = new Padding(0, 0, 6, 2);
         barcodeBtn.Click += async (_, _) => { var p = GetSelected(); if (p is not null) await OpenBarcodesDialogAsync(p); };
 
-        var catBtn = XonitTheme.CreateSecondaryButton("Categories", 32);
-        catBtn.Location = new Point(696, 12);
+        var catBtn = XonitTheme.CreateSecondaryButton("Categories", 31);
         catBtn.Width = 96;
+        catBtn.Margin = new Padding(0, 0, 6, 2);
         catBtn.Click += async (_, _) => await OpenCategoriesDialogAsync();
 
-        var deleteBtn = XonitTheme.CreateDangerButton("Deactivate", 32);
-        deleteBtn.Location = new Point(800, 12);
+        var deleteBtn = XonitTheme.CreateDangerButton("Deactivate", 31);
         deleteBtn.Width = 96;
+        deleteBtn.Margin = new Padding(0, 0, 6, 2);
         deleteBtn.Click += async (_, _) => await DeactivateSelectedAsync();
 
-        toolbar.Controls.AddRange(new Control[] { _searchBox, searchBtn, addBtn, editBtn, barcodeBtn, catBtn, deleteBtn });
+        actionFlow.Controls.AddRange(new Control[] { addBtn, editBtn, barcodeBtn, catBtn, deleteBtn });
+
+        toolbar.Controls.Add(actionFlow);
+        toolbar.Controls.Add(filterFlow);
 
         // Pagination footer
         var footer = XonitTheme.CreateCard(new Padding(12, 8, 12, 8));
@@ -78,7 +220,7 @@ public sealed class ProductsView : UserControl
         _pageInfoLabel = new Label { Text = "Page 1 of 1", Location = new Point(124, 14), AutoSize = true, ForeColor = XonitTheme.TextSecondary, Font = XonitTheme.SmallBoldFont };
 
         _nextBtn = XonitTheme.CreateSecondaryButton("Next →", 28);
-        _nextBtn.Location = new Point(260, 8);
+        _nextBtn.Location = new Point(310, 8);
         _nextBtn.Width = 90;
         _nextBtn.Click += async (_, _) => { if (_currentPage < _totalPages) { _currentPage++; await LoadProductsAsync(); } };
 
@@ -95,16 +237,73 @@ public sealed class ProductsView : UserControl
         _grid.Columns.Add("Price", "SELLING PRICE");
         _grid.Columns.Add("Reorder", "REORDER");
         _grid.Columns.Add("Stock", "AVAILABLE STOCK");
+        _grid.Columns.Add("StockStatus", "STOCK ALERT");
         _grid.CellDoubleClick += async (_, _) => { var p = GetSelected(); if (p is not null) await OpenProductDialogAsync(p); };
         gridCard.Controls.Add(_grid);
 
         Controls.Add(gridCard);
         Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 8 });
         Controls.Add(footer);
-        Controls.Add(new Panel { Dock = DockStyle.Top, Height = 12 });
+        Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         Controls.Add(toolbar);
+        Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
+        Controls.Add(kpiStrip);
 
-        Load += async (_, _) => await LoadProductsAsync();
+        Load += async (_, _) =>
+        {
+            await LoadCategoryDropdownAsync();
+            _initializing = false;
+            await LoadProductsAsync();
+        };
+    }
+
+    private static Panel MakeClickableKpi(string title, Label valueLabel, Color accent, Color softBg, int width, Func<Task> onClick)
+    {
+        var card = XonitTheme.CreateKpiCard(title, valueLabel, accent, softBg, width, 74);
+        card.Cursor = Cursors.Hand;
+        foreach (Control child in card.Controls)
+            child.Cursor = Cursors.Hand;
+
+        async void Handler(object? s, EventArgs e) => await onClick();
+        card.Click += Handler;
+        foreach (Control child in card.Controls)
+            child.Click += Handler;
+        return card;
+    }
+
+    private async Task LoadCategoryDropdownAsync()
+    {
+        var selected = _categoryFilterCombo.SelectedItem is FilterItem<long?> cur ? cur.Value : null;
+        var categories = await _services.ProductService.GetCategoriesAsync();
+        _categoryFilterCombo.Items.Clear();
+        _categoryFilterCombo.Items.Add(new FilterItem<long?>("All Categories", null));
+        foreach (var c in categories)
+            _categoryFilterCombo.Items.Add(new FilterItem<long?>(c.Name, c.CategoryId));
+
+        _categoryFilterCombo.SelectedIndex = 0;
+        if (selected.HasValue)
+        {
+            for (var i = 0; i < _categoryFilterCombo.Items.Count; i++)
+            {
+                if (_categoryFilterCombo.Items[i] is FilterItem<long?> item && item.Value == selected)
+                {
+                    _categoryFilterCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    private void SelectStockFilter(StockStatusFilter filter)
+    {
+        for (var i = 0; i < _stockFilterCombo.Items.Count; i++)
+        {
+            if (_stockFilterCombo.Items[i] is FilterItem<StockStatusFilter> item && item.Value == filter)
+            {
+                _stockFilterCombo.SelectedIndex = i;
+                return;
+            }
+        }
     }
 
     private Product? GetSelected()
@@ -116,7 +315,25 @@ public sealed class ProductsView : UserControl
 
     private async Task LoadProductsAsync()
     {
-        var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = _searchBox.Text, Page = _currentPage, PageSize = PageSize });
+        var totalActive = (await _services.ProductService.SearchAsync(new ProductSearchQuery { Page = 1, PageSize = 1 })).TotalCount;
+        var lowCount = (await _services.ProductService.SearchAsync(new ProductSearchQuery { StockFilter = StockStatusFilter.LowStock, Page = 1, PageSize = 1 })).TotalCount;
+        var outCount = (await _services.ProductService.SearchAsync(new ProductSearchQuery { StockFilter = StockStatusFilter.OutOfStock, Page = 1, PageSize = 1 })).TotalCount;
+        _totalCountLabel.Text = totalActive.ToString();
+        _lowStockCountLabel.Text = lowCount.ToString();
+        _outOfStockCountLabel.Text = outCount.ToString();
+
+        var catId = _categoryFilterCombo.SelectedItem is FilterItem<long?> c ? c.Value : null;
+        var stockFilter = _stockFilterCombo.SelectedItem is FilterItem<StockStatusFilter> sf ? sf.Value : StockStatusFilter.All;
+
+        var page = await _services.ProductService.SearchAsync(new ProductSearchQuery
+        {
+            SearchText = _searchBox.Text,
+            CategoryId = catId,
+            StockFilter = stockFilter,
+            IncludeInactive = _includeInactiveCheck.Checked,
+            Page = _currentPage,
+            PageSize = PageSize
+        });
         _items = page.Items;
         _totalPages = Math.Max(1, page.TotalPages);
         _pageInfoLabel.Text = $"Page {page.Page} of {_totalPages} ({page.TotalCount} products)";
@@ -126,12 +343,49 @@ public sealed class ProductsView : UserControl
         _grid.Rows.Clear();
         foreach (var p in _items)
         {
-            _grid.Rows.Add(
+            string badge;
+            Color fg;
+            Color bg;
+            if (!p.IsActive)
+            {
+                badge = "INACTIVE";
+                fg = XonitTheme.TextSecondary;
+                bg = XonitTheme.SurfaceMuted;
+            }
+            else if (p.AvailableStockMilli <= 0)
+            {
+                badge = "OUT OF STOCK";
+                fg = XonitTheme.Danger;
+                bg = XonitTheme.DangerSoft;
+            }
+            else if (p.ReorderLevelMilli > 0 && p.AvailableStockMilli <= p.ReorderLevelMilli)
+            {
+                badge = "LOW STOCK";
+                fg = XonitTheme.Warning;
+                bg = XonitTheme.WarningSoft;
+            }
+            else
+            {
+                badge = "IN STOCK";
+                fg = XonitTheme.Success;
+                bg = XonitTheme.SuccessSoft;
+            }
+
+            var rowIdx = _grid.Rows.Add(
                 p.Sku, p.ProductName, p.PrimaryBarcode ?? "-", p.CategoryName ?? "-",
                 Money.Format(p.CostPriceMinor), Money.Format(p.SellingPriceMinor),
                 Quantity.Format(p.ReorderLevelMilli),
-                $"{Quantity.Format(p.AvailableStockMilli)} {p.UnitCode}");
+                $"{Quantity.Format(p.AvailableStockMilli)} {p.UnitCode}",
+                badge);
+
+            var cell = _grid.Rows[rowIdx].Cells["StockStatus"];
+            cell.Style.ForeColor = fg;
+            cell.Style.BackColor = bg;
+            if (p.IsActive && (p.AvailableStockMilli <= 0 || (p.ReorderLevelMilli > 0 && p.AvailableStockMilli <= p.ReorderLevelMilli)))
+                cell.Style.Font = XonitTheme.SmallBoldFont;
         }
+
+        _onAlertsChanged?.Invoke();
     }
 
     private async Task DeactivateSelectedAsync()
@@ -305,5 +559,11 @@ public sealed class ProductsView : UserControl
         dlg.Controls.AddRange(new Control[] { list, nameBox, addBtn, closeBtn });
         await RefreshCats();
         dlg.ShowDialog(this);
+        await LoadCategoryDropdownAsync();
+    }
+
+    private sealed record FilterItem<T>(string Text, T Value)
+    {
+        public override string ToString() => Text;
     }
 }

@@ -44,4 +44,4 @@ C:\ProgramData\XONIT\RetailPOS\
 
 ## Status
 
-Currently initializing **Milestone 1 — Foundation**. See [DEVELOPMENT_ROADMAP.md](Docs/DEVELOPMENT_ROADMAP.md) for progress.
+V1.0 baseline implemented and verified (39+ automated tests passing). Currently executing **V2 Milestone 0 — Stabilization & Bug Fixes** per [XONIT_V2_IMPLEMENTATION_PLAN.md](Docs/XONIT_V2_IMPLEMENTATION_PLAN.md). See [DEVELOPMENT_ROADMAP.md](Docs/DEVELOPMENT_ROADMAP.md) for V1 history.

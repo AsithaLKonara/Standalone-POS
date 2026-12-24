@@ -36,11 +36,18 @@ public sealed class Pbkdf2PasswordHasher : IPasswordHasher
         if (string.IsNullOrEmpty(secret) || string.IsNullOrEmpty(hashBase64) || string.IsNullOrEmpty(saltBase64) || iterations <= 0)
             return false;
 
-        var salt = Convert.FromBase64String(saltBase64);
-        var expectedHash = Convert.FromBase64String(hashBase64);
-        var actualHash = Rfc2898DeriveBytes.Pbkdf2(secret, salt, iterations, HashAlgorithmName.SHA256, expectedHash.Length);
+        try
+        {
+            var salt = Convert.FromBase64String(saltBase64);
+            var expectedHash = Convert.FromBase64String(hashBase64);
+            var actualHash = Rfc2898DeriveBytes.Pbkdf2(secret, salt, iterations, HashAlgorithmName.SHA256, expectedHash.Length);
 
-        return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+            return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     public string GenerateRecoveryCode()

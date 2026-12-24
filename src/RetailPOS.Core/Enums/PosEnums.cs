@@ -68,3 +68,24 @@ public enum PaperWidth
     Mm58 = 58,
     Mm80 = 80
 }
+
+public enum StockStatusFilter
+{
+    All = 0,
+    InStock = 1,
+    LowStock = 2,
+    OutOfStock = 3,
+    NeedsAttention = 4
+}
+
+public enum ExpiryFilterOption
+{
+    All = 0,
+    ExpiringOrExpired60 = 1,
+    Expired = 2,
+    Critical7 = 3,
+    Warning30 = 4,
+    Upcoming60 = 5,
+    Normal = 6,
+    NoExpiry = 7
+}

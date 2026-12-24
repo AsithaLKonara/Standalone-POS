@@ -18,7 +18,10 @@ public sealed class ReportRepository : IReportRepository
 
     public ReportRepository(ISqliteConnectionFactory connectionFactory) => _connectionFactory = connectionFactory;
 
-    public async Task<DashboardKpis> GetDashboardKpisAsync(string businessDateLocal, DateTime todayLocal, CancellationToken cancellationToken = default)
+    public Task<DashboardKpis> GetDashboardKpisAsync(string businessDateLocal, DateTime todayLocal, CancellationToken cancellationToken = default) =>
+        GetKpisForRangeAsync(businessDateLocal, businessDateLocal, todayLocal, cancellationToken);
+
+    public async Task<DashboardKpis> GetKpisForRangeAsync(string fromDateLocal, string toDateLocal, DateTime todayLocal, CancellationToken cancellationToken = default)
     {
         var today = todayLocal.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var criticalCutoff = todayLocal.Date.AddDays(7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -33,17 +36,32 @@ public sealed class ReportRepository : IReportRepository
                    COALESCE(SUM(ItemDiscountTotalMinor + BillDiscountMinor), 0) AS Discounts,
                    COALESCE(SUM(TotalCogsMinor), 0) AS Cogs
             FROM Sales
-            WHERE SaleDate = @Date;
+            WHERE SaleDate >= @From AND SaleDate <= @To;
             """,
-            new { Date = businessDateLocal }).ConfigureAwait(false);
+            new { From = fromDateLocal, To = toDateLocal }).ConfigureAwait(false);
 
         var returnsMinor = await conn.ExecuteScalarAsync<long>(
             """
             SELECT COALESCE(SUM(TotalRefundMinor), 0)
             FROM Returns
-            WHERE ReturnDate = @Date AND ReturnType = 1;
+            WHERE ReturnDate >= @From AND ReturnDate <= @To AND ReturnType = 1;
             """,
-            new { Date = businessDateLocal }).ConfigureAwait(false);
+            new { From = fromDateLocal, To = toDateLocal }).ConfigureAwait(false);
+
+        // Reverse COGS for customer return items that were restocked back into inventory.
+        var returnedCogsMinor = await conn.ExecuteScalarAsync<long>(
+            """
+            SELECT COALESCE(SUM(
+                CASE WHEN ri.Restocked = 1 AND si.QuantityMilli > 0
+                     THEN CAST(((ri.QuantityMilli * si.CogsMinor) + (si.QuantityMilli / 2)) / si.QuantityMilli AS INTEGER)
+                     ELSE 0 END
+            ), 0)
+            FROM ReturnItems ri
+            INNER JOIN Returns r ON r.ReturnId = ri.ReturnId
+            LEFT JOIN SaleItems si ON si.SaleItemId = ri.SaleItemId
+            WHERE r.ReturnDate >= @From AND r.ReturnDate <= @To AND r.ReturnType = 1;
+            """,
+            new { From = fromDateLocal, To = toDateLocal }).ConfigureAwait(false);
 
         var lowStockCount = await conn.ExecuteScalarAsync<int>(
             """
@@ -71,10 +89,11 @@ public sealed class ReportRepository : IReportRepository
             new { Today = today, Critical = criticalCutoff, Warning = warningCutoff }).ConfigureAwait(false);
 
         var netSales = salesStats.Revenue - returnsMinor;
-        var grossProfit = netSales - salesStats.Cogs;
+        var netCogs = Math.Max(0L, salesStats.Cogs - returnedCogsMinor);
+        var grossProfit = netSales - netCogs;
 
         return new DashboardKpis(
-            businessDateLocal,
+            fromDateLocal == toDateLocal ? fromDateLocal : $"{fromDateLocal}..{toDateLocal}",
             salesStats.Revenue,
             salesStats.TxCount,
             grossProfit,
@@ -91,16 +110,43 @@ public sealed class ReportRepository : IReportRepository
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var rows = await conn.QueryAsync<dynamic>(
             """
-            SELECT SaleDate,
-                   COUNT(*) AS Transactions,
-                   COALESCE(SUM(SubtotalMinor), 0) AS GrossSalesMinor,
-                   COALESCE(SUM(ItemDiscountTotalMinor + BillDiscountMinor), 0) AS DiscountsMinor,
-                   COALESCE(SUM(TotalMinor), 0) AS NetSalesMinor,
-                   COALESCE(SUM(TotalCogsMinor), 0) AS CogsMinor
-            FROM Sales
-            WHERE SaleDate >= @From AND SaleDate <= @To
-            GROUP BY SaleDate
-            ORDER BY SaleDate DESC;
+            WITH DailySales AS (
+                SELECT SaleDate,
+                       COUNT(*) AS Transactions,
+                       COALESCE(SUM(SubtotalMinor), 0) AS GrossSalesMinor,
+                       COALESCE(SUM(ItemDiscountTotalMinor + BillDiscountMinor), 0) AS DiscountsMinor,
+                       COALESCE(SUM(TotalMinor), 0) AS SaleTotalMinor,
+                       COALESCE(SUM(TotalCogsMinor), 0) AS CogsMinor
+                FROM Sales
+                WHERE SaleDate >= @From AND SaleDate <= @To
+                GROUP BY SaleDate
+            ),
+            DailyReturns AS (
+                SELECT r.ReturnDate AS SaleDate,
+                       COALESCE(SUM(r.TotalRefundMinor), 0) AS RefundMinor,
+                       COALESCE(SUM((
+                           SELECT COALESCE(SUM(
+                               CASE WHEN ri.Restocked = 1 AND si.QuantityMilli > 0
+                                    THEN CAST(((ri.QuantityMilli * si.CogsMinor) + (si.QuantityMilli / 2)) / si.QuantityMilli AS INTEGER)
+                                    ELSE 0 END
+                           ), 0)
+                           FROM ReturnItems ri
+                           LEFT JOIN SaleItems si ON si.SaleItemId = ri.SaleItemId
+                           WHERE ri.ReturnId = r.ReturnId
+                       )), 0) AS ReturnedCogsMinor
+                FROM Returns r
+                WHERE r.ReturnType = 1 AND r.ReturnDate >= @From AND r.ReturnDate <= @To
+                GROUP BY r.ReturnDate
+            )
+            SELECT ds.SaleDate,
+                   ds.Transactions,
+                   ds.GrossSalesMinor,
+                   ds.DiscountsMinor,
+                   (ds.SaleTotalMinor - COALESCE(dr.RefundMinor, 0)) AS NetSalesMinor,
+                   MAX(0, ds.CogsMinor - COALESCE(dr.ReturnedCogsMinor, 0)) AS CogsMinor
+            FROM DailySales ds
+            LEFT JOIN DailyReturns dr ON dr.SaleDate = ds.SaleDate
+            ORDER BY ds.SaleDate DESC;
             """,
             new { From = fromDateLocal, To = toDateLocal }).ConfigureAwait(false);
 
@@ -119,15 +165,46 @@ public sealed class ReportRepository : IReportRepository
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var rows = await conn.QueryAsync<dynamic>(
             """
-            SELECT si.ProductId, si.ProductName, si.Sku,
-                   COALESCE(SUM(si.QuantityMilli), 0) AS QuantitySoldMilli,
-                   COALESCE(SUM(si.LineTotalMinor), 0) AS NetSalesMinor,
-                   COALESCE(SUM(si.CogsMinor), 0) AS CogsMinor
-            FROM SaleItems si
-            INNER JOIN Sales s ON s.SaleId = si.SaleId
-            WHERE s.SaleDate >= @From AND s.SaleDate <= @To
-              AND (@ProductId IS NULL OR si.ProductId = @ProductId)
-            GROUP BY si.ProductId, si.ProductName, si.Sku
+            WITH Sold AS (
+                SELECT si.ProductId, si.ProductName, si.Sku,
+                       COALESCE(SUM(si.QuantityMilli), 0) AS QuantitySoldMilli,
+                       COALESCE(SUM(
+                           CASE WHEN (s.SubtotalMinor - s.ItemDiscountTotalMinor) > 0
+                                THEN CAST(((si.LineTotalMinor * (s.SubtotalMinor - s.ItemDiscountTotalMinor - s.BillDiscountMinor))
+                                           + ((s.SubtotalMinor - s.ItemDiscountTotalMinor) / 2))
+                                          / (s.SubtotalMinor - s.ItemDiscountTotalMinor) AS INTEGER)
+                                ELSE si.LineTotalMinor END
+                       ), 0) AS SalesMinor,
+                       COALESCE(SUM(si.CogsMinor), 0) AS CogsMinor
+                FROM SaleItems si
+                INNER JOIN Sales s ON s.SaleId = si.SaleId
+                WHERE s.SaleDate >= @From AND s.SaleDate <= @To
+                  AND (@ProductId IS NULL OR si.ProductId = @ProductId)
+                GROUP BY si.ProductId, si.ProductName, si.Sku
+            ),
+            Ret AS (
+                SELECT ri.ProductId,
+                       COALESCE(SUM(ri.QuantityMilli), 0) AS QtyReturnedMilli,
+                       COALESCE(SUM(ri.LineTotalMinor), 0) AS RefundMinor,
+                       COALESCE(SUM(
+                           CASE WHEN ri.Restocked = 1 AND si.QuantityMilli > 0
+                                THEN CAST(((ri.QuantityMilli * si.CogsMinor) + (si.QuantityMilli / 2)) / si.QuantityMilli AS INTEGER)
+                                ELSE 0 END
+                       ), 0) AS ReturnedCogsMinor
+                FROM ReturnItems ri
+                INNER JOIN Returns r ON r.ReturnId = ri.ReturnId
+                LEFT JOIN SaleItems si ON si.SaleItemId = ri.SaleItemId
+                WHERE r.ReturnType = 1
+                  AND r.ReturnDate >= @From AND r.ReturnDate <= @To
+                  AND (@ProductId IS NULL OR ri.ProductId = @ProductId)
+                GROUP BY ri.ProductId
+            )
+            SELECT s.ProductId, s.ProductName, s.Sku,
+                   MAX(0, s.QuantitySoldMilli - COALESCE(rt.QtyReturnedMilli, 0)) AS QuantitySoldMilli,
+                   (s.SalesMinor - COALESCE(rt.RefundMinor, 0)) AS NetSalesMinor,
+                   MAX(0, s.CogsMinor - COALESCE(rt.ReturnedCogsMinor, 0)) AS CogsMinor
+            FROM Sold s
+            LEFT JOIN Ret rt ON rt.ProductId = s.ProductId
             ORDER BY NetSalesMinor DESC;
             """,
             new { From = fromDateLocal, To = toDateLocal, ProductId = productId }).ConfigureAwait(false);
@@ -145,9 +222,12 @@ public sealed class ReportRepository : IReportRepository
     public async Task<IReadOnlyList<PaymentReportRow>> GetPaymentReportAsync(string fromDateLocal, string toDateLocal, PaymentMethod? method = null, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        // Subtract over-tendered cash change from Cash payments so collected totals match actual net revenue.
         var rows = await conn.QueryAsync<dynamic>(
             """
-            SELECT p.Method, COUNT(*) AS Cnt, COALESCE(SUM(p.AmountMinor), 0) AS TotalMinor
+            SELECT p.Method,
+                   COUNT(*) AS Cnt,
+                   COALESCE(SUM(MAX(0, p.AmountMinor - CASE WHEN p.Method = 1 THEN s.ChangeMinor ELSE 0 END)), 0) AS TotalMinor
             FROM Payments p
             INNER JOIN Sales s ON s.SaleId = p.SaleId
             WHERE s.SaleDate >= @From AND s.SaleDate <= @To
@@ -167,7 +247,7 @@ public sealed class ReportRepository : IReportRepository
             """
             SELECT m.MovementId, m.ProductId, p.ProductName, m.MovementType,
                    ABS(m.QuantityChangeMilli) AS QuantityLostMilli,
-                   CAST(ROUND(ABS(m.QuantityChangeMilli) * m.UnitCostMinor / 1000.0) AS INTEGER) AS LossValueMinor,
+                   CAST(((ABS(m.QuantityChangeMilli) * m.UnitCostMinor) + 500) / 1000 AS INTEGER) AS LossValueMinor,
                    m.Reason, m.CreatedAtUtc
             FROM StockMovements m
             INNER JOIN Products p ON p.ProductId = m.ProductId

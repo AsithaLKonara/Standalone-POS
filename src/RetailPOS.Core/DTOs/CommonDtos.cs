@@ -15,9 +15,35 @@ public sealed class ProductSearchQuery
 {
     public string? SearchText { get; set; }
     public long? CategoryId { get; set; }
+    public StockStatusFilter StockFilter { get; set; } = StockStatusFilter.All;
     public bool IncludeInactive { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 50;
+}
+
+public sealed class BatchFilterQuery
+{
+    public string? SearchText { get; set; }
+    public ExpiryFilterOption ExpiryFilter { get; set; } = ExpiryFilterOption.All;
+    public BatchStatus? Status { get; set; }
+    public long? SupplierId { get; set; }
+    public bool IncludeDepleted { get; set; }
+}
+
+public sealed record StockExpiryAlertSummary(
+    int OutOfStockCount,
+    int LowStockCount,
+    int ExpiredBatchCount,
+    int CriticalExpiryCount,
+    int WarningExpiryCount,
+    int UpcomingExpiryCount,
+    int BlockedBatchCount,
+    long ExpiredStockValueMinor)
+{
+    public int StockAlertCount => OutOfStockCount + LowStockCount;
+    public int UrgentExpiryCount => ExpiredBatchCount + CriticalExpiryCount;
+    public int TotalAlertCount => StockAlertCount + ExpiredBatchCount + CriticalExpiryCount + WarningExpiryCount;
+    public bool HasCriticalAlerts => ExpiredBatchCount > 0 || OutOfStockCount > 0 || CriticalExpiryCount > 0;
 }
 
 public sealed class Receipt

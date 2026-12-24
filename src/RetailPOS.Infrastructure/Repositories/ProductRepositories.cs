@@ -2,6 +2,7 @@ using System.Globalization;
 using Dapper;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
+using RetailPOS.Core.Enums;
 using RetailPOS.Core.Exceptions;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Database;
@@ -216,6 +217,33 @@ public sealed class ProductRepository : IProductRepository
                 """);
         }
 
+        const string availExpr = """
+            COALESCE((
+                SELECT SUM(b.RemainingQuantityMilli)
+                FROM StockBatches b
+                WHERE b.ProductId = p.ProductId
+                  AND b.Status = 1
+                  AND b.RemainingQuantityMilli > 0
+                  AND (b.ExpiryDate IS NULL OR b.ExpiryDate >= @TodayLocal)
+            ), 0)
+            """;
+
+        switch (query.StockFilter)
+        {
+            case StockStatusFilter.OutOfStock:
+                where.Add($"{availExpr} <= 0");
+                break;
+            case StockStatusFilter.LowStock:
+                where.Add($"{availExpr} > 0 AND p.ReorderLevelMilli > 0 AND {availExpr} <= p.ReorderLevelMilli");
+                break;
+            case StockStatusFilter.NeedsAttention:
+                where.Add($"({availExpr} <= 0 OR (p.ReorderLevelMilli > 0 AND {availExpr} <= p.ReorderLevelMilli))");
+                break;
+            case StockStatusFilter.InStock:
+                where.Add($"{availExpr} > 0 AND (p.ReorderLevelMilli <= 0 OR {availExpr} > p.ReorderLevelMilli)");
+                break;
+        }
+
         var whereSql = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : string.Empty;
 
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -350,13 +378,13 @@ public sealed class ProductRepository : IProductRepository
                 },
                 transaction: tx).ConfigureAwait(false);
 
+            await conn.ExecuteAsync(
+                "UPDATE Barcodes SET IsPrimary = 0 WHERE ProductId = @ProductId;",
+                new { product.ProductId },
+                transaction: tx).ConfigureAwait(false);
+
             if (!string.IsNullOrWhiteSpace(product.PrimaryBarcode))
             {
-                await conn.ExecuteAsync(
-                    "UPDATE Barcodes SET IsPrimary = 0 WHERE ProductId = @ProductId;",
-                    new { product.ProductId },
-                    transaction: tx).ConfigureAwait(false);
-
                 var exists = await conn.ExecuteScalarAsync<long>(
                     "SELECT COUNT(*) FROM Barcodes WHERE ProductId = @ProductId AND Barcode = @Barcode COLLATE NOCASE;",
                     new { product.ProductId, Barcode = product.PrimaryBarcode.Trim() },

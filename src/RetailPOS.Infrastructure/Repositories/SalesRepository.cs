@@ -60,11 +60,26 @@ public sealed class SalesRepository : ISalesRepository
     public async Task<string> GenerateNextReceiptNumberAsync(string terminalId, string dateLocal, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var count = await conn.ExecuteScalarAsync<long>(
-            "SELECT COUNT(*) FROM Sales WHERE SaleDate = @SaleDate AND TerminalId = @TerminalId;",
-            new { SaleDate = dateLocal, TerminalId = terminalId }).ConfigureAwait(false);
+        return await GenerateNextReceiptNumberCoreAsync(conn, null, terminalId, dateLocal).ConfigureAwait(false);
+    }
+
+    private static async Task<string> GenerateNextReceiptNumberCoreAsync(
+        Microsoft.Data.Sqlite.SqliteConnection conn,
+        Microsoft.Data.Sqlite.SqliteTransaction? tx,
+        string terminalId,
+        string dateLocal)
+    {
         var compactDate = dateLocal.Replace("-", string.Empty, StringComparison.Ordinal);
-        return $"{terminalId}-{compactDate}-{count + 1:D5}";
+        var prefix = $"{terminalId}-{compactDate}-";
+        var maxSeq = await conn.ExecuteScalarAsync<long>(
+            """
+            SELECT COALESCE(MAX(CAST(SUBSTR(ReceiptNumber, @PrefixLen + 1) AS INTEGER)), 0)
+            FROM Sales
+            WHERE ReceiptNumber LIKE @PrefixLike;
+            """,
+            new { PrefixLen = prefix.Length, PrefixLike = prefix + "%" },
+            transaction: tx).ConfigureAwait(false);
+        return $"{prefix}{maxSeq + 1:D5}";
     }
 
     public async Task<long> CommitSaleAtomicAsync(Sale sale, DateTime todayLocal, CancellationToken cancellationToken = default)
@@ -73,20 +88,38 @@ public sealed class SalesRepository : ISalesRepository
         var nowUtc = (sale.CreatedAtUtc == default ? DateTime.UtcNow : sale.CreatedAtUtc).ToUniversalTime().ToString("O");
 
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        // Use IMMEDIATE write lock so concurrent cashiers serialize cleanly instead of racing on the last unit.
+        using var tx = conn.BeginTransaction(deferred: false);
 
         try
         {
             // Idempotency guard against duplicate checkout submissions
-            var existingId = await conn.ExecuteScalarAsync<long?>(
-                "SELECT SaleId FROM Sales WHERE IdempotencyKey = @IdempotencyKey;",
+            var existing = await conn.QuerySingleOrDefaultAsync<SaleRow>(
+                "SELECT * FROM Sales WHERE IdempotencyKey = @IdempotencyKey;",
                 new { sale.IdempotencyKey },
                 transaction: tx).ConfigureAwait(false);
 
-            if (existingId.HasValue)
+            if (existing is not null)
             {
                 await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
-                return existingId.Value;
+                sale.SaleId = existing.SaleId;
+                sale.TransactionId = existing.TransactionId;
+                sale.ReceiptNumber = existing.ReceiptNumber;
+                sale.SubtotalMinor = existing.SubtotalMinor;
+                sale.ItemDiscountTotalMinor = existing.ItemDiscountTotalMinor;
+                sale.BillDiscountMinor = existing.BillDiscountMinor;
+                sale.TotalMinor = existing.TotalMinor;
+                sale.TotalCogsMinor = existing.TotalCogsMinor;
+                sale.PaidTotalMinor = existing.PaidTotalMinor;
+                sale.ChangeMinor = existing.ChangeMinor;
+                sale.Status = (SaleStatus)existing.Status;
+                sale.CreatedAtUtc = DateTime.Parse(existing.CreatedAtUtc, null, DateTimeStyles.RoundtripKind);
+                return existing.SaleId;
+            }
+
+            if (string.IsNullOrWhiteSpace(sale.ReceiptNumber))
+            {
+                sale.ReceiptNumber = await GenerateNextReceiptNumberCoreAsync(conn, tx, sale.TerminalId, sale.SaleDateLocal).ConfigureAwait(false);
             }
 
             // Insert sale header (TotalCogsMinor updated after FEFO allocation)
@@ -303,13 +336,87 @@ public sealed class SalesRepository : ISalesRepository
         await conn.ExecuteAsync("DELETE FROM HeldCarts WHERE HeldCartId = @HeldCartId;", new { HeldCartId = heldCartId }).ConfigureAwait(false);
     }
 
+    public async Task<IReadOnlyDictionary<long, long>> GetReturnedQuantitiesBySaleAsync(long saleId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<(long SaleItemId, long ReturnedQty)>(
+            """
+            SELECT ri.SaleItemId, COALESCE(SUM(ri.QuantityMilli), 0) AS ReturnedQty
+            FROM ReturnItems ri
+            INNER JOIN Returns r ON r.ReturnId = ri.ReturnId
+            WHERE r.SaleId = @SaleId AND r.ReturnType = 1 AND ri.SaleItemId IS NOT NULL
+            GROUP BY ri.SaleItemId;
+            """,
+            new { SaleId = saleId }).ConfigureAwait(false);
+        return rows.ToDictionary(r => r.SaleItemId, r => r.ReturnedQty);
+    }
+
+    public async Task<IReadOnlyList<SaleBatchAllocation>> GetBatchAllocationsForSaleItemAsync(long saleItemId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<SaleBatchAllocation>(
+            "SELECT * FROM SaleBatchAllocations WHERE SaleItemId = @SaleItemId ORDER BY AllocationId ASC;",
+            new { SaleItemId = saleItemId }).ConfigureAwait(false);
+        return rows.ToList();
+    }
+
     public async Task<long> RecordReturnAsync(ReturnRecord returnRecord, CancellationToken cancellationToken = default)
     {
+        if (returnRecord.Items.Count == 0)
+            throw new ValidationException("Return must include at least one item.");
+
         var nowUtc = (returnRecord.CreatedAtUtc == default ? DateTime.UtcNow : returnRecord.CreatedAtUtc).ToUniversalTime().ToString("O");
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        using var tx = conn.BeginTransaction(deferred: false);
         try
         {
+            var pendingReturnBySaleItem = new Dictionary<long, long>();
+
+            foreach (var item in returnRecord.Items)
+            {
+                if (item.QuantityMilli <= 0)
+                    throw new ValidationException("Return quantity must be greater than zero.");
+
+                if (returnRecord.ReturnType == ReturnType.Customer && item.SaleItemId.HasValue)
+                {
+                    var soldQty = await conn.ExecuteScalarAsync<long?>(
+                        "SELECT QuantityMilli FROM SaleItems WHERE SaleItemId = @SaleItemId;",
+                        new { item.SaleItemId },
+                        transaction: tx).ConfigureAwait(false)
+                        ?? throw new EntityNotFoundException("SaleItem", item.SaleItemId.Value);
+
+                    var alreadyReturned = await conn.ExecuteScalarAsync<long>(
+                        """
+                        SELECT COALESCE(SUM(ri.QuantityMilli), 0)
+                        FROM ReturnItems ri
+                        INNER JOIN Returns r ON r.ReturnId = ri.ReturnId
+                        WHERE ri.SaleItemId = @SaleItemId AND r.ReturnType = 1;
+                        """,
+                        new { item.SaleItemId },
+                        transaction: tx).ConfigureAwait(false);
+
+                    var batchPending = pendingReturnBySaleItem.TryGetValue(item.SaleItemId.Value, out var p) ? p : 0L;
+                    if (alreadyReturned + batchPending + item.QuantityMilli > soldQty)
+                    {
+                        var remaining = Math.Max(0L, soldQty - alreadyReturned - batchPending);
+                        throw new ValidationException($"Return quantity exceeds remaining returnable quantity ({Quantity.Format(remaining)}).");
+                    }
+
+                    pendingReturnBySaleItem[item.SaleItemId.Value] = batchPending + item.QuantityMilli;
+                }
+                else if (returnRecord.ReturnType == ReturnType.Supplier && item.BatchId.HasValue)
+                {
+                    var batch = await conn.QuerySingleOrDefaultAsync<BatchRow>(
+                        "SELECT BatchId, BatchNumber, ProductId, RemainingQuantityMilli, UnitCostMinor, Status FROM StockBatches WHERE BatchId = @BatchId;",
+                        new { item.BatchId },
+                        transaction: tx).ConfigureAwait(false)
+                        ?? throw new EntityNotFoundException("StockBatch", item.BatchId.Value);
+
+                    if (batch.RemainingQuantityMilli < item.QuantityMilli)
+                        throw new InsufficientStockException(batch.ProductId, batch.BatchNumber, item.QuantityMilli, batch.RemainingQuantityMilli);
+                }
+            }
+
             var returnId = await conn.ExecuteScalarAsync<long>(
                 """
                 INSERT INTO Returns (
@@ -337,9 +444,18 @@ public sealed class SalesRepository : ISalesRepository
 
             foreach (var item in returnRecord.Items)
             {
+                var targetBatchId = item.BatchId;
+                if (!targetBatchId.HasValue && returnRecord.ReturnType == ReturnType.Customer && item.SaleItemId.HasValue)
+                {
+                    targetBatchId = await conn.ExecuteScalarAsync<long?>(
+                        "SELECT BatchId FROM SaleBatchAllocations WHERE SaleItemId = @SaleItemId ORDER BY AllocationId ASC LIMIT 1;",
+                        new { item.SaleItemId },
+                        transaction: tx).ConfigureAwait(false);
+                }
+
                 var shouldRestock = returnRecord.ReturnType == ReturnType.Customer
                                     && item.InspectionStatus == ItemInspectionStatus.Acceptable
-                                    && item.BatchId.HasValue;
+                                    && targetBatchId.HasValue;
 
                 await conn.ExecuteAsync(
                     """
@@ -356,7 +472,7 @@ public sealed class SalesRepository : ISalesRepository
                         ReturnId = returnId,
                         item.ProductId,
                         item.SaleItemId,
-                        item.BatchId,
+                        BatchId = targetBatchId,
                         item.QuantityMilli,
                         item.UnitAmountMinor,
                         item.LineTotalMinor,
@@ -375,7 +491,7 @@ public sealed class SalesRepository : ISalesRepository
                             Status = CASE WHEN Status = 4 THEN 1 ELSE Status END
                         WHERE BatchId = @BatchId;
                         """,
-                        new { item.BatchId, Qty = item.QuantityMilli },
+                        new { BatchId = targetBatchId, Qty = item.QuantityMilli },
                         transaction: tx).ConfigureAwait(false);
 
                     await conn.ExecuteAsync(
@@ -391,7 +507,7 @@ public sealed class SalesRepository : ISalesRepository
                         new
                         {
                             item.ProductId,
-                            item.BatchId,
+                            BatchId = targetBatchId,
                             MovementType = (int)StockMovementType.CustomerReturn,
                             Qty = item.QuantityMilli,
                             UnitCostMinor = item.UnitAmountMinor,
@@ -402,16 +518,16 @@ public sealed class SalesRepository : ISalesRepository
                         },
                         transaction: tx).ConfigureAwait(false);
                 }
-                else if (returnRecord.ReturnType == ReturnType.Supplier && item.BatchId.HasValue)
+                else if (returnRecord.ReturnType == ReturnType.Supplier && targetBatchId.HasValue)
                 {
                     await conn.ExecuteAsync(
                         """
                         UPDATE StockBatches
                         SET RemainingQuantityMilli = RemainingQuantityMilli - @Qty,
                             Status = CASE WHEN RemainingQuantityMilli - @Qty <= 0 THEN 4 ELSE Status END
-                        WHERE BatchId = @BatchId;
+                        WHERE BatchId = @BatchId AND RemainingQuantityMilli >= @Qty;
                         """,
-                        new { item.BatchId, Qty = item.QuantityMilli },
+                        new { BatchId = targetBatchId, Qty = item.QuantityMilli },
                         transaction: tx).ConfigureAwait(false);
 
                     await conn.ExecuteAsync(
@@ -427,7 +543,7 @@ public sealed class SalesRepository : ISalesRepository
                         new
                         {
                             item.ProductId,
-                            item.BatchId,
+                            BatchId = targetBatchId,
                             MovementType = (int)StockMovementType.SupplierReturn,
                             Qty = -item.QuantityMilli,
                             UnitCostMinor = item.UnitAmountMinor,
@@ -442,9 +558,27 @@ public sealed class SalesRepository : ISalesRepository
 
             if (returnRecord.ReturnType == ReturnType.Customer && returnRecord.SaleId.HasValue)
             {
+                var totalSold = await conn.ExecuteScalarAsync<long>(
+                    "SELECT COALESCE(SUM(QuantityMilli), 0) FROM SaleItems WHERE SaleId = @SaleId;",
+                    new { SaleId = returnRecord.SaleId.Value },
+                    transaction: tx).ConfigureAwait(false);
+                var totalReturned = await conn.ExecuteScalarAsync<long>(
+                    """
+                    SELECT COALESCE(SUM(ri.QuantityMilli), 0)
+                    FROM ReturnItems ri
+                    INNER JOIN Returns r ON r.ReturnId = ri.ReturnId
+                    WHERE r.SaleId = @SaleId AND r.ReturnType = 1;
+                    """,
+                    new { SaleId = returnRecord.SaleId.Value },
+                    transaction: tx).ConfigureAwait(false);
+
+                var newStatus = (totalSold > 0 && totalReturned >= totalSold)
+                    ? SaleStatus.FullyReturned
+                    : SaleStatus.PartiallyReturned;
+
                 await conn.ExecuteAsync(
                     "UPDATE Sales SET Status = @Status WHERE SaleId = @SaleId;",
-                    new { Status = (int)SaleStatus.PartiallyReturned, SaleId = returnRecord.SaleId.Value },
+                    new { Status = (int)newStatus, SaleId = returnRecord.SaleId.Value },
                     transaction: tx).ConfigureAwait(false);
             }
 

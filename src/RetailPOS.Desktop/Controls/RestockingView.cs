@@ -108,58 +108,82 @@ public sealed class RestockingView : UserControl
     private async Task OpenPurchaseDialogAsync()
     {
         var suppliers = await _services.Inventory.GetSuppliersAsync();
-        var products = (await _services.ProductService.SearchAsync(new ProductSearchQuery { Page = 1, PageSize = 100 })).Items;
-        if (products.Count == 0) { MessageBox.Show("Register a product first.", "Purchase Order", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        using var picker = new RetailPOS.Desktop.Forms.ProductPickerDialog(_services, "Select Product for Purchase Order");
+        if (picker.ShowDialog(this) != DialogResult.OK || picker.SelectedProduct is null)
+            return;
 
-        using var dlg = XonitTheme.CreateModalDialog("Record Purchase Order", 440, 350);
+        var selectedProduct = picker.SelectedProduct;
+
+        using var dlg = XonitTheme.CreateModalDialog($"Record Purchase Order — {selectedProduct.ProductName}", 440, 350);
         var refBox = new TextBox { Location = new Point(155, 22), Width = 250, Text = $"PO-{DateTime.Now:yyyyMMddHHmm}" };
         var supCombo = new ComboBox { Location = new Point(155, 58), Width = 250, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = suppliers.ToList(), DisplayMember = "Name", ValueMember = "SupplierId" };
-        var prodCombo = new ComboBox { Location = new Point(155, 94), Width = 250, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = products.ToList(), DisplayMember = "ProductName", ValueMember = "ProductId" };
+        var prodLabel = new Label { Location = new Point(155, 96), Width = 250, AutoEllipsis = true, Font = XonitTheme.BodyBoldFont, Text = $"{selectedProduct.ProductName} ({selectedProduct.Sku})" };
         var qtyBox = new TextBox { Location = new Point(155, 130), Width = 250, Text = "20" };
-        var costBox = new TextBox { Location = new Point(155, 166), Width = 250, Text = "100.00" };
+        var costBox = new TextBox { Location = new Point(155, 166), Width = 250, Text = Money.FromMinorUnits(selectedProduct.CostPriceMinor).ToString("0.00") };
         var expiryPicker = new DateTimePicker { Location = new Point(155, 202), Width = 250, ShowCheckBox = true, Checked = true, Value = DateTime.Today.AddDays(90) };
         var saveBtn = XonitTheme.CreatePrimaryButton("Receive Purchase Stock", 38);
         saveBtn.Location = new Point(155, 254);
         saveBtn.Width = 250;
         saveBtn.Click += async (_, _) =>
         {
-            decimal.TryParse(qtyBox.Text, out var qty);
-            decimal.TryParse(costBox.Text, out var cost);
-            var qtyMilli = Quantity.ToMilliUnits(qty);
-            var costMinor = Money.ToMinorUnits(cost);
-            var total = Quantity.MultiplyPriceByQuantity(costMinor, qtyMilli);
+            if (string.IsNullOrWhiteSpace(refBox.Text))
+            {
+                MessageBox.Show("PO reference is required.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!decimal.TryParse(qtyBox.Text, out var qty) || qty <= 0)
+            {
+                MessageBox.Show("Enter a valid positive quantity.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!decimal.TryParse(costBox.Text, out var cost) || cost < 0)
+            {
+                MessageBox.Show("Enter a valid unit cost.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
 
-            await _services.Inventory.RecordPurchaseAsync(
-                new Purchase
-                {
-                    ReferenceNumber = refBox.Text.Trim(),
-                    SupplierId = supCombo.SelectedValue is long id ? id : null,
-                    PurchaseDateUtc = DateTime.UtcNow,
-                    TotalCostMinor = total
-                },
-                new[]
-                {
-                    new PurchaseItem
+            try
+            {
+                var qtyMilli = Quantity.ToMilliUnits(qty);
+                var costMinor = Money.ToMinorUnits(cost);
+                var total = Quantity.MultiplyPriceByQuantity(costMinor, qtyMilli);
+
+                await _services.Inventory.RecordPurchaseAsync(
+                    new Purchase
                     {
-                        ProductId = (long)prodCombo.SelectedValue!,
-                        QuantityMilli = qtyMilli,
-                        UnitCostMinor = costMinor,
-                        TotalCostMinor = total,
-                        BatchNumber = $"{refBox.Text.Trim()}-B1",
-                        ExpiryDate = expiryPicker.Checked ? expiryPicker.Value.Date : null
-                    }
-                },
-                _user.UserId);
-            MessageBox.Show("Purchase recorded and batch added to inventory.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            dlg.DialogResult = DialogResult.OK;
-            dlg.Close();
+                        ReferenceNumber = refBox.Text.Trim(),
+                        SupplierId = supCombo.SelectedValue is long id ? id : null,
+                        PurchaseDateUtc = DateTime.UtcNow,
+                        TotalCostMinor = total
+                    },
+                    new[]
+                    {
+                        new PurchaseItem
+                        {
+                            ProductId = selectedProduct.ProductId,
+                            QuantityMilli = qtyMilli,
+                            UnitCostMinor = costMinor,
+                            TotalCostMinor = total,
+                            BatchNumber = $"{refBox.Text.Trim()}-B1",
+                            ExpiryDate = expiryPicker.Checked ? expiryPicker.Value.Date : null
+                        }
+                    },
+                    _user.UserId);
+                MessageBox.Show("Purchase recorded and batch added to inventory.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Purchase Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
 
         dlg.Controls.AddRange(new Control[]
         {
             XonitTheme.CreateFieldLabel("PO Reference", 24, 26), refBox,
             XonitTheme.CreateFieldLabel("Supplier", 24, 62), supCombo,
-            XonitTheme.CreateFieldLabel("Product", 24, 98), prodCombo,
+            XonitTheme.CreateFieldLabel("Product", 24, 98), prodLabel,
             XonitTheme.CreateFieldLabel("Quantity", 24, 134), qtyBox,
             XonitTheme.CreateFieldLabel("Unit Cost", 24, 170), costBox,
             XonitTheme.CreateFieldLabel("Expiry Date", 24, 206), expiryPicker,
@@ -170,7 +194,9 @@ public sealed class RestockingView : UserControl
 
     private async Task OpenSupplierReturnAsync()
     {
-        var batches = await _services.InventoryService.GetExpiryAlertsAsync(365, DateTime.Today);
+        var batches = await _services.InventoryService.SearchBatchesAsync(
+            new BatchFilterQuery { Status = BatchStatus.Active, IncludeDepleted = false },
+            DateTime.Today);
         if (batches.Count == 0) { MessageBox.Show("No active batches available to return.", "Supplier Return", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
 
         using var dlg = XonitTheme.CreateModalDialog("Supplier Return", 420, 250);
@@ -185,34 +211,23 @@ public sealed class RestockingView : UserControl
         saveBtn.Width = 376;
         saveBtn.Click += async (_, _) =>
         {
-            var b = batches[batchCombo.SelectedIndex];
-            decimal.TryParse(qtyBox.Text, out var qty);
-            var qtyMilli = Quantity.ToMilliUnits(qty);
-            await _services.Sales.RecordReturnAsync(new ReturnRecord
+            try
             {
-                ReturnNumber = $"SRET-{DateTime.Now:yyyyMMddHHmmss}",
-                ReturnType = ReturnType.Supplier,
-                SupplierId = b.SupplierId,
-                ReturnDateLocal = DateTime.Today.ToString("yyyy-MM-dd"),
-                CreatedByUserId = _user.UserId,
-                TotalRefundMinor = Quantity.MultiplyPriceByQuantity(b.UnitCostMinor, qtyMilli),
-                Reason = reasonBox.Text.Trim(),
-                Items = new List<ReturnItem>
+                var b = batches[batchCombo.SelectedIndex];
+                if (!decimal.TryParse(qtyBox.Text, out var qty) || qty <= 0)
                 {
-                    new()
-                    {
-                        ProductId = b.ProductId,
-                        BatchId = b.BatchId,
-                        QuantityMilli = qtyMilli,
-                        UnitAmountMinor = b.UnitCostMinor,
-                        LineTotalMinor = Quantity.MultiplyPriceByQuantity(b.UnitCostMinor, qtyMilli),
-                        InspectionStatus = ItemInspectionStatus.Damaged,
-                        Reason = reasonBox.Text.Trim()
-                    }
+                    MessageBox.Show("Enter a valid positive return quantity.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
                 }
-            });
-            dlg.DialogResult = DialogResult.OK;
-            dlg.Close();
+                await _services.SalesReturnService.ProcessSupplierReturnAsync(
+                    b, Quantity.ToMilliUnits(qty), reasonBox.Text.Trim(), _user.UserId, DateTime.Today);
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Supplier Return Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
 
         dlg.Controls.AddRange(new Control[]

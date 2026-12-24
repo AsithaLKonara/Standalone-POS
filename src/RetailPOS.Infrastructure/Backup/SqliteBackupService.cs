@@ -54,7 +54,7 @@ public sealed class SqliteBackupService : IBackupRepository
         return string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase) ? "ok" : (result ?? "unknown");
     }
 
-    public async Task RestoreBackupAsync(string backupFilePath, CancellationToken cancellationToken = default)
+    public async Task RestoreBackupAsync(string backupFilePath, string? safetyBackupDirectory = null, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(backupFilePath))
             throw new FileNotFoundException("Backup file not found.", backupFilePath);
@@ -63,12 +63,64 @@ public sealed class SqliteBackupService : IBackupRepository
         if (!string.Equals(integrity, "ok", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Backup integrity check failed: {integrity}");
 
-        var sourceConnStr = new SqliteConnectionStringBuilder { DataSource = backupFilePath, Mode = SqliteOpenMode.ReadOnly }.ToString();
-        await using var source = new SqliteConnection(sourceConnStr);
-        await source.OpenAsync(cancellationToken).ConfigureAwait(false);
+        // Create a pre-restore safety snapshot before overwriting live data.
+        if (!string.IsNullOrWhiteSpace(safetyBackupDirectory))
+        {
+            try
+            {
+                await CreateBackupAsync(safetyBackupDirectory, "pre-restore", cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best-effort safety copy when live DB is corrupted and user is actively recovering.
+            }
+        }
 
-        await using var target = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        source.BackupDatabase(target);
+        var sourceConnStr = new SqliteConnectionStringBuilder { DataSource = backupFilePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString();
+        await using (var source = new SqliteConnection(sourceConnStr))
+        {
+            await source.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var target = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            source.BackupDatabase(target);
+        }
+
+        SqliteConnection.ClearAllPools();
+    }
+
+    public int PruneOldBackups(string directory, string backupType, int retainCount)
+    {
+        if (retainCount <= 0 || !Directory.Exists(directory))
+            return 0;
+
+        var pattern = $"retailpos_{backupType}_*.db";
+        var files = new DirectoryInfo(directory)
+            .GetFiles(pattern)
+            .OrderByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .Skip(retainCount)
+            .ToList();
+
+        var deleted = 0;
+        foreach (var file in files)
+        {
+            try
+            {
+                file.Delete();
+                deleted++;
+            }
+            catch
+            {
+                // Ignore files temporarily locked externally (e.g. antivirus/backup agent).
+            }
+        }
+        return deleted;
+    }
+
+    public bool HasBackupForDate(string directory, string backupType, DateTime utcDate)
+    {
+        if (!Directory.Exists(directory))
+            return false;
+        var prefix = $"retailpos_{backupType}_{utcDate:yyyyMMdd}_";
+        return Directory.EnumerateFiles(directory, $"{prefix}*.db").Any();
     }
 
     public async Task<long> RecordBackupAsync(BackupRecord record, CancellationToken cancellationToken = default)

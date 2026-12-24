@@ -55,13 +55,13 @@ public sealed class CheckoutService
         var change = Math.Max(0L, paidTotal - totals.TotalMinor);
         var nowLocal = localNow ?? DateTime.Now;
         var dateLocal = nowLocal.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var receiptNumber = await _sales.GenerateNextReceiptNumberAsync(_terminalId, dateLocal, ct).ConfigureAwait(false);
         var nowUtc = DateTime.UtcNow;
 
         var sale = new Sale
         {
             TransactionId = Guid.NewGuid().ToString("N"),
-            ReceiptNumber = receiptNumber,
+            // Allocated atomically inside CommitSaleAtomicAsync's IMMEDIATE transaction to prevent collisions.
+            ReceiptNumber = string.Empty,
             StoreId = _storeId,
             TerminalId = _terminalId,
             IdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid().ToString("N") : idempotencyKey,
