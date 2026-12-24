@@ -1,36 +1,39 @@
 using System.Drawing;
+using System.Reflection;
 
 namespace RetailPOS.Desktop.Components;
 
 /// <summary>
-/// XONIT Retail POS design system (Minimalism & Swiss Style, light-only, dense dashboard 8/10).
-/// Keeps high contrast (>= 4.5:1), clear focus states, and lightweight native WinForms rendering.
+/// XONIT POS 2.0 Design System (V2 Plan §6):
+/// Primary #171717, Accent #2563EB, Success #16A34A, Danger #DC2626,
+/// neutral light workspace, crisp borders, high contrast, and double-buffered native WinForms rendering.
 /// </summary>
 public static class XonitTheme
 {
-    // Brand & Neutral Palette (Plan.md §11 + ui-ux-pro-max contrast refinements)
-    public static readonly Color Primary = ColorTranslator.FromHtml("#155EEF");
-    public static readonly Color PrimaryHover = ColorTranslator.FromHtml("#124ECC");
-    public static readonly Color PrimarySoft = ColorTranslator.FromHtml("#EFF4FF");
-    public static readonly Color DarkNavy = ColorTranslator.FromHtml("#102A56");
-    public static readonly Color NavHover = ColorTranslator.FromHtml("#1B3B73");
-    public static readonly Color Background = ColorTranslator.FromHtml("#F7F9FC");
+    // Brand & Semantic Palette (V2 Plan §6.1)
+    public static readonly Color Primary = ColorTranslator.FromHtml("#2563EB");       // Accent royal blue for primary actions
+    public static readonly Color PrimaryHover = ColorTranslator.FromHtml("#1D4ED8");
+    public static readonly Color PrimarySoft = ColorTranslator.FromHtml("#EFF6FF");
+    public static readonly Color DarkNavy = ColorTranslator.FromHtml("#171717");      // V2 Primary charcoal sidebar & strong text
+    public static readonly Color NavHover = ColorTranslator.FromHtml("#262626");
+    public static readonly Color Background = ColorTranslator.FromHtml("#F5F6F8");
     public static readonly Color Surface = ColorTranslator.FromHtml("#FFFFFF");
-    public static readonly Color SurfaceMuted = ColorTranslator.FromHtml("#F2F4F7");
-    public static readonly Color TextPrimary = ColorTranslator.FromHtml("#172033");
-    public static readonly Color TextSecondary = ColorTranslator.FromHtml("#475467"); // Higher contrast than #667085
-    public static readonly Color Success = ColorTranslator.FromHtml("#067647");
-    public static readonly Color SuccessSoft = ColorTranslator.FromHtml("#ECFDF3");
-    public static readonly Color Warning = ColorTranslator.FromHtml("#B54708");
-    public static readonly Color WarningSoft = ColorTranslator.FromHtml("#FFFAEB");
-    public static readonly Color Danger = ColorTranslator.FromHtml("#B42318");
-    public static readonly Color DangerSoft = ColorTranslator.FromHtml("#FEF3F2");
-    public static readonly Color Border = ColorTranslator.FromHtml("#E4E7EC");
-    public static readonly Color BorderStrong = ColorTranslator.FromHtml("#D0D5DD");
+    public static readonly Color SurfaceMuted = ColorTranslator.FromHtml("#F0F2F5");
+    public static readonly Color TextPrimary = ColorTranslator.FromHtml("#171717");
+    public static readonly Color TextSecondary = ColorTranslator.FromHtml("#52525B"); // High contrast on white (>= 7:1)
+    public static readonly Color Success = ColorTranslator.FromHtml("#16A34A");
+    public static readonly Color SuccessText = ColorTranslator.FromHtml("#15803D");
+    public static readonly Color SuccessSoft = ColorTranslator.FromHtml("#F0FDF4");
+    public static readonly Color Warning = ColorTranslator.FromHtml("#B45309");
+    public static readonly Color WarningSoft = ColorTranslator.FromHtml("#FFFBEB");
+    public static readonly Color Danger = ColorTranslator.FromHtml("#DC2626");
+    public static readonly Color DangerSoft = ColorTranslator.FromHtml("#FEF2F2");
+    public static readonly Color Border = ColorTranslator.FromHtml("#E4E4E7");
+    public static readonly Color BorderStrong = ColorTranslator.FromHtml("#D4D4D8");
 
-    // Typography hierarchy
+    // Typography hierarchy (Segoe UI, tabular-friendly sizing)
     public static readonly Font TitleFont = new("Segoe UI", 16f, FontStyle.Bold);
-    public static readonly Font HeadingFont = new("Segoe UI", 13.5f, FontStyle.Bold);
+    public static readonly Font HeadingFont = new("Segoe UI", 13f, FontStyle.Bold);
     public static readonly Font SubheadingFont = new("Segoe UI", 10.5f, FontStyle.Bold);
     public static readonly Font BodyFont = new("Segoe UI", 9.5f, FontStyle.Regular);
     public static readonly Font BodyBoldFont = new("Segoe UI", 9.5f, FontStyle.Bold);
@@ -38,6 +41,21 @@ public static class XonitTheme
     public static readonly Font SmallBoldFont = new("Segoe UI", 8.5f, FontStyle.Bold);
     public static readonly Font TotalDisplayFont = new("Segoe UI", 24f, FontStyle.Bold);
     public static readonly Font MonoFont = new("Consolas", 9.5f, FontStyle.Regular);
+
+    private static readonly PropertyInfo? DoubleBufferedProp =
+        typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    public static void EnableDoubleBuffering(Control control)
+    {
+        try
+        {
+            DoubleBufferedProp?.SetValue(control, true);
+        }
+        catch
+        {
+            // Safe no-op if platform blocks non-public reflection.
+        }
+    }
 
     public static Button CreatePrimaryButton(string text, int height = 36)
     {
@@ -93,7 +111,7 @@ public static class XonitTheme
         };
         btn.FlatAppearance.BorderColor = Danger;
         btn.FlatAppearance.BorderSize = 1;
-        btn.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#FEE4E2");
+        btn.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#FEE2E2");
         return btn;
     }
 
@@ -104,6 +122,7 @@ public static class XonitTheme
             BackColor = Surface,
             Padding = padding ?? new Padding(16)
         };
+        EnableDoubleBuffering(panel);
         panel.Paint += (_, e) =>
         {
             using var pen = new Pen(Border, 1f);
@@ -111,6 +130,17 @@ public static class XonitTheme
         };
         return panel;
     }
+
+    public static Label CreateStatusBadge(string text, Color foreground, Color background) => new()
+    {
+        Text = $"  {text}  ",
+        ForeColor = foreground,
+        BackColor = background,
+        Font = SmallBoldFont,
+        AutoSize = true,
+        Padding = new Padding(4, 3, 4, 3),
+        TextAlign = ContentAlignment.MiddleCenter
+    };
 
     public static DataGridView CreateStyledGrid()
     {
@@ -131,10 +161,11 @@ public static class XonitTheme
             RowHeadersVisible = false,
             EnableHeadersVisualStyles = false,
             ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
-            ColumnHeadersHeight = 38,
-            RowTemplate = { Height = 36 },
+            ColumnHeadersHeight = 36,
+            RowTemplate = { Height = 34 },
             Font = BodyFont
         };
+        EnableDoubleBuffering(grid);
 
         grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
         {
@@ -159,7 +190,7 @@ public static class XonitTheme
 
         grid.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = ColorTranslator.FromHtml("#FAFBFD"),
+            BackColor = ColorTranslator.FromHtml("#FAFAFB"),
             ForeColor = TextPrimary,
             SelectionBackColor = PrimarySoft,
             SelectionForeColor = DarkNavy
@@ -178,12 +209,13 @@ public static class XonitTheme
             Margin = new Padding(0, 0, 10, 8),
             Padding = new Padding(14, 12, 14, 10)
         };
+        EnableDoubleBuffering(card);
         card.Paint += (_, e) =>
         {
             using var borderPen = new Pen(Border, 1f);
             e.Graphics.DrawRectangle(borderPen, 0, 0, card.Width - 1, card.Height - 1);
             using var accentBrush = new SolidBrush(accent);
-            e.Graphics.FillRectangle(accentBrush, 0, 0, 4, card.Height);
+            e.Graphics.FillRectangle(accentBrush, 0, 0, 3, card.Height);
         };
 
         var badge = new Label
@@ -192,10 +224,10 @@ public static class XonitTheme
             Location = new Point(14, 12),
             AutoSize = true,
             ForeColor = TextSecondary,
-            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold)
+            Font = new Font("Segoe UI", 7.25f, FontStyle.Bold)
         };
 
-        valueLabel.Font = new Font("Segoe UI", 14.5f, FontStyle.Bold);
+        valueLabel.Font = new Font("Segoe UI", 14f, FontStyle.Bold);
         valueLabel.ForeColor = accent;
         valueLabel.Location = new Point(14, 36);
         valueLabel.AutoSize = true;

@@ -9,92 +9,59 @@ public sealed class MainForm : Form, IMessageFilter
 {
     private readonly AppServices _services;
     private User _currentUser;
+    private readonly AppSidebar _sidebar;
     private readonly Panel _contentPanel;
     private readonly Label _headerTitle;
     private readonly Label _userLabel;
-    private readonly Dictionary<string, Button> _navButtons = new();
+    private readonly ToastNotification _toast;
     private readonly System.Windows.Forms.Timer _inactivityTimer;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private PosView? _activePosView;
-    private string _activeKey = "pos";
-    private string _activeTitle = "Point of Sale";
+    private string _activeKey = "dashboard";
+    private string _activeTitle = "Dashboard";
 
     public MainForm(AppServices services, User currentUser)
     {
         _services = services;
         _currentUser = currentUser;
 
-        Text = "XONIT Retail POS";
+        Text = "XONIT POS 2.0 — Supermarket Management";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(1060, 700);
-        Size = new Size(1320, 780);
+        MinimumSize = new Size(1080, 720);
+        Size = new Size(1360, 800);
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // Left navigation rail
-        var sidebar = new Panel { Dock = DockStyle.Left, Width = 228, BackColor = XonitTheme.DarkNavy };
-
-        sidebar.Controls.Add(new Label
+        // V2 12-module collapsible navigation sidebar
+        var navItems = new NavItem[]
         {
-            Text = "XONIT Retail POS",
-            ForeColor = Color.White,
-            Font = XonitTheme.HeadingFont,
-            Location = new Point(20, 20),
-            AutoSize = true
-        });
-        sidebar.Controls.Add(new Label
-        {
-            Text = "Offline-first · v1.0",
-            ForeColor = Color.FromArgb(180, 202, 234),
-            Font = XonitTheme.SmallFont,
-            Location = new Point(20, 48),
-            AutoSize = true
-        });
-
-        var items = new[]
-        {
-            ("pos", "Point of Sale"),
-            ("products", "Products"),
-            ("inventory", "Inventory & Expiry"),
-            ("restocking", "Restocking & Suppliers"),
-            ("reports", "Reports & Analytics"),
-            ("settings", "Settings & Backup")
+            new("dashboard", "Dashboard", "⌂"),
+            new("pos", "Point of Sale", "🛒"),
+            new("products", "Products", "◫"),
+            new("inventory", "Inventory", "▤"),
+            new("purchasing", "Purchasing", "⇄"),
+            new("customers", "Customers", "☺"),
+            new("suppliers", "Suppliers", "◈"),
+            new("finance", "Finance", "¤"),
+            new("employees", "Employees", "◎"),
+            new("reports", "Reports", "▥"),
+            new("settings", "Settings", "⚙"),
+            new("admin", "Administration", "⛨")
         };
 
-        var y = 92;
-        foreach (var (key, label) in items)
+        _sidebar = new AppSidebar(navItems);
+        _sidebar.NavigationRequested += Navigate;
+        _sidebar.LockRequested += LockSession;
+
+        // Clean top header bar with quick New Sale button & user badge
+        var header = new Panel
         {
-            var btn = new Button
-            {
-                Text = "   " + label,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Location = new Point(12, y),
-                Size = new Size(204, 42),
-                FlatStyle = FlatStyle.Flat,
-                ForeColor = Color.White,
-                BackColor = XonitTheme.DarkNavy,
-                Font = XonitTheme.BodyBoldFont,
-                Cursor = Cursors.Hand,
-                Tag = key
-            };
-            btn.FlatAppearance.BorderSize = 0;
-            btn.FlatAppearance.MouseOverBackColor = XonitTheme.NavHover;
-            btn.Click += (_, _) => Navigate(key, label);
-            sidebar.Controls.Add(btn);
-            _navButtons[key] = btn;
-            y += 48;
-        }
-
-        var lockBtn = XonitTheme.CreateSecondaryButton("Lock Session", 36);
-        lockBtn.Dock = DockStyle.Bottom;
-        lockBtn.BackColor = XonitTheme.NavHover;
-        lockBtn.ForeColor = Color.White;
-        lockBtn.FlatAppearance.BorderSize = 0;
-        lockBtn.Click += (_, _) => LockSession();
-        sidebar.Controls.Add(lockBtn);
-
-        // Top header bar
-        var header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = XonitTheme.Surface, Padding = new Padding(20, 0, 20, 0) };
+            Dock = DockStyle.Top,
+            Height = 56,
+            BackColor = XonitTheme.Surface,
+            Padding = new Padding(18, 0, 18, 0)
+        };
+        XonitTheme.EnableDoubleBuffering(header);
         header.Paint += (_, e) =>
         {
             using var pen = new Pen(XonitTheme.Border);
@@ -103,32 +70,62 @@ public sealed class MainForm : Form, IMessageFilter
 
         _headerTitle = new Label
         {
-            Text = "Point of Sale",
+            Text = "Dashboard",
             Font = XonitTheme.HeadingFont,
             ForeColor = XonitTheme.TextPrimary,
             Dock = DockStyle.Left,
-            Width = 360,
+            Width = 300,
             TextAlign = ContentAlignment.MiddleLeft
         };
 
-        _userLabel = new Label
+        var rightBar = new FlowLayoutPanel
         {
-            Text = $"Cashier: {_currentUser.DisplayName}",
-            ForeColor = XonitTheme.TextSecondary,
-            Font = XonitTheme.SmallBoldFont,
             Dock = DockStyle.Right,
-            Width = 260,
-            TextAlign = ContentAlignment.MiddleRight
+            Width = 420,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(0, 11, 0, 0),
+            BackColor = XonitTheme.Surface
         };
 
-        header.Controls.Add(_headerTitle);
-        header.Controls.Add(_userLabel);
+        var quickSaleBtn = XonitTheme.CreatePrimaryButton("+ New Sale (POS)", 32);
+        quickSaleBtn.Width = 142;
+        quickSaleBtn.Margin = new Padding(8, 0, 0, 0);
+        quickSaleBtn.Click += (_, _) => Navigate("pos", "Point of Sale");
 
-        _contentPanel = new Panel { Dock = DockStyle.Fill, BackColor = XonitTheme.Background, Padding = new Padding(14) };
+        _userLabel = new Label
+        {
+            Text = $"{_currentUser.DisplayName}",
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallBoldFont,
+            AutoSize = true,
+            Margin = new Padding(8, 8, 8, 0)
+        };
+
+        var versionBadge = XonitTheme.CreateStatusBadge("v2.0 OFFLINE", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
+        versionBadge.Margin = new Padding(0, 5, 6, 0);
+
+        rightBar.Controls.Add(quickSaleBtn);
+        rightBar.Controls.Add(_userLabel);
+        rightBar.Controls.Add(versionBadge);
+
+        header.Controls.Add(_headerTitle);
+        header.Controls.Add(rightBar);
+
+        // Non-blocking toast notification bar
+        _toast = new ToastNotification();
+
+        _contentPanel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = XonitTheme.Background,
+            Padding = new Padding(14)
+        };
+        XonitTheme.EnableDoubleBuffering(_contentPanel);
 
         Controls.Add(_contentPanel);
+        Controls.Add(_toast);
         Controls.Add(header);
-        Controls.Add(sidebar);
+        Controls.Add(_sidebar);
 
         KeyPreview = true;
         KeyDown += async (_, e) =>
@@ -139,6 +136,8 @@ public sealed class MainForm : Form, IMessageFilter
         };
         MouseMove += (_, _) => _lastActivityUtc = DateTime.UtcNow;
         System.Windows.Forms.Application.AddMessageFilter(this);
+
+        // 15-minute inactivity auto-lock (Plan.md §8)
         _inactivityTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
         _inactivityTimer.Tick += (_, _) =>
         {
@@ -153,8 +152,11 @@ public sealed class MainForm : Form, IMessageFilter
             System.Windows.Forms.Application.RemoveMessageFilter(this);
         };
 
-        Navigate("pos", "Point of Sale");
+        Navigate("dashboard", "Dashboard");
     }
+
+    public void Notify(string message, bool isError = false, bool isSuccess = false) =>
+        _toast.ShowMessage(message, isError, isSuccess);
 
     public bool PreFilterMessage(ref Message m)
     {
@@ -179,7 +181,7 @@ public sealed class MainForm : Form, IMessageFilter
 
         var userChanged = _currentUser.UserId != login.AuthenticatedUser.UserId;
         _currentUser = login.AuthenticatedUser;
-        _userLabel.Text = $"Cashier: {_currentUser.DisplayName}";
+        _userLabel.Text = _currentUser.DisplayName;
         if (userChanged)
             Navigate(_activeKey, _activeTitle);
 
@@ -192,35 +194,59 @@ public sealed class MainForm : Form, IMessageFilter
         _activeKey = key;
         _activeTitle = title;
         _headerTitle.Text = title;
-        foreach (var (k, btn) in _navButtons)
-            btn.BackColor = k == key ? XonitTheme.Primary : XonitTheme.DarkNavy;
+        _sidebar.SetActive(key);
 
+        _contentPanel.SuspendLayout();
         _contentPanel.Controls.Clear();
         _activePosView = null;
 
         Control view = key switch
         {
+            "dashboard" => new DashboardView(_services, OpenInventoryWithMode),
             "pos" => _activePosView = new PosView(_services, _currentUser),
             "products" => new ProductsView(_services),
             "inventory" => new InventoryView(_services, _currentUser),
-            "restocking" => new RestockingView(_services, _currentUser),
-            "reports" => new ReportsView(_services, mode => OpenInventoryWithMode(mode)),
+            "purchasing" => new RestockingView(_services, _currentUser),
+            "suppliers" => new RestockingView(_services, _currentUser),
+            "reports" => new ReportsView(_services, OpenInventoryWithMode),
             "settings" => new SettingsView(_services, _currentUser),
-            _ => _activePosView = new PosView(_services, _currentUser)
+            "customers" => new EmptyState(
+                "Customers & Credit Accounts",
+                "Customer registration, credit limits, ledger statements, and loyalty accounts are scheduled for XONIT 2.0 Milestone 2 & 5 (Migration 004).",
+                "Go to Point of Sale",
+                () => Navigate("pos", "Point of Sale")),
+            "finance" => new EmptyState(
+                "Cashbook, Shifts & Expenses",
+                "Cash sessions, drawer reconciliation, expenses, accounts receivable/payable, and P&L are scheduled for XONIT 2.0 Milestone 4 (Migrations 003 & 006).",
+                "View Current Reports",
+                () => Navigate("reports", "Reports")),
+            "employees" => new EmptyState(
+                "Employees, Roles & Permissions",
+                "Multi-user employee management, 6-role RBAC permission matrix, and PIN-based manager approvals are scheduled for XONIT 2.0 Milestone 5 (Migration 002).",
+                "Open Settings",
+                () => Navigate("settings", "Settings")),
+            "admin" => new EmptyState(
+                "System Administration",
+                "Database health diagnostics, audit log viewer, license status, and signed updater controls will be consolidated here in Milestone 5–7. Use Settings for backups and licensing today.",
+                "Open Settings & Backup",
+                () => Navigate("settings", "Settings")),
+            _ => new DashboardView(_services, OpenInventoryWithMode)
         };
         _contentPanel.Controls.Add(view);
+        _contentPanel.ResumeLayout();
     }
 
     private void OpenInventoryWithMode(InventoryInitialMode mode)
     {
         _activeKey = "inventory";
-        _activeTitle = "Inventory & Expiry";
+        _activeTitle = "Inventory";
         _headerTitle.Text = _activeTitle;
-        foreach (var (k, btn) in _navButtons)
-            btn.BackColor = k == "inventory" ? XonitTheme.Primary : XonitTheme.DarkNavy;
+        _sidebar.SetActive("inventory");
 
+        _contentPanel.SuspendLayout();
         _contentPanel.Controls.Clear();
         _activePosView = null;
         _contentPanel.Controls.Add(new InventoryView(_services, _currentUser, mode));
+        _contentPanel.ResumeLayout();
     }
 }
