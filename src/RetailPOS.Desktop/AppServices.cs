@@ -43,6 +43,8 @@ public sealed class AppServices : IDisposable
     public PurchasingService PurchasingService { get; }
     public IStockControlRepository StockControl { get; }
     public StockControlService StockControlService { get; }
+    public IFinanceRepository Finance { get; }
+    public FinanceService FinanceService { get; }
     public SqliteBackupService Backups { get; }
     public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
@@ -78,6 +80,8 @@ public sealed class AppServices : IDisposable
         PurchasingService = new PurchasingService(Purchasing);
         StockControl = new StockControlRepository(ConnectionFactory);
         StockControlService = new StockControlService(StockControl);
+        Finance = new FinanceRepository(ConnectionFactory);
+        FinanceService = new FinanceService(Finance);
         Backups = new SqliteBackupService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);

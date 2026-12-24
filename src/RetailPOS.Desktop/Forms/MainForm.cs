@@ -211,11 +211,7 @@ public sealed class MainForm : Form, IMessageFilter
             "reports" => new ReportsView(_services, OpenInventoryWithMode),
             "settings" => new SettingsView(_services, _currentUser),
             "customers" => new CustomersView(_services, _currentUser),
-            "finance" => new EmptyState(
-                "Cashbook, Shifts & Expenses",
-                "Cash sessions, drawer reconciliation, expenses, accounts receivable/payable, and P&L are scheduled for XONIT 2.0 Milestone 4 (Migrations 003 & 006).",
-                "View Current Reports",
-                () => Navigate("reports", "Reports")),
+            "finance" => new FinanceView(_services, _currentUser),
             "employees" => new EmptyState(
                 "Employees, Roles & Permissions",
                 "Multi-user employee management, 6-role RBAC permission matrix, and PIN-based manager approvals are scheduled for XONIT 2.0 Milestone 5 (Migration 002).",
