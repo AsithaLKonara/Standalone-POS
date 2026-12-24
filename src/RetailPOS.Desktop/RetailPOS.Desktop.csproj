@@ -8,7 +8,13 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RootNamespace>RetailPOS.Desktop</RootNamespace>
     <AssemblyName>XONIT.RetailPOS</AssemblyName>
+    <ApplicationIcon>Assets\xonit_icon.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\xonit_icon.ico" LogicalName="RetailPOS.Desktop.Assets.xonit_icon.ico" />
+    <EmbeddedResource Include="Assets\xonit_logo.png" LogicalName="RetailPOS.Desktop.Assets.xonit_logo.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\RetailPOS.Core\RetailPOS.Core.csproj" />

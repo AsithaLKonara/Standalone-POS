@@ -12,6 +12,7 @@ public sealed class AppSidebar : Panel
     private const int ExpandedWidth = 236;
     private const int CompactWidth = 76;
 
+    private readonly PictureBox _brandLogo;
     private readonly Label _brandTitle;
     private readonly Label _brandSub;
     private readonly Button _toggleBtn;
@@ -30,12 +31,21 @@ public sealed class AppSidebar : Panel
         BackColor = XonitTheme.DarkNavy;
         XonitTheme.EnableDoubleBuffering(this);
 
+        _brandLogo = new PictureBox
+        {
+            Image = XonitTheme.AppLogo,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Location = new Point(14, 18),
+            Size = new Size(36, 36),
+            BackColor = Color.Transparent
+        };
+
         _brandTitle = new Label
         {
             Text = "XONIT POS",
             ForeColor = Color.White,
-            Font = XonitTheme.HeadingFont,
-            Location = new Point(18, 18),
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+            Location = new Point(56, 17),
             AutoSize = true
         };
         _brandSub = new Label
@@ -43,7 +53,7 @@ public sealed class AppSidebar : Panel
             Text = "Touch POS · v5.0",
             ForeColor = Color.FromArgb(161, 161, 170),
             Font = XonitTheme.SmallFont,
-            Location = new Point(18, 43),
+            Location = new Point(56, 40),
             AutoSize = true
         };
 
@@ -61,6 +71,7 @@ public sealed class AppSidebar : Panel
         _toggleBtn.FlatAppearance.BorderSize = 0;
         _toggleBtn.Click += (_, _) => ToggleCompact();
 
+        Controls.Add(_brandLogo);
         Controls.Add(_brandTitle);
         Controls.Add(_brandSub);
         Controls.Add(_toggleBtn);
@@ -156,6 +167,7 @@ public sealed class AppSidebar : Panel
         _isCompact = !_isCompact;
         SuspendLayout();
         Width = _isCompact ? CompactWidth : ExpandedWidth;
+        _brandLogo.Visible = !_isCompact;
         _brandTitle.Visible = !_isCompact;
         _brandSub.Visible = !_isCompact;
         _toggleBtn.Text = _isCompact ? "»" : "«";

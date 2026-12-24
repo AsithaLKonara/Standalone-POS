@@ -19,6 +19,7 @@ public sealed class SetupAdminForm : Form
         _auth = auth;
 
         Text = "XONIT Retail POS — First-Time Administrator Setup";
+        XonitTheme.ApplyAppIcon(this);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;

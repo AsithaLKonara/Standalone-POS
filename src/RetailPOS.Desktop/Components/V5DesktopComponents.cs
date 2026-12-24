@@ -121,6 +121,7 @@ public sealed class CustomerDisplayForm : Form
     public CustomerDisplayForm(string storeName = "XONIT Supermarket")
     {
         Text = "XONIT Customer Display";
+        XonitTheme.ApplyAppIcon(this);
         BackColor = XonitTheme.DarkNavy;
         ForeColor = Color.White;
         FormBorderStyle = FormBorderStyle.None;

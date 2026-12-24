@@ -45,6 +45,51 @@ public static class XonitTheme
     private static readonly PropertyInfo? DoubleBufferedProp =
         typeof(Control).GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic);
 
+    private static readonly Lazy<Icon?> CachedAppIcon = new(() =>
+    {
+        try
+        {
+            using var stream = typeof(XonitTheme).Assembly.GetManifestResourceStream("RetailPOS.Desktop.Assets.xonit_icon.ico");
+            if (stream is not null)
+                return new Icon(stream);
+        }
+        catch { }
+
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath) && File.Exists(exePath))
+                return Icon.ExtractAssociatedIcon(exePath);
+        }
+        catch { }
+
+        return null;
+    });
+
+    private static readonly Lazy<Image?> CachedAppLogo = new(() =>
+    {
+        try
+        {
+            using var stream = typeof(XonitTheme).Assembly.GetManifestResourceStream("RetailPOS.Desktop.Assets.xonit_logo.png");
+            if (stream is not null)
+            {
+                using var temp = Image.FromStream(stream);
+                return new Bitmap(temp);
+            }
+        }
+        catch { }
+        return null;
+    });
+
+    public static Icon? AppIcon => CachedAppIcon.Value;
+    public static Image? AppLogo => CachedAppLogo.Value;
+
+    public static void ApplyAppIcon(Form form)
+    {
+        if (AppIcon is not null)
+            form.Icon = AppIcon;
+    }
+
     public static void EnableDoubleBuffering(Control control)
     {
         try

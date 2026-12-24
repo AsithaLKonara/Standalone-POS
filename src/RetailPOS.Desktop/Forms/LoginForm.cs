@@ -20,6 +20,7 @@ public sealed class LoginForm : Form
         _auth = auth;
 
         Text = "XONIT Touch POS — Sign In";
+        XonitTheme.ApplyAppIcon(this);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;

@@ -26,6 +26,7 @@ public sealed class MainForm : Form, IMessageFilter
         _currentUser = currentUser;
 
         Text = "XONIT 5.0 — Enterprise Supermarket Management";
+        XonitTheme.ApplyAppIcon(this);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1080, 720);
         Size = new Size(1380, 820);

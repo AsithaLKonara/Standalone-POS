@@ -3,6 +3,7 @@
 AppName=XONIT Retail POS
 AppVersion=5.0.0
 AppPublisher=XONIT
+SetupIconFile=..\src\RetailPOS.Desktop\Assets\xonit_icon.ico
 DefaultDirName={autopf}\XONIT\RetailPOS
 DefaultGroupName=XONIT Retail POS
 OutputBaseFilename=XONIT-RetailPOS-Setup-5.0.0
