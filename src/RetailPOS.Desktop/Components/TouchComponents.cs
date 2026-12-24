@@ -193,12 +193,12 @@ public sealed class TouchButton : Control, IButtonControl
         {
             var topRect = new Rectangle(rect.X + 8, rect.Y + 4, rect.Width - 16, rect.Height / 2 + 2);
             var botRect = new Rectangle(rect.X + 8, rect.Y + rect.Height / 2 + 2, rect.Width - 16, rect.Height / 2 - 6);
-            TextRenderer.DrawText(g, display, Font, topRect, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(g, SubText, XonitTheme.SmallFont, botRect, fg == Color.White ? Color.FromArgb(228, 228, 231) : XonitTheme.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, display, Font, topRect, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, SubText, XonitTheme.SmallFont, botRect, fg == Color.White ? Color.FromArgb(228, 228, 231) : XonitTheme.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
         else
         {
-            TextRenderer.DrawText(g, display, Font, rect, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, display, Font, rect, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
     }
 }
@@ -240,7 +240,7 @@ public sealed class TouchIconButton : Control
         using var path = TouchDrawing.CreateRoundedRect(rect, CornerRadius);
         using (var b = new SolidBrush(bg)) g.FillPath(b, path);
         using (var p = new Pen(BorderColor, 1f)) g.DrawPath(p, path);
-        TextRenderer.DrawText(g, Text, Font, rect, Enabled ? TextColor : XonitTheme.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, Text, Font, rect, Enabled ? TextColor : XonitTheme.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }
 
@@ -344,8 +344,8 @@ public sealed class TouchCategoryTile : Control
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         CategoryId = categoryId;
         Text = label;
-        Size = new Size(width, TouchMetrics.CategoryHeight);
-        Margin = new Padding(0, 0, 8, 0);
+        Size = new Size(width, 44);
+        Margin = new Padding(0, 0, 8, 8);
         Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
         Cursor = Cursors.Hand;
     }
@@ -366,7 +366,7 @@ public sealed class TouchCategoryTile : Control
         using var path = TouchDrawing.CreateRoundedRect(rect, 10);
         using (var b = new SolidBrush(bg)) g.FillPath(b, path);
         using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
-        TextRenderer.DrawText(g, Text, Font, Rectangle.Inflate(rect, -8, 0), fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, Text, Font, Rectangle.Inflate(rect, -10, 0), fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
 }
 
@@ -381,7 +381,7 @@ public sealed class TouchProductCard : Control
 
     public Product Product { get; }
 
-    public TouchProductCard(Product product, int width = TouchMetrics.CardWidth, int height = TouchMetrics.CardHeight)
+    public TouchProductCard(Product product, int width = 164, int height = 124)
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Product = product;
@@ -411,31 +411,41 @@ public sealed class TouchProductCard : Control
 
         using var path = TouchDrawing.CreateRoundedRect(rect, TouchMetrics.CornerRadius);
         using (var b = new SolidBrush(bg)) g.FillPath(b, path);
+
+        // Clip top accent bar cleanly to rounded card top corners (no floating rectangle artifact)
+        var oldClip = g.Clip;
+        g.SetClip(path);
+        using (var stripBrush = new SolidBrush(accent))
+            g.FillRectangle(stripBrush, rect.X, rect.Y, rect.Width, 4);
+        g.Clip = oldClip;
+
         using (var p = new Pen(border, _hovered || _pressed ? 2f : 1f)) g.DrawPath(p, path);
 
-        // Top crisp accent strip
-        using (var stripBrush = new SolidBrush(accent))
-            g.FillRectangle(stripBrush, rect.X + 10, rect.Y + 1, rect.Width - 20, 4);
+        // Product name (up to 2 lines, generous padding, literal '&')
+        var nameRect = new Rectangle(rect.X + 12, rect.Y + 13, rect.Width - 24, 44);
+        TextRenderer.DrawText(g, Product.ProductName, new Font("Segoe UI", 9.75f, FontStyle.Bold), nameRect, XonitTheme.TextPrimary,
+            TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
 
-        // Product name (up to 2 lines)
-        var nameRect = new Rectangle(rect.X + 10, rect.Y + 12, rect.Width - 20, 42);
-        TextRenderer.DrawText(g, Product.ProductName, new Font("Segoe UI", 9.5f, FontStyle.Bold), nameRect, XonitTheme.TextPrimary, TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.Top);
-
-        // Stock badge pill
+        // Stock badge pill (auto-sized horizontally with comfortable padding)
         var stockText = outOfStock
-            ? "OUT"
+            ? "OUT OF STOCK"
             : $"{Quantity.Format(Product.AvailableStockMilli)} {Product.UnitCode}";
         var pillBg = outOfStock ? XonitTheme.DangerSoft : (lowStock ? XonitTheme.WarningSoft : XonitTheme.SurfaceMuted);
         var pillFg = outOfStock ? XonitTheme.Danger : (lowStock ? XonitTheme.Warning : XonitTheme.TextSecondary);
-        var pillRect = new Rectangle(rect.X + 10, rect.Bottom - 52, Math.Min(rect.Width - 20, 82), 20);
+        using var pillFont = new Font("Segoe UI", 7.25f, FontStyle.Bold);
+        var measuredPill = TextRenderer.MeasureText(g, stockText, pillFont, Size.Empty, TextFormatFlags.NoPrefix);
+        var pillW = Math.Clamp(measuredPill.Width + 14, 58, rect.Width - 24);
+        var pillRect = new Rectangle(rect.X + 12, rect.Bottom - 54, pillW, 21);
         using (var pillPath = TouchDrawing.CreateRoundedRect(pillRect, 6))
         using (var pillBrush = new SolidBrush(pillBg))
             g.FillPath(pillBrush, pillPath);
-        TextRenderer.DrawText(g, stockText, new Font("Segoe UI", 7.25f, FontStyle.Bold), pillRect, pillFg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, stockText, pillFont, pillRect, pillFg,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
         // Bold price bottom row
-        var priceRect = new Rectangle(rect.X + 10, rect.Bottom - 30, rect.Width - 20, 24);
-        TextRenderer.DrawText(g, Money.Format(Product.SellingPriceMinor), new Font("Segoe UI", 11.5f, FontStyle.Bold), priceRect, XonitTheme.DarkNavy, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+        var priceRect = new Rectangle(rect.X + 12, rect.Bottom - 31, rect.Width - 24, 24);
+        TextRenderer.DrawText(g, Money.Format(Product.SellingPriceMinor), new Font("Segoe UI", 12f, FontStyle.Bold), priceRect, XonitTheme.DarkNavy,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }
 

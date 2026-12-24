@@ -42,7 +42,7 @@ public sealed class PosView : UserControl
     private long? _activeCategoryId;
     private int _catalogPage = 1;
     private int _catalogTotalPages = 1;
-    private const int CatalogPageSize = 18;
+    private const int CatalogPageSize = 30;
 
     // Right checkout panel controls
     private readonly FlowLayoutPanel _cartListPanel;
@@ -80,14 +80,14 @@ public sealed class PosView : UserControl
         XonitTheme.EnableDoubleBuffering(this);
 
         // ============================================================
-        // BOTTOM STATUS BAR (minimal, high-contrast keyboard hints)
+        // BOTTOM STATUS BAR (spans full width with 12px gap above it)
         // ============================================================
         var bottomBar = new Panel
         {
             Dock = DockStyle.Bottom,
-            Height = 28,
+            Height = 32,
             BackColor = XonitTheme.DarkNavy,
-            Padding = new Padding(12, 4, 12, 0)
+            Padding = new Padding(14, 0, 14, 0)
         };
         _statusLabel = new Label
         {
@@ -95,81 +95,105 @@ public sealed class PosView : UserControl
             ForeColor = Color.FromArgb(228, 228, 231),
             Font = XonitTheme.SmallFont,
             Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true
         };
         bottomBar.Controls.Add(_statusLabel);
 
         // ============================================================
-        // RIGHT CHECKOUT & CART PANEL (always visible while browsing)
+        // RIGHT CHECKOUT & CART PANEL (generous section gaps)
         // ============================================================
-        var rightPanel = XonitTheme.CreateCard(new Padding(12));
+        var rightPanel = XonitTheme.CreateCard(new Padding(14));
         rightPanel.Dock = DockStyle.Right;
-        rightPanel.Width = 392;
+        rightPanel.Width = 404;
 
-        // Cart header
-        var cartHeader = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = XonitTheme.Surface };
+        // Cart header with crisp vertically-centered rounded count pill
+        var cartHeader = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = XonitTheme.Surface };
         var saleTitle = new Label
         {
             Text = "CURRENT SALE",
-            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
             ForeColor = XonitTheme.DarkNavy,
             Dock = DockStyle.Left,
-            Width = 140,
+            Width = 160,
             TextAlign = ContentAlignment.MiddleLeft
         };
+        var countPillHost = new Panel { Dock = DockStyle.Right, Width = 92, BackColor = XonitTheme.Surface };
         _itemCountLabel = new Label
         {
-            Text = "0 items",
+            Text = string.Empty,
+            Tag = "0 line(s)",
             Font = XonitTheme.SmallBoldFont,
             ForeColor = XonitTheme.Primary,
-            BackColor = XonitTheme.PrimarySoft,
-            Dock = DockStyle.Right,
-            Width = 92,
-            TextAlign = ContentAlignment.MiddleCenter
+            BackColor = XonitTheme.Surface,
+            Location = new Point(4, 4),
+            Size = new Size(86, 28)
         };
+        _itemCountLabel.Paint += (_, pe) =>
+        {
+            pe.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, _itemCountLabel.Width - 1, _itemCountLabel.Height - 1);
+            using var path = TouchDrawing.CreateRoundedRect(r, 8);
+            using (var b = new SolidBrush(XonitTheme.PrimarySoft)) pe.Graphics.FillPath(b, path);
+            using (var p = new Pen(ColorTranslator.FromHtml("#BFDBFE"), 1f)) pe.Graphics.DrawPath(p, path);
+            var labelText = _itemCountLabel.Tag as string ?? "0 line(s)";
+            TextRenderer.DrawText(pe.Graphics, labelText, _itemCountLabel.Font, r, _itemCountLabel.ForeColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        };
+        countPillHost.Controls.Add(_itemCountLabel);
         cartHeader.Controls.Add(saleTitle);
-        cartHeader.Controls.Add(_itemCountLabel);
+        cartHeader.Controls.Add(countPillHost);
 
         // Customer + Coupon compact touch chips
-        var metaRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 48, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 4, 0, 2) };
+        var metaRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 46, ColumnCount = 2, RowCount = 1, Padding = Padding.Empty };
         metaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62f));
         metaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38f));
-        _customerBtn = TouchButton.Secondary("Walk-In Customer", 42);
-        _customerBtn.MinimumSize = new Size(TouchMetrics.MinTarget, 42);
+        _customerBtn = TouchButton.Secondary("Walk-In Customer", 44);
+        _customerBtn.MinimumSize = new Size(TouchMetrics.MinTarget, 44);
         _customerBtn.Dock = DockStyle.Fill;
-        _customerBtn.Margin = new Padding(0, 0, 4, 0);
+        _customerBtn.Margin = new Padding(0, 0, 5, 0);
         _customerBtn.Font = XonitTheme.SmallBoldFont;
         _customerBtn.Click += (_, _) => { OpenCustomerPicker(); FocusScanBox(); };
 
-        _couponBtn = TouchButton.Secondary("Coupon", 42);
-        _couponBtn.MinimumSize = new Size(TouchMetrics.MinTarget, 42);
+        _couponBtn = TouchButton.Secondary("Coupon", 44);
+        _couponBtn.MinimumSize = new Size(TouchMetrics.MinTarget, 44);
         _couponBtn.Dock = DockStyle.Fill;
-        _couponBtn.Margin = new Padding(4, 0, 0, 0);
+        _couponBtn.Margin = new Padding(5, 0, 0, 0);
         _couponBtn.Font = XonitTheme.SmallBoldFont;
         _couponBtn.Click += (_, _) => { OpenCouponDialog(); FocusScanBox(); };
         metaRow.Controls.Add(_customerBtn, 0, 0);
         metaRow.Controls.Add(_couponBtn, 1, 0);
 
-        // Bottom checkout block (pinned to bottom of right panel)
-        var checkoutFooter = new Panel { Dock = DockStyle.Bottom, Height = 294, BackColor = XonitTheme.Surface };
+        // Bottom checkout block with clear 10px breathing gaps between every group
+        var checkoutFooter = new Panel { Dock = DockStyle.Bottom, Height = 316, BackColor = XonitTheme.Surface };
 
-        // Subtotal / Discount / Promo summary
-        var totalsPanel = new Panel { Dock = DockStyle.Top, Height = 104, BackColor = XonitTheme.PrimarySoft, Padding = new Padding(12, 8, 12, 8) };
+        // Rounded, bordered totals card
+        var totalsPanel = new Panel { Dock = DockStyle.Top, Height = 112, BackColor = XonitTheme.Surface, Padding = new Padding(14, 10, 14, 10) };
+        totalsPanel.Paint += (_, pe) =>
+        {
+            pe.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var r = new Rectangle(1, 1, totalsPanel.Width - 3, totalsPanel.Height - 3);
+            using var path = TouchDrawing.CreateRoundedRect(r, 10);
+            using (var b = new SolidBrush(XonitTheme.PrimarySoft)) pe.Graphics.FillPath(b, path);
+            using (var p = new Pen(ColorTranslator.FromHtml("#BFDBFE"), 1f)) pe.Graphics.DrawPath(p, path);
+            using var div = new Pen(ColorTranslator.FromHtml("#BFDBFE"), 1f);
+            pe.Graphics.DrawLine(div, 14, totalsPanel.Height - 48, totalsPanel.Width - 14, totalsPanel.Height - 48);
+        };
         var subRow = new Panel { Dock = DockStyle.Top, Height = 20, BackColor = Color.Transparent };
-        subRow.Controls.Add(new Label { Text = "Subtotal", Dock = DockStyle.Left, Width = 90, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextSecondary });
-        _subtotalLabel = new Label { Text = "Rs. 0.00", Dock = DockStyle.Right, Width = 140, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextPrimary, TextAlign = ContentAlignment.MiddleRight };
+        subRow.Controls.Add(new Label { Text = "Subtotal", Dock = DockStyle.Left, Width = 90, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextSecondary, BackColor = Color.Transparent });
+        _subtotalLabel = new Label { Text = "Rs. 0.00", Dock = DockStyle.Right, Width = 140, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextPrimary, TextAlign = ContentAlignment.MiddleRight, BackColor = Color.Transparent };
         subRow.Controls.Add(_subtotalLabel);
 
         var discRow = new Panel { Dock = DockStyle.Top, Height = 20, BackColor = Color.Transparent };
-        discRow.Controls.Add(new Label { Text = "Discounts", Dock = DockStyle.Left, Width = 90, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextSecondary });
-        _discountLabel = new Label { Text = "Rs. 0.00", Dock = DockStyle.Right, Width = 140, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.Warning, TextAlign = ContentAlignment.MiddleRight };
+        discRow.Controls.Add(new Label { Text = "Discounts", Dock = DockStyle.Left, Width = 90, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextSecondary, BackColor = Color.Transparent });
+        _discountLabel = new Label { Text = "Rs. 0.00", Dock = DockStyle.Right, Width = 140, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.Warning, TextAlign = ContentAlignment.MiddleRight, BackColor = Color.Transparent };
         discRow.Controls.Add(_discountLabel);
 
-        _promoLabel = new Label { Text = string.Empty, Dock = DockStyle.Top, Height = 16, Font = new Font("Segoe UI", 7.5f, FontStyle.Bold), ForeColor = XonitTheme.SuccessText, AutoEllipsis = true };
+        _promoLabel = new Label { Text = string.Empty, Dock = DockStyle.Top, Height = 14, Font = new Font("Segoe UI", 7.25f, FontStyle.Bold), ForeColor = XonitTheme.SuccessText, AutoEllipsis = true, BackColor = Color.Transparent };
 
         var grandRow = new Panel { Dock = DockStyle.Bottom, Height = 36, BackColor = Color.Transparent };
-        grandRow.Controls.Add(new Label { Text = "TOTAL", Dock = DockStyle.Left, Width = 78, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextSecondary, TextAlign = ContentAlignment.BottomLeft });
-        _totalLabel = new Label { Text = "Rs. 0.00", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 21f, FontStyle.Bold), ForeColor = XonitTheme.Primary, TextAlign = ContentAlignment.BottomRight };
+        grandRow.Controls.Add(new Label { Text = "TOTAL", Dock = DockStyle.Left, Width = 78, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextSecondary, TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent });
+        _totalLabel = new Label { Text = "Rs. 0.00", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 21f, FontStyle.Bold), ForeColor = XonitTheme.Primary, TextAlign = ContentAlignment.MiddleRight, BackColor = Color.Transparent };
         grandRow.Controls.Add(_totalLabel);
 
         totalsPanel.Controls.Add(grandRow);
@@ -177,29 +201,29 @@ public sealed class PosView : UserControl
         totalsPanel.Controls.Add(discRow);
         totalsPanel.Controls.Add(subRow);
 
-        // Quick action row (Discount / Override / Held / Void)
-        var toolsTable = new TableLayoutPanel { Dock = DockStyle.Top, Height = 52, ColumnCount = 4, RowCount = 1, Padding = new Padding(0, 6, 0, 2) };
+        // Quick action row (Discount / Price / Held / Void)
+        var toolsTable = new TableLayoutPanel { Dock = DockStyle.Top, Height = 48, ColumnCount = 4, RowCount = 1, Padding = Padding.Empty };
         for (var i = 0; i < 4; i++) toolsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
 
         var discBtn = TouchButton.Secondary("Discount", 44);
         discBtn.MinimumSize = new Size(44, 44);
         discBtn.Font = XonitTheme.SmallBoldFont;
         discBtn.Dock = DockStyle.Fill;
-        discBtn.Margin = new Padding(0, 0, 3, 0);
+        discBtn.Margin = new Padding(0, 0, 4, 0);
         discBtn.Click += (_, _) => { OpenDiscountDialog(); FocusScanBox(); };
 
         var overrideBtn = TouchButton.Secondary("Price", 44);
         overrideBtn.MinimumSize = new Size(44, 44);
         overrideBtn.Font = XonitTheme.SmallBoldFont;
         overrideBtn.Dock = DockStyle.Fill;
-        overrideBtn.Margin = new Padding(3, 0, 3, 0);
+        overrideBtn.Margin = new Padding(3, 0, 4, 0);
         overrideBtn.Click += async (_, _) => { await OpenPriceOverrideDialogAsync(); FocusScanBox(); };
 
         var heldBtn = TouchButton.Secondary("Held", 44);
         heldBtn.MinimumSize = new Size(44, 44);
         heldBtn.Font = XonitTheme.SmallBoldFont;
         heldBtn.Dock = DockStyle.Fill;
-        heldBtn.Margin = new Padding(3, 0, 3, 0);
+        heldBtn.Margin = new Padding(3, 0, 4, 0);
         heldBtn.Click += async (_, _) => { await OpenHeldCartsDialogAsync(); FocusScanBox(); };
 
         var voidBtn = TouchButton.Danger("Void", 44);
@@ -214,38 +238,47 @@ public sealed class PosView : UserControl
         toolsTable.Controls.Add(heldBtn, 2, 0);
         toolsTable.Controls.Add(voidBtn, 3, 0);
 
-        // Primary CHARGE button (72px tall, high-contrast emerald green)
-        var chargeHost = new Panel { Dock = DockStyle.Top, Height = 80, Padding = new Padding(0, 6, 0, 4) };
-        _chargeBtn = TouchButton.Success("CHARGE  Rs. 0.00", TouchMetrics.ChargeButtonHeight);
+        // Primary CHARGE button (68px tall, high-contrast emerald green)
+        var chargeHost = new Panel { Dock = DockStyle.Top, Height = 68, BackColor = XonitTheme.Surface };
+        _chargeBtn = TouchButton.Success("CHARGE  Rs. 0.00", 68);
         _chargeBtn.Dock = DockStyle.Fill;
         _chargeBtn.Font = new Font("Segoe UI", 14.5f, FontStyle.Bold);
         _chargeBtn.Click += async (_, _) => { await OpenPaymentCheckoutAsync(); FocusScanBox(); };
         chargeHost.Controls.Add(_chargeBtn);
 
-        // Hold / Clear side-by-side (54px tall)
-        var bottomActions = new TableLayoutPanel { Dock = DockStyle.Top, Height = 58, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 4, 0, 0) };
+        // Hold / Clear side-by-side (50px tall)
+        var bottomActions = new TableLayoutPanel { Dock = DockStyle.Top, Height = 50, ColumnCount = 2, RowCount = 1, Padding = Padding.Empty };
         bottomActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
         bottomActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
 
-        var holdBtn = TouchButton.Warning("HOLD SALE", 52);
+        var holdBtn = TouchButton.Warning("HOLD SALE", 50);
         holdBtn.Dock = DockStyle.Fill;
-        holdBtn.Margin = new Padding(0, 0, 4, 0);
+        holdBtn.Margin = new Padding(0, 0, 5, 0);
         holdBtn.Click += async (_, _) => { await HoldCartAsync(); FocusScanBox(); };
 
-        var clearBtn = TouchButton.Danger("CLEAR", 52);
+        var clearBtn = TouchButton.Danger("CLEAR", 50);
         clearBtn.Dock = DockStyle.Fill;
-        clearBtn.Margin = new Padding(4, 0, 0, 0);
+        clearBtn.Margin = new Padding(5, 0, 0, 0);
         clearBtn.Click += (_, _) => ClearCartWithConfirm();
 
         bottomActions.Controls.Add(holdBtn, 0, 0);
         bottomActions.Controls.Add(clearBtn, 1, 0);
 
         checkoutFooter.Controls.Add(bottomActions);
+        checkoutFooter.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
         checkoutFooter.Controls.Add(chargeHost);
+        checkoutFooter.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         checkoutFooter.Controls.Add(toolsTable);
+        checkoutFooter.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         checkoutFooter.Controls.Add(totalsPanel);
 
-        // Scrollable touch cart line list
+        // Scrollable touch cart line list inside a subtle bordered frame
+        var cartFrame = new Panel { Dock = DockStyle.Fill, BackColor = XonitTheme.Background, Padding = new Padding(1) };
+        cartFrame.Paint += (_, pe) =>
+        {
+            using var pen = new Pen(XonitTheme.Border, 1f);
+            pe.Graphics.DrawRectangle(pen, 0, 0, cartFrame.Width - 1, cartFrame.Height - 1);
+        };
         _cartListPanel = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -253,14 +286,18 @@ public sealed class PosView : UserControl
             WrapContents = false,
             AutoScroll = true,
             BackColor = XonitTheme.Background,
-            Padding = new Padding(4, 6, 4, 6)
+            Padding = new Padding(6)
         };
         XonitTheme.EnableDoubleBuffering(_cartListPanel);
         _cartListPanel.Resize += (_, _) => ResizeCartItems();
+        cartFrame.Controls.Add(_cartListPanel);
 
-        rightPanel.Controls.Add(_cartListPanel);
+        rightPanel.Controls.Add(cartFrame);
+        rightPanel.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 12 });
         rightPanel.Controls.Add(checkoutFooter);
+        rightPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         rightPanel.Controls.Add(metaRow);
+        rightPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
         rightPanel.Controls.Add(cartHeader);
 
         // ============================================================
@@ -268,15 +305,26 @@ public sealed class PosView : UserControl
         // ============================================================
         var leftPanel = new Panel { Dock = DockStyle.Fill, BackColor = XonitTheme.Background };
 
-        // Top search & barcode scan bar (66px tall)
-        var topBar = XonitTheme.CreateCard(new Padding(8));
+        // Top search & barcode scan bar (68px tall, balanced rounded badges)
+        var topBar = XonitTheme.CreateCard(new Padding(10));
         topBar.Dock = DockStyle.Top;
-        topBar.Height = 66;
+        topBar.Height = 68;
 
-        var readyBadge = XonitTheme.CreateStatusBadge("● READY", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
-        readyBadge.Dock = DockStyle.Left;
-        readyBadge.Width = 74;
-        readyBadge.TextAlign = ContentAlignment.MiddleCenter;
+        var readyHost = new Panel { Dock = DockStyle.Left, Width = 86, BackColor = XonitTheme.Surface };
+        var readyBadge = new Panel { Location = new Point(0, 6), Size = new Size(82, 36), BackColor = XonitTheme.Surface };
+        readyBadge.Paint += (_, pe) =>
+        {
+            pe.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, readyBadge.Width - 1, readyBadge.Height - 1);
+            using var path = TouchDrawing.CreateRoundedRect(r, 8);
+            using (var b = new SolidBrush(XonitTheme.SuccessSoft)) pe.Graphics.FillPath(b, path);
+            using (var p = new Pen(ColorTranslator.FromHtml("#86EFAC"), 1f)) pe.Graphics.DrawPath(p, path);
+            using (var dot = new SolidBrush(XonitTheme.Success)) pe.Graphics.FillEllipse(dot, 12, 13, 9, 9);
+            TextRenderer.DrawText(pe.Graphics, "READY", new Font("Segoe UI", 8.25f, FontStyle.Bold),
+                new Rectangle(22, 0, readyBadge.Width - 26, readyBadge.Height), XonitTheme.SuccessText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        };
+        readyHost.Controls.Add(readyBadge);
 
         _scanQtyBtn = TouchButton.Secondary("×1", 48);
         _scanQtyBtn.Dock = DockStyle.Left;
@@ -287,34 +335,38 @@ public sealed class PosView : UserControl
         _scanQtyBtn.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
         _scanQtyBtn.Click += (_, _) => { OpenScanQtyPad(); FocusScanBox(); };
 
-        // Scan box + embedded touch keyboard button
-        var scanHost = new Panel { Dock = DockStyle.Fill, BackColor = XonitTheme.Surface, Padding = new Padding(10, 0, 2, 0) };
+        // Scan box + embedded crisp KB button
+        var scanHost = new Panel { Dock = DockStyle.Fill, BackColor = XonitTheme.Surface, Padding = new Padding(12, 0, 2, 0) };
         scanHost.Paint += (_, e) =>
         {
-            using var pen = new Pen(XonitTheme.BorderStrong, 1f);
-            e.Graphics.DrawRectangle(pen, 0, 0, scanHost.Width - 1, scanHost.Height - 1);
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var isFocused = _scanBox?.Focused == true;
+            using var path = TouchDrawing.CreateRoundedRect(new Rectangle(0, 0, scanHost.Width - 1, scanHost.Height - 1), 8);
+            using var pen = new Pen(isFocused ? XonitTheme.Primary : XonitTheme.BorderStrong, isFocused ? 2f : 1f);
+            e.Graphics.DrawPath(pen, path);
         };
         _scanBox = new TextBox
         {
             PlaceholderText = "Scan barcode or tap to search products...",
             BorderStyle = BorderStyle.None,
-            Font = new Font("Segoe UI", 12.5f),
+            Font = new Font("Segoe UI", 12f),
             Dock = DockStyle.Fill,
             BackColor = XonitTheme.Surface,
             ForeColor = XonitTheme.TextPrimary
         };
-        var scanTextWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 4, 0), BackColor = XonitTheme.Surface };
+        _scanBox.GotFocus += (_, _) => scanHost.Invalidate();
+        _scanBox.LostFocus += (_, _) => scanHost.Invalidate();
+        var scanTextWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 6, 0), BackColor = XonitTheme.Surface };
         scanTextWrap.Controls.Add(_scanBox);
 
-        var kbBtn = new TouchIconButton("⌨", 46)
-        {
-            Dock = DockStyle.Right,
-            Width = 48,
-            MinimumSize = new Size(46, 46),
-            FillColor = XonitTheme.SurfaceMuted,
-            BorderColor = Color.Transparent,
-            Font = new Font("Segoe UI", 13f)
-        };
+        var kbBtn = TouchButton.Secondary("KB", 42);
+        kbBtn.MinimumSize = new Size(TouchMetrics.MinTarget, 40);
+        kbBtn.Dock = DockStyle.Right;
+        kbBtn.Width = 54;
+        kbBtn.Margin = new Padding(2);
+        kbBtn.FillColor = XonitTheme.SurfaceMuted;
+        kbBtn.BorderColor = Color.Transparent;
+        kbBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
         kbBtn.Click += async (_, _) =>
         {
             using var kb = new TouchKeyboardDialog("Search Product Name / SKU", _scanBox.Text);
@@ -331,42 +383,39 @@ public sealed class PosView : UserControl
 
         var addBtn = TouchButton.Primary("Add", 48);
         addBtn.Dock = DockStyle.Right;
-        addBtn.Width = 68;
+        addBtn.Width = 72;
         addBtn.Click += async (_, _) => { await HandleScanOrSearchAsync(); FocusScanBox(); };
 
         _shiftBtn = TouchButton.Secondary("Shift", 48);
         _shiftBtn.Dock = DockStyle.Right;
-        _shiftBtn.Width = 84;
+        _shiftBtn.Width = 88;
         _shiftBtn.Font = XonitTheme.SmallBoldFont;
         _shiftBtn.Click += async (_, _) => { await OpenShiftDialogAsync(); FocusScanBox(); };
 
         var reprintBtn = TouchButton.Secondary("Reprint", 48);
         reprintBtn.Dock = DockStyle.Right;
-        reprintBtn.Width = 80;
+        reprintBtn.Width = 82;
         reprintBtn.Font = XonitTheme.SmallBoldFont;
         reprintBtn.Click += (_, _) => { OpenReprintDialog(); FocusScanBox(); };
 
-        var dispBtn = new TouchIconButton("▭", 48)
-        {
-            Dock = DockStyle.Right,
-            Width = 48,
-            FillColor = XonitTheme.SurfaceMuted
-        };
-        new ToolTip().SetToolTip(dispBtn, "Toggle Customer Display");
+        var dispBtn = TouchButton.Secondary("Display", 48);
+        dispBtn.Dock = DockStyle.Right;
+        dispBtn.Width = 82;
+        dispBtn.Font = XonitTheme.SmallBoldFont;
         dispBtn.Click += (_, _) => { ToggleCustomerDisplay(); FocusScanBox(); };
 
         topBar.Controls.Add(scanHost);
-        topBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 6 });
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 8 });
         topBar.Controls.Add(_scanQtyBtn);
-        topBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 6 });
-        topBar.Controls.Add(readyBadge);
-        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6 });
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 8 });
+        topBar.Controls.Add(readyHost);
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
         topBar.Controls.Add(addBtn);
-        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6 });
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
         topBar.Controls.Add(_shiftBtn);
-        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6 });
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
         topBar.Controls.Add(reprintBtn);
-        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6 });
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
         topBar.Controls.Add(dispBtn);
 
         // Live type-to-search dropdown
@@ -406,17 +455,18 @@ public sealed class PosView : UserControl
             });
         };
 
-        // Category pills strip (touch-scrollable)
+        // Category pills strip (WRAPS cleanly — ZERO horizontal clipping or overflow!)
         _categoryBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 60,
-            WrapContents = false,
-            AutoScroll = true,
+            Height = 52,
+            WrapContents = true,
+            AutoScroll = false,
             BackColor = XonitTheme.Background,
-            Padding = new Padding(0, 6, 0, 4)
+            Padding = new Padding(0)
         };
         XonitTheme.EnableDoubleBuffering(_categoryBar);
+        _categoryBar.Resize += (_, _) => UpdateCategoryBarHeight();
 
         // Product cards grid
         _productGrid = new FlowLayoutPanel
@@ -425,21 +475,23 @@ public sealed class PosView : UserControl
             AutoScroll = true,
             WrapContents = true,
             BackColor = XonitTheme.Background,
-            Padding = new Padding(0, 4, 0, 4)
+            Padding = new Padding(0, 2, 0, 2)
         };
         XonitTheme.EnableDoubleBuffering(_productGrid);
         _productGrid.Click += (_, _) => FocusScanBox();
 
-        // Pagination footer
-        var pager = new Panel { Dock = DockStyle.Bottom, Height = 56, BackColor = XonitTheme.Background, Padding = new Padding(0, 4, 0, 4) };
-        _prevPageBtn = TouchButton.Secondary("‹ Previous", 48);
+        // Pagination footer inside a crisp bordered card
+        var pager = XonitTheme.CreateCard(new Padding(10, 6, 10, 6));
+        pager.Dock = DockStyle.Bottom;
+        pager.Height = 60;
+        _prevPageBtn = TouchButton.Secondary("‹ Previous", 46);
         _prevPageBtn.Dock = DockStyle.Left;
-        _prevPageBtn.Width = 136;
+        _prevPageBtn.Width = 140;
         _prevPageBtn.Click += async (_, _) => { if (_catalogPage > 1) { _catalogPage--; await LoadCatalogProductsAsync(); } FocusScanBox(); };
 
-        _nextPageBtn = TouchButton.Secondary("Next ›", 48);
+        _nextPageBtn = TouchButton.Secondary("Next ›", 46);
         _nextPageBtn.Dock = DockStyle.Right;
-        _nextPageBtn.Width = 136;
+        _nextPageBtn.Width = 140;
         _nextPageBtn.Click += async (_, _) => { if (_catalogPage < _catalogTotalPages) { _catalogPage++; await LoadCatalogProductsAsync(); } FocusScanBox(); };
 
         _catalogPageLabel = new Label
@@ -455,15 +507,18 @@ public sealed class PosView : UserControl
         pager.Controls.Add(_nextPageBtn);
 
         leftPanel.Controls.Add(_productGrid);
+        leftPanel.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 10, BackColor = XonitTheme.Background });
         leftPanel.Controls.Add(pager);
+        leftPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6, BackColor = XonitTheme.Background });
         leftPanel.Controls.Add(_categoryBar);
-        leftPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 4 });
+        leftPanel.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 12, BackColor = XonitTheme.Background });
         leftPanel.Controls.Add(topBar);
 
-        // Assemble root POS layout
+        // Assemble root POS layout (bottomBar spans FULL width with 12px gap above it!)
         Controls.Add(leftPanel);
-        Controls.Add(new Panel { Dock = DockStyle.Right, Width = 12, BackColor = XonitTheme.Background });
+        Controls.Add(new Panel { Dock = DockStyle.Right, Width = 14, BackColor = XonitTheme.Background });
         Controls.Add(rightPanel);
+        Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 12, BackColor = XonitTheme.Background });
         Controls.Add(bottomBar);
         Controls.Add(_searchDropdownPanel);
         _searchDropdownPanel.BringToFront();
@@ -552,9 +607,12 @@ public sealed class PosView : UserControl
             allTile.Click += async (_, _) => await SelectCategoryAsync(null);
             _categoryBar.Controls.Add(allTile);
 
+            using var catFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             foreach (var c in categories)
             {
-                var tile = new TouchCategoryTile(c.Name, c.CategoryId, Math.Clamp(c.Name.Length * 9 + 34, 108, 180))
+                var measured = TextRenderer.MeasureText(c.Name, catFont, Size.Empty, TextFormatFlags.NoPrefix);
+                var pillW = Math.Clamp(measured.Width + 32, 96, 220);
+                var tile = new TouchCategoryTile(c.Name, c.CategoryId, pillW)
                 {
                     IsSelected = _activeCategoryId == c.CategoryId
                 };
@@ -563,11 +621,36 @@ public sealed class PosView : UserControl
                 _categoryBar.Controls.Add(tile);
             }
             _categoryBar.ResumeLayout();
+            UpdateCategoryBarHeight();
         }
         catch (Exception ex)
         {
             _services.Logger.Warning(ex, "Unable to load POS categories.");
         }
+    }
+
+    private void UpdateCategoryBarHeight()
+    {
+        if (_categoryBar.Controls.Count == 0) return;
+        var availW = Math.Max(200, _categoryBar.ClientSize.Width);
+        int x = 0, rows = 1;
+        foreach (Control c in _categoryBar.Controls)
+        {
+            var needed = c.Width + c.Margin.Horizontal;
+            if (x > 0 && x + needed > availW)
+            {
+                rows++;
+                x = needed;
+            }
+            else
+            {
+                x += needed;
+            }
+        }
+        var targetH = Math.Min(164, rows * 52 + 2);
+        _categoryBar.AutoScroll = rows * 52 > 164;
+        if (_categoryBar.Height != targetH)
+            _categoryBar.Height = targetH;
     }
 
     private async Task SelectCategoryAsync(long? categoryId)
@@ -957,7 +1040,8 @@ public sealed class PosView : UserControl
         var totalDiscount = totals.ItemDiscountTotalMinor + totals.BillDiscountMinor + autoPromoDiscount;
         var finalDue = Math.Max(0L, totals.TotalMinor - autoPromoDiscount);
 
-        _itemCountLabel.Text = $"{_cart.Lines.Count} line(s)";
+        _itemCountLabel.Tag = $"{_cart.Lines.Count} line(s)";
+        _itemCountLabel.Invalidate();
         _subtotalLabel.Text = Money.Format(totals.SubtotalMinor);
         _discountLabel.Text = Money.Format(totalDiscount);
         _promoLabel.Text = autoPromoDiscount > 0

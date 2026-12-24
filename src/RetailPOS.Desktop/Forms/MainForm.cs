@@ -46,12 +46,12 @@ public sealed class MainForm : Form, IMessageFilter
             new("inventory", "Inventory", "▤"),
             new("purchasing", "Purchasing", "⇄"),
             new("suppliers", "Suppliers", "◈"),
-            new("customers", "Customers", "☺"),
+            new("customers", "Customers", "◎"),
             new("promotions", "Promotions", "%"),
             new("finance", "Finance", "¤"),
             new("reports", "Reports", "▥"),
             new("lossprevention", "Security", "⚑"),
-            new("employees", "Employees", "◎"),
+            new("employees", "Employees", "◈"),
             new("hardware", "Hardware", "▣"),
             new("settings", "Settings", "≡"),
             new("admin", "Admin", "⛨")
@@ -127,7 +127,7 @@ public sealed class MainForm : Form, IMessageFilter
         {
             Dock = DockStyle.Fill,
             BackColor = XonitTheme.Background,
-            Padding = new Padding(14)
+            Padding = new Padding(16)
         };
         XonitTheme.EnableDoubleBuffering(_contentPanel);
 

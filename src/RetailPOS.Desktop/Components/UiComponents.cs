@@ -83,19 +83,39 @@ public sealed class AppSidebar : Panel
         {
             var btn = new Button
             {
-                Text = $"  {item.ShortIcon}   {item.Label}",
-                TextAlign = ContentAlignment.MiddleLeft,
+                Text = string.Empty,
+                Tag = item.Key,
                 Size = new Size(ExpandedWidth - 16, TouchMetrics.NavItemHeight),
                 Margin = new Padding(0, 0, 0, 4),
                 FlatStyle = FlatStyle.Flat,
                 ForeColor = Color.FromArgb(244, 244, 245),
                 BackColor = XonitTheme.DarkNavy,
                 Font = new Font("Segoe UI", 10.25f, FontStyle.Regular),
-                Cursor = Cursors.Hand,
-                Tag = item.Key
+                Cursor = Cursors.Hand
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = XonitTheme.NavHover;
+            var capturedItem = item;
+            btn.Paint += (s, pe) =>
+            {
+                if (s is not Button b) return;
+                pe.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                var fg = b.ForeColor;
+                if (_isCompact)
+                {
+                    TextRenderer.DrawText(pe.Graphics, capturedItem.ShortIcon, new Font("Segoe UI Symbol", 12f, FontStyle.Regular),
+                        b.ClientRectangle, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+                else
+                {
+                    var iconRect = new Rectangle(12, 0, 28, b.Height);
+                    var labelRect = new Rectangle(46, 0, b.Width - 54, b.Height);
+                    TextRenderer.DrawText(pe.Graphics, capturedItem.ShortIcon, new Font("Segoe UI Symbol", 11f, FontStyle.Regular),
+                        iconRect, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(pe.Graphics, capturedItem.Label, b.Font,
+                        labelRect, fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+            };
             btn.Click += (_, _) => NavigationRequested?.Invoke(item.Key, item.Label);
             toolTip.SetToolTip(btn, item.Label);
             navPanel.Controls.Add(btn);
@@ -146,8 +166,7 @@ public sealed class AppSidebar : Panel
         {
             entry.Button.Width = _isCompact ? CompactWidth - 16 : ExpandedWidth - 16;
             entry.Button.Height = TouchMetrics.NavItemHeight;
-            entry.Button.TextAlign = _isCompact ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
-            entry.Button.Text = _isCompact ? entry.Item.ShortIcon : $"  {entry.Item.ShortIcon}   {entry.Item.Label}";
+            entry.Button.Invalidate();
         }
         SetActive(_activeKey);
         ResumeLayout();
