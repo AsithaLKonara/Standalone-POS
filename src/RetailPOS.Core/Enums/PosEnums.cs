@@ -101,6 +101,29 @@ public enum CustomerLedgerEntryType
     Adjustment = 5
 }
 
+public enum PurchaseOrderStatus
+{
+    Draft = 1,
+    Approved = 2,
+    PartiallyReceived = 3,
+    Received = 4,
+    Cancelled = 5
+}
+
+public enum SupplierPaymentStatus
+{
+    Unpaid = 1,
+    Partial = 2,
+    Paid = 3
+}
+
+public enum StockCountStatus
+{
+    Open = 1,
+    Reconciled = 2,
+    Cancelled = 3
+}
+
 public enum PaperWidth
 {
     Mm58 = 58,

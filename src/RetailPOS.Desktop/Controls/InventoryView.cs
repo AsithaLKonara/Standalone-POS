@@ -72,10 +72,20 @@ public sealed class InventoryView : UserControl
 
         var custReturnBtn = XonitTheme.CreateSecondaryButton("Customer Return", 32);
         custReturnBtn.Location = new Point(615, 10);
-        custReturnBtn.Width = 128;
+        custReturnBtn.Width = 122;
         custReturnBtn.Click += async (_, _) => await OpenCustomerReturnDialogAsync();
 
-        _expiryFilterCombo = new ComboBox { Location = new Point(755, 13), Width = 175, DropDownStyle = ComboBoxStyle.DropDownList };
+        var transferBtn = XonitTheme.CreateSecondaryButton("Transfer", 32);
+        transferBtn.Location = new Point(745, 10);
+        transferBtn.Width = 76;
+        transferBtn.Click += async (_, _) => await OpenTransferDialogAsync();
+
+        var countBtn = XonitTheme.CreateSecondaryButton("Stock Count", 32);
+        countBtn.Location = new Point(829, 10);
+        countBtn.Width = 94;
+        countBtn.Click += async (_, _) => await OpenStockCountDialogAsync();
+
+        _expiryFilterCombo = new ComboBox { Location = new Point(931, 13), Width = 158, DropDownStyle = ComboBoxStyle.DropDownList };
         _expiryFilterCombo.Items.AddRange(new object[]
         {
             "All Active Batches",
@@ -90,7 +100,7 @@ public sealed class InventoryView : UserControl
         _expiryFilterCombo.SelectedIndex = initialMode == InventoryInitialMode.ExpiryAlerts ? 1 : 0;
         _expiryFilterCombo.SelectedIndexChanged += async (_, _) => await LoadExpiryAlertsAsync();
 
-        toolbar.Controls.AddRange(new Control[] { refreshBtn, receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, _expiryFilterCombo });
+        toolbar.Controls.AddRange(new Control[] { refreshBtn, receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, transferBtn, countBtn, _expiryFilterCombo });
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
         gridCard.Dock = DockStyle.Fill;
@@ -361,6 +371,74 @@ public sealed class InventoryView : UserControl
             XonitTheme.CreateFieldLabel("Unit Cost", 24, 134), costBox,
             XonitTheme.CreateFieldLabel("Expiry Date", 24, 170), expiryPicker,
             saveBtn
+        });
+        if (dlg.ShowDialog(this) == DialogResult.OK) await LoadExpiryAlertsAsync();
+    }
+
+    private async Task OpenTransferDialogAsync()
+    {
+        var b = GetSelected();
+        if (b is null) { MessageBox.Show("Select a batch to transfer.", "Transfer Stock", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+
+        var locations = await _services.StockControlService.GetLocationsAsync();
+        using var dlg = XonitTheme.CreateModalDialog($"Transfer Batch — {b.BatchNumber}", 380, 240);
+        var locCombo = new ComboBox { Location = new Point(20, 42), Width = 336, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = locations.ToList(), DisplayMember = "Name", ValueMember = "LocationId" };
+        var qtyBox = new TextBox { Location = new Point(20, 96), Width = 336, Text = "1" };
+        var notesBox = new TextBox { Location = new Point(20, 146), Width = 336, Text = "Store location transfer" };
+        var btn = XonitTheme.CreatePrimaryButton("Transfer Stock", 36);
+        btn.Location = new Point(20, 188);
+        btn.Width = 336;
+        btn.Click += async (_, _) =>
+        {
+            try
+            {
+                decimal.TryParse(qtyBox.Text, out var qty);
+                await _services.StockControlService.TransferStockAsync(b.BatchId, (long)locCombo.SelectedValue!, Quantity.ToMilliUnits(qty), notesBox.Text.Trim(), _user.UserId);
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Transfer Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+        dlg.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("DESTINATION LOCATION", 20, 22), locCombo,
+            XonitTheme.CreateFieldLabel($"QUANTITY (REM: {Quantity.Format(b.RemainingQuantityMilli)})", 20, 76), qtyBox,
+            XonitTheme.CreateFieldLabel("NOTES", 20, 126), notesBox,
+            btn
+        });
+        if (dlg.ShowDialog(this) == DialogResult.OK) await LoadExpiryAlertsAsync();
+    }
+
+    private async Task OpenStockCountDialogAsync()
+    {
+        var b = GetSelected();
+        if (b is null) { MessageBox.Show("Select a batch to count and reconcile.", "Stock Count", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+
+        var locations = await _services.StockControlService.GetLocationsAsync();
+        using var dlg = XonitTheme.CreateModalDialog($"Physical Count — {b.BatchNumber}", 380, 220);
+        var countedBox = new TextBox { Location = new Point(20, 44), Width = 336, Text = Quantity.FromMilliUnits(b.RemainingQuantityMilli).ToString("0.###") };
+        var reasonBox = new TextBox { Location = new Point(20, 98), Width = 336, Text = "Physical stock verification" };
+        var btn = XonitTheme.CreatePrimaryButton("Record Count & Reconcile", 36);
+        btn.Location = new Point(20, 152);
+        btn.Width = 336;
+        btn.Click += async (_, _) =>
+        {
+            try
+            {
+                decimal.TryParse(countedBox.Text, out var counted);
+                var countId = await _services.StockControlService.CreateStockCountAsync(locations[0].LocationId, _user.UserId, reasonBox.Text.Trim());
+                await _services.StockControlService.SaveCountItemAsync(countId, b.BatchId, Quantity.ToMilliUnits(counted), reasonBox.Text.Trim());
+                await _services.StockControlService.ReconcileStockCountAsync(countId, _user.UserId);
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Stock Count Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+        dlg.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel($"COUNTED QTY (SYSTEM: {Quantity.Format(b.RemainingQuantityMilli)})", 20, 24), countedBox,
+            XonitTheme.CreateFieldLabel("REASON", 20, 78), reasonBox,
+            btn
         });
         if (dlg.ShowDialog(this) == DialogResult.OK) await LoadExpiryAlertsAsync();
     }

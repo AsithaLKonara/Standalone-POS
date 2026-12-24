@@ -39,6 +39,10 @@ public sealed class AppServices : IDisposable
     public CustomerService CustomerService { get; }
     public ICashSessionRepository CashSessions { get; }
     public CashSessionService CashSessionService { get; }
+    public IPurchasingRepository Purchasing { get; }
+    public PurchasingService PurchasingService { get; }
+    public IStockControlRepository StockControl { get; }
+    public StockControlService StockControlService { get; }
     public SqliteBackupService Backups { get; }
     public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
@@ -70,6 +74,10 @@ public sealed class AppServices : IDisposable
         CustomerService = new CustomerService(Customers);
         CashSessions = new CashSessionRepository(ConnectionFactory);
         CashSessionService = new CashSessionService(CashSessions);
+        Purchasing = new PurchasingRepository(ConnectionFactory);
+        PurchasingService = new PurchasingService(Purchasing);
+        StockControl = new StockControlRepository(ConnectionFactory);
+        StockControlService = new StockControlService(StockControl);
         Backups = new SqliteBackupService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
