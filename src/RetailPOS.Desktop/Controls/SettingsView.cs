@@ -54,23 +54,23 @@ public sealed class SettingsView : UserControl
             if (folder.ShowDialog(this) == DialogResult.OK) _backupDirBox.Text = folder.SelectedPath;
         };
 
-        var saveBtn = XonitTheme.CreatePrimaryButton("Save Settings", 36);
-        saveBtn.Location = new Point(165, 250);
+        var saveBtn = XonitTheme.CreatePrimaryButton("Save Settings", 44);
+        saveBtn.Location = new Point(165, 248);
         saveBtn.Width = 128;
         saveBtn.Click += async (_, _) => await SaveSettingsAsync();
 
-        var testPrintBtn = XonitTheme.CreateSecondaryButton("Test Print", 36);
-        testPrintBtn.Location = new Point(301, 250);
+        var testPrintBtn = XonitTheme.CreateSecondaryButton("Test Print", 44);
+        testPrintBtn.Location = new Point(301, 248);
         testPrintBtn.Width = 104;
         testPrintBtn.Click += async (_, _) => await TestPrintAsync();
 
-        var backupBtn = XonitTheme.CreateSecondaryButton("Backup Now", 36);
-        backupBtn.Location = new Point(413, 250);
+        var backupBtn = XonitTheme.CreateSecondaryButton("Backup Now", 44);
+        backupBtn.Location = new Point(413, 248);
         backupBtn.Width = 110;
         backupBtn.Click += async (_, _) => await CreateBackupAsync();
 
-        var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 36);
-        restoreBtn.Location = new Point(531, 250);
+        var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 44);
+        restoreBtn.Location = new Point(531, 248);
         restoreBtn.Width = 128;
         restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
 

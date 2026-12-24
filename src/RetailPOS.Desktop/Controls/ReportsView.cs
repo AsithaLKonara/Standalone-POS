@@ -36,36 +36,36 @@ public sealed class ReportsView : UserControl
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // Date filter & CSV export bar
-        var filterBar = XonitTheme.CreateCard(new Padding(12));
+        // Date filter & touch export bar
+        var filterBar = XonitTheme.CreateCard(new Padding(10));
         filterBar.Dock = DockStyle.Top;
-        filterBar.Height = 54;
-        _fromPicker = new DateTimePicker { Location = new Point(58, 14), Width = 140, Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(-30) };
-        _toPicker = new DateTimePicker { Location = new Point(236, 14), Width = 140, Format = DateTimePickerFormat.Short, Value = DateTime.Today };
-        var applyBtn = XonitTheme.CreatePrimaryButton("Run Reports", 30);
+        filterBar.Height = 64;
+        _fromPicker = new DateTimePicker { Location = new Point(58, 18), Width = 140, Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(-30) };
+        _toPicker = new DateTimePicker { Location = new Point(236, 18), Width = 140, Format = DateTimePickerFormat.Short, Value = DateTime.Today };
+        var applyBtn = XonitTheme.CreatePrimaryButton("Run Reports", 42);
         applyBtn.Location = new Point(390, 11);
-        applyBtn.Width = 120;
+        applyBtn.Width = 128;
         applyBtn.Click += async (_, _) => await LoadReportsAsync();
 
-        var exportBtn = XonitTheme.CreateSecondaryButton("Export Tab to CSV", 30);
-        exportBtn.Location = new Point(522, 11);
-        exportBtn.Width = 136;
+        var exportBtn = XonitTheme.CreateSecondaryButton("CSV Export", 42);
+        exportBtn.Location = new Point(526, 11);
+        exportBtn.Width = 118;
         exportBtn.Click += (_, _) => ExportActiveTabToCsv();
 
-        var htmlBtn = XonitTheme.CreateSecondaryButton("Export HTML / Print", 30);
-        htmlBtn.Location = new Point(666, 11);
-        htmlBtn.Width = 148;
+        var htmlBtn = XonitTheme.CreateSecondaryButton("HTML / Print", 42);
+        htmlBtn.Location = new Point(652, 11);
+        htmlBtn.Width = 124;
         htmlBtn.Click += async (_, _) => await ExportActiveTabToHtmlAsync();
 
-        var xReportBtn = XonitTheme.CreateSecondaryButton("X-Report", 30);
-        xReportBtn.Location = new Point(822, 11);
-        xReportBtn.Width = 90;
+        var xReportBtn = XonitTheme.CreateSecondaryButton("X-Report", 42);
+        xReportBtn.Location = new Point(784, 11);
+        xReportBtn.Width = 104;
         xReportBtn.Click += async (_, _) => await ShowXReportAsync();
 
         filterBar.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("FROM", 14, 18), _fromPicker,
-            XonitTheme.CreateFieldLabel("TO", 208, 18), _toPicker,
+            XonitTheme.CreateFieldLabel("FROM", 14, 22), _fromPicker,
+            XonitTheme.CreateFieldLabel("TO", 208, 22), _toPicker,
             applyBtn, exportBtn, htmlBtn, xReportBtn
         });
 

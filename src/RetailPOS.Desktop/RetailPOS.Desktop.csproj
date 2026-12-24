@@ -5,7 +5,7 @@
     <TargetFramework>$(PosDesktopTargetFramework)</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RootNamespace>RetailPOS.Desktop</RootNamespace>
     <AssemblyName>XONIT.RetailPOS</AssemblyName>
   </PropertyGroup>

@@ -144,14 +144,14 @@ public sealed class ProductsView : UserControl
             if (!_initializing) { _currentPage = 1; await LoadProductsAsync(); }
         };
 
-        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 29);
-        searchBtn.Width = 74;
-        searchBtn.Margin = new Padding(0, 2, 6, 4);
+        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 42);
+        searchBtn.Width = 88;
+        searchBtn.Margin = new Padding(0, 0, 6, 4);
         searchBtn.Click += async (_, _) => { _currentPage = 1; await LoadProductsAsync(); };
 
-        var clearBtn = XonitTheme.CreateSecondaryButton("Clear", 29);
-        clearBtn.Width = 64;
-        clearBtn.Margin = new Padding(0, 2, 0, 4);
+        var clearBtn = XonitTheme.CreateSecondaryButton("Clear", 42);
+        clearBtn.Width = 76;
+        clearBtn.Margin = new Padding(0, 0, 0, 4);
         clearBtn.Click += async (_, _) =>
         {
             _initializing = true;
@@ -179,34 +179,34 @@ public sealed class ProductsView : UserControl
             Margin = Padding.Empty
         };
 
-        var addBtn = XonitTheme.CreatePrimaryButton("+ New Product", 31);
-        addBtn.Width = 122;
-        addBtn.Margin = new Padding(0, 0, 6, 2);
+        var addBtn = XonitTheme.CreatePrimaryButton("+ New Product", 44);
+        addBtn.Width = 142;
+        addBtn.Margin = new Padding(0, 0, 8, 2);
         addBtn.Click += async (_, _) => await OpenProductDialogAsync(null);
 
-        var editBtn = XonitTheme.CreateSecondaryButton("Edit", 31);
-        editBtn.Width = 74;
-        editBtn.Margin = new Padding(0, 0, 6, 2);
+        var editBtn = XonitTheme.CreateSecondaryButton("Edit", 44);
+        editBtn.Width = 86;
+        editBtn.Margin = new Padding(0, 0, 8, 2);
         editBtn.Click += async (_, _) => { var p = GetSelected(); if (p is not null) await OpenProductDialogAsync(p); };
 
-        var barcodeBtn = XonitTheme.CreateSecondaryButton("Barcodes", 31);
-        barcodeBtn.Width = 90;
-        barcodeBtn.Margin = new Padding(0, 0, 6, 2);
+        var barcodeBtn = XonitTheme.CreateSecondaryButton("Barcodes", 44);
+        barcodeBtn.Width = 104;
+        barcodeBtn.Margin = new Padding(0, 0, 8, 2);
         barcodeBtn.Click += async (_, _) => { var p = GetSelected(); if (p is not null) await OpenBarcodesDialogAsync(p); };
 
-        var catBtn = XonitTheme.CreateSecondaryButton("Categories", 31);
-        catBtn.Width = 96;
-        catBtn.Margin = new Padding(0, 0, 6, 2);
+        var catBtn = XonitTheme.CreateSecondaryButton("Categories", 44);
+        catBtn.Width = 112;
+        catBtn.Margin = new Padding(0, 0, 8, 2);
         catBtn.Click += async (_, _) => await OpenCategoriesDialogAsync();
 
-        var csvImportBtn = XonitTheme.CreateSecondaryButton("CSV Import", 31);
-        csvImportBtn.Width = 98;
-        csvImportBtn.Margin = new Padding(0, 0, 6, 2);
+        var csvImportBtn = XonitTheme.CreateSecondaryButton("CSV Import", 44);
+        csvImportBtn.Width = 114;
+        csvImportBtn.Margin = new Padding(0, 0, 8, 2);
         csvImportBtn.Click += async (_, _) => await OpenCsvImportPreviewAsync();
 
-        var deleteBtn = XonitTheme.CreateDangerButton("Deactivate", 31);
-        deleteBtn.Width = 96;
-        deleteBtn.Margin = new Padding(0, 0, 6, 2);
+        var deleteBtn = XonitTheme.CreateDangerButton("Deactivate", 44);
+        deleteBtn.Width = 112;
+        deleteBtn.Margin = new Padding(0, 0, 8, 2);
         deleteBtn.Click += async (_, _) => await DeactivateSelectedAsync();
 
         actionFlow.Controls.AddRange(new Control[] { addBtn, editBtn, barcodeBtn, catBtn, csvImportBtn, deleteBtn });
@@ -214,20 +214,20 @@ public sealed class ProductsView : UserControl
         toolbar.Controls.Add(actionFlow);
         toolbar.Controls.Add(filterFlow);
 
-        // Pagination footer
-        var footer = XonitTheme.CreateCard(new Padding(12, 8, 12, 8));
+        // Touch pagination footer
+        var footer = XonitTheme.CreateCard(new Padding(12, 6, 12, 6));
         footer.Dock = DockStyle.Bottom;
-        footer.Height = 46;
-        _prevBtn = XonitTheme.CreateSecondaryButton("← Previous", 28);
-        _prevBtn.Location = new Point(12, 8);
-        _prevBtn.Width = 100;
+        footer.Height = 56;
+        _prevBtn = XonitTheme.CreateSecondaryButton("‹ Previous", 42);
+        _prevBtn.Location = new Point(12, 7);
+        _prevBtn.Width = 124;
         _prevBtn.Click += async (_, _) => { if (_currentPage > 1) { _currentPage--; await LoadProductsAsync(); } };
 
-        _pageInfoLabel = new Label { Text = "Page 1 of 1", Location = new Point(124, 14), AutoSize = true, ForeColor = XonitTheme.TextSecondary, Font = XonitTheme.SmallBoldFont };
+        _pageInfoLabel = new Label { Text = "Page 1 of 1", Location = new Point(150, 18), AutoSize = true, ForeColor = XonitTheme.TextSecondary, Font = XonitTheme.BodyBoldFont };
 
-        _nextBtn = XonitTheme.CreateSecondaryButton("Next →", 28);
-        _nextBtn.Location = new Point(310, 8);
-        _nextBtn.Width = 90;
+        _nextBtn = XonitTheme.CreateSecondaryButton("Next ›", 42);
+        _nextBtn.Location = new Point(386, 7);
+        _nextBtn.Width = 116;
         _nextBtn.Click += async (_, _) => { if (_currentPage < _totalPages) { _currentPage++; await LoadProductsAsync(); } };
 
         footer.Controls.AddRange(new Control[] { _prevBtn, _pageInfoLabel, _nextBtn });

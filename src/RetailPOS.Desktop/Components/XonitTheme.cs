@@ -57,7 +57,7 @@ public static class XonitTheme
         }
     }
 
-    public static Button CreatePrimaryButton(string text, int height = 36)
+    public static Button CreatePrimaryButton(string text, int height = TouchMetrics.MinTarget)
     {
         var btn = new Button
         {
@@ -76,7 +76,7 @@ public static class XonitTheme
         return btn;
     }
 
-    public static Button CreateSecondaryButton(string text, int height = 36)
+    public static Button CreateSecondaryButton(string text, int height = TouchMetrics.MinTarget)
     {
         var btn = new Button
         {
@@ -96,7 +96,7 @@ public static class XonitTheme
         return btn;
     }
 
-    public static Button CreateDangerButton(string text, int height = 36)
+    public static Button CreateDangerButton(string text, int height = TouchMetrics.MinTarget)
     {
         var btn = new Button
         {
@@ -161,9 +161,9 @@ public static class XonitTheme
             RowHeadersVisible = false,
             EnableHeadersVisualStyles = false,
             ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
-            ColumnHeadersHeight = 36,
-            RowTemplate = { Height = 34 },
-            Font = BodyFont
+            ColumnHeadersHeight = 46,
+            RowTemplate = { Height = 48 },
+            Font = new Font("Segoe UI", 10f, FontStyle.Regular)
         };
         EnableDoubleBuffering(grid);
 

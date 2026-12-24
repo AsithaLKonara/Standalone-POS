@@ -37,11 +37,11 @@ public sealed class MainForm : Form, IMessageFilter
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // V4 15-module collapsible navigation sidebar (V3 Plan §5.2)
+        // V5 Touch-First 15-module collapsible navigation sidebar (monochrome geometric glyphs)
         var navItems = new NavItem[]
         {
+            new("pos", "Point of Sale", "⊞"),
             new("dashboard", "Dashboard", "⌂"),
-            new("pos", "Point of Sale", "🛒"),
             new("products", "Products", "◫"),
             new("inventory", "Inventory", "▤"),
             new("purchasing", "Purchasing", "⇄"),
@@ -50,22 +50,22 @@ public sealed class MainForm : Form, IMessageFilter
             new("promotions", "Promotions", "%"),
             new("finance", "Finance", "¤"),
             new("reports", "Reports", "▥"),
-            new("lossprevention", "Loss Prevention", "⚑"),
+            new("lossprevention", "Security", "⚑"),
             new("employees", "Employees", "◎"),
-            new("hardware", "Hardware", "▤"),
-            new("settings", "Settings", "⚙"),
-            new("admin", "Administration", "⛨")
+            new("hardware", "Hardware", "▣"),
+            new("settings", "Settings", "≡"),
+            new("admin", "Admin", "⛨")
         };
 
         _sidebar = new AppSidebar(navItems);
         _sidebar.NavigationRequested += Navigate;
         _sidebar.LockRequested += LockSession;
 
-        // Clean top header bar with quick New Sale button & user badge
+        // Clean touch-friendly top header bar (>=48px primary POS button & user badge)
         var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 56,
+            Height = 64,
             BackColor = XonitTheme.Surface,
             Padding = new Padding(18, 0, 18, 0)
         };
@@ -89,14 +89,15 @@ public sealed class MainForm : Form, IMessageFilter
         var rightBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
-            Width = 420,
+            Width = 460,
             FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(0, 11, 0, 0),
+            Padding = new Padding(0, 8, 0, 0),
             BackColor = XonitTheme.Surface
         };
 
-        var quickSaleBtn = XonitTheme.CreatePrimaryButton("+ New Sale (POS)", 32);
-        quickSaleBtn.Width = 142;
+        var quickSaleBtn = TouchButton.Success("+ NEW SALE", 48);
+        quickSaleBtn.Width = 156;
+        quickSaleBtn.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
         quickSaleBtn.Margin = new Padding(8, 0, 0, 0);
         quickSaleBtn.Click += (_, _) => Navigate("pos", "Point of Sale");
 
@@ -104,13 +105,13 @@ public sealed class MainForm : Form, IMessageFilter
         {
             Text = $"{_currentUser.DisplayName}",
             ForeColor = XonitTheme.TextSecondary,
-            Font = XonitTheme.SmallBoldFont,
+            Font = XonitTheme.BodyBoldFont,
             AutoSize = true,
-            Margin = new Padding(8, 8, 8, 0)
+            Margin = new Padding(8, 14, 8, 0)
         };
 
-        var versionBadge = XonitTheme.CreateStatusBadge("v5.0 OFFLINE", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
-        versionBadge.Margin = new Padding(0, 5, 6, 0);
+        var versionBadge = XonitTheme.CreateStatusBadge("v5.0 TOUCH", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
+        versionBadge.Margin = new Padding(0, 12, 6, 0);
 
         rightBar.Controls.Add(quickSaleBtn);
         rightBar.Controls.Add(_userLabel);
@@ -163,7 +164,7 @@ public sealed class MainForm : Form, IMessageFilter
             System.Windows.Forms.Application.RemoveMessageFilter(this);
         };
 
-        Navigate("dashboard", "Dashboard");
+        Navigate("pos", "Point of Sale");
 
         var backupHealth = _services.CheckBackupHealth(24.0);
         if (!backupHealth.IsHealthy)

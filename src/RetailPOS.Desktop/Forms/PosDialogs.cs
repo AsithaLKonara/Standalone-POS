@@ -9,31 +9,41 @@ using RetailPOS.Infrastructure.Hardware;
 
 namespace RetailPOS.Desktop.Forms;
 
+/// <summary>
+/// Touch-first Checkout Payment screen with large method tiles, split tender support,
+/// Sri Lankan cash quick-denominations, and built-in numeric keypad (Touch UI/UX Plan §4A).
+/// </summary>
 public sealed class PaymentDialog : Form
 {
     public List<CheckoutPaymentInput> Payments { get; } = new();
 
     private readonly long _totalMinor;
     private readonly Customer? _customer;
-    private readonly RadioButton _cashRadio;
-    private readonly RadioButton _cardRadio;
-    private readonly RadioButton _bankRadio;
-    private readonly RadioButton _creditRadio;
-    private readonly RadioButton _storeCreditRadio;
-    private readonly RadioButton _splitRadio;
-    private readonly TextBox _cashBox;
-    private readonly TextBox _cardBox;
-    private readonly TextBox _otherBox;
-    private readonly ComboBox _otherMethodCombo;
-    private readonly TextBox _refBox;
+    private readonly Label _cashValueLbl;
+    private readonly Label _cardValueLbl;
+    private readonly Label _otherValueLbl;
+    private readonly Panel _cashCard;
+    private readonly Panel _cardCard;
+    private readonly Panel _otherCard;
+    private readonly TouchTextBox _refBox;
     private readonly Label _changeLabel;
+    private readonly List<TouchButton> _methodButtons = new();
+
+    private string _activeMode = "Cash"; // Cash, Card, Bank, Credit, StoreCredit, Split
+    private string _activeField = "Cash"; // Cash, Card, Other
+    private string _cashText;
+    private string _cardText = "0";
+    private string _otherText = "0";
+    private bool _replaceOnNextDigit = true;
 
     public PaymentDialog(long totalMinor, Customer? customer = null)
     {
         _totalMinor = totalMinor;
         _customer = customer;
-        Text = "Checkout Payment";
-        ClientSize = new Size(470, 470);
+        _cashText = Money.FromMinorUnits(totalMinor).ToString("0.00");
+
+        Text = "Touch Checkout Payment";
+        ClientSize = new Size(856, 568);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -41,154 +51,255 @@ public sealed class PaymentDialog : Form
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        var totalCard = XonitTheme.CreateCard(new Padding(16));
-        totalCard.Location = new Point(20, 14);
-        totalCard.Size = new Size(430, 74);
-        totalCard.Controls.Add(XonitTheme.CreateFieldLabel("TOTAL AMOUNT DUE", 16, 10));
+        // ============================================================
+        // LEFT COLUMN: Total, Tender Methods, Amounts, Change
+        // ============================================================
+        var left = new Panel { Location = new Point(18, 16), Size = new Size(428, 536), BackColor = Color.Transparent };
+
+        var totalCard = XonitTheme.CreateCard(new Padding(14));
+        totalCard.Location = new Point(0, 0);
+        totalCard.Size = new Size(428, 86);
+        totalCard.BackColor = XonitTheme.PrimarySoft;
+        totalCard.Controls.Add(XonitTheme.CreateFieldLabel("TOTAL AMOUNT DUE", 14, 10));
         totalCard.Controls.Add(new Label
         {
             Text = Money.Format(totalMinor),
-            Font = new Font("Segoe UI", 20f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 26f, FontStyle.Bold),
             ForeColor = XonitTheme.Primary,
-            Location = new Point(14, 28),
+            Location = new Point(12, 28),
             AutoSize = true
         });
         if (customer is not null)
         {
             totalCard.Controls.Add(new Label
             {
-                Text = $"{customer.FullName}\nAvail. Credit: {Money.Format(customer.AvailableCreditMinor)}",
+                Text = $"{customer.FullName}\nCredit: {Money.Format(customer.AvailableCreditMinor)}",
                 Font = XonitTheme.SmallBoldFont,
                 ForeColor = XonitTheme.TextSecondary,
-                Location = new Point(230, 20),
-                Size = new Size(188, 40),
+                Location = new Point(238, 22),
+                Size = new Size(176, 44),
                 TextAlign = ContentAlignment.MiddleRight
             });
         }
 
-        _cashRadio = new RadioButton { Text = "Cash", Location = new Point(22, 102), AutoSize = true, Checked = true, Font = XonitTheme.BodyBoldFont };
-        _cardRadio = new RadioButton { Text = "Card", Location = new Point(92, 102), AutoSize = true, Font = XonitTheme.BodyBoldFont };
-        _bankRadio = new RadioButton { Text = "Bank Transfer", Location = new Point(160, 102), AutoSize = true, Font = XonitTheme.BodyBoldFont };
-        _creditRadio = new RadioButton { Text = "Customer Credit", Location = new Point(22, 128), AutoSize = true, Enabled = customer is not null, Font = XonitTheme.BodyBoldFont };
-        _storeCreditRadio = new RadioButton { Text = "Store Credit", Location = new Point(176, 128), AutoSize = true, Enabled = customer is not null && customer.StoreCreditBalanceMinor > 0, Font = XonitTheme.BodyBoldFont };
-        _splitRadio = new RadioButton { Text = "Split Payment", Location = new Point(304, 102), AutoSize = true, Font = XonitTheme.BodyBoldFont };
+        // Payment Method Grid (2 rows x 3 cols, 50px tall)
+        var methodGrid = new TableLayoutPanel { Location = new Point(0, 96), Size = new Size(428, 112), ColumnCount = 3, RowCount = 2 };
+        for (var c = 0; c < 3; c++) methodGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+        for (var r = 0; r < 2; r++) methodGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
 
-        _cashBox = new TextBox { Location = new Point(22, 182), Width = 204, Font = new Font("Segoe UI", 12f), Text = Money.FromMinorUnits(totalMinor).ToString("0.00") };
-        _cardBox = new TextBox { Location = new Point(242, 182), Width = 206, Font = new Font("Segoe UI", 12f), Text = "0.00", Enabled = false };
+        void AddMethodBtn(string mode, string label, int col, int row, bool enabled = true)
+        {
+            var btn = TouchButton.Secondary(label, 50);
+            btn.Tag = mode;
+            btn.Enabled = enabled;
+            btn.Dock = DockStyle.Fill;
+            btn.Margin = new Padding(3);
+            btn.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            btn.Click += (_, _) => SelectMode(mode);
+            _methodButtons.Add(btn);
+            methodGrid.Controls.Add(btn, col, row);
+        }
 
-        _otherMethodCombo = new ComboBox { Location = new Point(22, 240), Width = 204, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false };
-        _otherMethodCombo.Items.AddRange(new object[] { "Bank Transfer", "Customer Credit", "Store Credit" });
-        _otherMethodCombo.SelectedIndex = 0;
+        AddMethodBtn("Cash", "CASH", 0, 0);
+        AddMethodBtn("Card", "CARD", 1, 0);
+        AddMethodBtn("Bank", "BANK", 2, 0);
+        AddMethodBtn("Credit", "CUST. CREDIT", 0, 1, customer is not null);
+        AddMethodBtn("StoreCredit", "STORE CR.", 1, 1, customer is not null && customer.StoreCreditBalanceMinor > 0);
+        AddMethodBtn("Split", "SPLIT PAY", 2, 1);
 
-        _otherBox = new TextBox { Location = new Point(242, 238), Width = 206, Font = new Font("Segoe UI", 12f), Text = "0.00", Enabled = false };
-        _refBox = new TextBox { Location = new Point(22, 298), Width = 426, PlaceholderText = "Optional card slip / bank transfer reference", Enabled = false };
+        // Tender Amount Cards (tap any card to direct numeric keypad into it)
+        (_cashCard, _cashValueLbl) = CreateTenderCard("CASH TENDERED", 0, 218, () => { if (_activeMode is "Cash" or "Split") SelectField("Cash"); });
+        (_cardCard, _cardValueLbl) = CreateTenderCard("CARD AMOUNT", 146, 218, () => { if (_activeMode is "Card" or "Split") SelectField("Card"); });
+        (_otherCard, _otherValueLbl) = CreateTenderCard("BANK / CREDIT", 292, 218, () => { if (_activeMode is "Bank" or "Credit" or "StoreCredit" or "Split") SelectField("Other"); });
 
+        _refBox = new TouchTextBox("Optional slip / transfer ref", showKeyboardButton: true)
+        {
+            Location = new Point(0, 316),
+            Width = 428
+        };
+
+        var changeCard = XonitTheme.CreateCard(new Padding(12));
+        changeCard.Location = new Point(0, 380);
+        changeCard.Size = new Size(428, 66);
         _changeLabel = new Label
         {
             Text = "Change: Rs. 0.00",
-            Font = XonitTheme.HeadingFont,
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 17f, FontStyle.Bold),
             ForeColor = XonitTheme.SuccessText,
-            Location = new Point(22, 342),
-            AutoSize = true
+            TextAlign = ContentAlignment.MiddleCenter
         };
+        changeCard.Controls.Add(_changeLabel);
 
-        var confirmBtn = XonitTheme.CreatePrimaryButton("Confirm & Complete Sale", 42);
-        confirmBtn.Location = new Point(22, 396);
-        confirmBtn.Size = new Size(300, 42);
+        var confirmBtn = TouchButton.Success("CONFIRM PAYMENT", 68);
+        confirmBtn.Location = new Point(0, 464);
+        confirmBtn.Size = new Size(300, 68);
+        confirmBtn.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
         confirmBtn.Click += (_, _) => ConfirmPayment();
 
-        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 42);
-        cancelBtn.Location = new Point(334, 396);
-        cancelBtn.Size = new Size(114, 42);
+        var cancelBtn = TouchButton.Secondary("Cancel", 68);
+        cancelBtn.Location = new Point(310, 464);
+        cancelBtn.Size = new Size(118, 68);
         cancelBtn.DialogResult = DialogResult.Cancel;
 
-        foreach (var r in new[] { _cashRadio, _cardRadio, _bankRadio, _creditRadio, _storeCreditRadio, _splitRadio })
-            r.CheckedChanged += (_, _) => UpdateMode();
-        _cashBox.TextChanged += (_, _) => UpdateChange();
-        _cardBox.TextChanged += (_, _) => UpdateChange();
-        _otherBox.TextChanged += (_, _) => UpdateChange();
-
-        Controls.AddRange(new Control[]
+        left.Controls.AddRange(new Control[]
         {
-            totalCard,
-            _cashRadio, _cardRadio, _bankRadio, _creditRadio, _storeCreditRadio, _splitRadio,
-            XonitTheme.CreateFieldLabel("CASH AMOUNT", 22, 162), _cashBox,
-            XonitTheme.CreateFieldLabel("CARD AMOUNT", 242, 162), _cardBox,
-            XonitTheme.CreateFieldLabel("OTHER METHOD", 22, 220), _otherMethodCombo,
-            XonitTheme.CreateFieldLabel("OTHER AMOUNT", 242, 220), _otherBox,
-            XonitTheme.CreateFieldLabel("REFERENCE", 22, 278), _refBox,
-            _changeLabel,
+            totalCard, methodGrid,
+            _cashCard, _cardCard, _otherCard,
+            XonitTheme.CreateFieldLabel("REFERENCE (OPTIONAL)", 2, 296), _refBox,
+            changeCard,
             confirmBtn, cancelBtn
         });
 
-        AcceptButton = confirmBtn;
+        // ============================================================
+        // RIGHT COLUMN: Quick Cash Denominations + Numeric Keypad
+        // ============================================================
+        var right = XonitTheme.CreateCard(new Padding(12));
+        right.Location = new Point(458, 16);
+        right.Size = new Size(380, 536);
+
+        var presetLbl = XonitTheme.CreateFieldLabel("QUICK CASH PRESETS", 14, 12);
+        var exactBtn = TouchButton.Primary($"EXACT ({Money.FromMinorUnits(totalMinor):0.00})", 48);
+        exactBtn.Location = new Point(12, 34);
+        exactBtn.Size = new Size(356, 48);
+        exactBtn.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+        exactBtn.Click += (_, _) => SetActiveFieldAmount(Money.FromMinorUnits(_totalMinor).ToString("0.00"));
+
+        var presetsRow = new FlowLayoutPanel { Location = new Point(10, 88), Size = new Size(360, 56), WrapContents = false };
+        foreach (var note in new[] { 100L, 500L, 1000L, 2000L, 5000L })
+        {
+            var b = TouchButton.Secondary(note.ToString(), 48);
+            b.MinimumSize = new Size(TouchMetrics.MinTarget, 48);
+            b.Width = 64;
+            b.Margin = new Padding(4, 2, 3, 2);
+            b.FillColor = XonitTheme.PrimarySoft;
+            b.TextColor = XonitTheme.Primary;
+            b.BorderColor = XonitTheme.Primary;
+            var v = note;
+            b.Click += (_, _) => SetActiveFieldAmount(v.ToString("0.00"));
+            presetsRow.Controls.Add(b);
+        }
+
+        var numPad = new TouchNumericPad(allowDecimal: true)
+        {
+            Location = new Point(8, 152),
+            Size = new Size(364, 372)
+        };
+        numPad.DigitPressed += AppendDigit;
+        numPad.BackspacePressed += BackspaceDigit;
+        numPad.ClearPressed += () => SetActiveFieldAmount("0");
+
+        right.Controls.AddRange(new Control[] { presetLbl, exactBtn, presetsRow, numPad });
+
+        Controls.AddRange(new Control[] { left, right });
         CancelButton = cancelBtn;
+
+        SelectMode("Cash");
     }
 
-    private void UpdateMode()
+    private static (Panel Card, Label ValueLbl) CreateTenderCard(string title, int x, int y, Action onTap)
     {
-        var totalText = Money.FromMinorUnits(_totalMinor).ToString("0.00");
-        _cashBox.Enabled = false;
-        _cardBox.Enabled = false;
-        _otherBox.Enabled = false;
-        _otherMethodCombo.Enabled = false;
-        _refBox.Enabled = false;
-        _cashBox.Text = "0.00";
-        _cardBox.Text = "0.00";
-        _otherBox.Text = "0.00";
-
-        if (_cashRadio.Checked)
+        var card = new Panel { Location = new Point(x, y), Size = new Size(136, 68), BackColor = XonitTheme.Surface, Padding = new Padding(8), Cursor = Cursors.Hand };
+        card.Paint += (_, e) =>
         {
-            _cashBox.Enabled = true;
-            _cashBox.Text = totalText;
-        }
-        else if (_cardRadio.Checked)
-        {
-            _cardBox.Enabled = true;
-            _refBox.Enabled = true;
-            _cardBox.Text = totalText;
-        }
-        else if (_bankRadio.Checked)
-        {
-            _otherMethodCombo.SelectedIndex = 0;
-            _otherBox.Enabled = true;
-            _refBox.Enabled = true;
-            _otherBox.Text = totalText;
-        }
-        else if (_creditRadio.Checked)
-        {
-            _otherMethodCombo.SelectedIndex = 1;
-            _otherBox.Enabled = true;
-            _otherBox.Text = totalText;
-        }
-        else if (_storeCreditRadio.Checked)
-        {
-            _otherMethodCombo.SelectedIndex = 2;
-            _otherBox.Enabled = true;
-            _otherBox.Text = totalText;
-        }
-        else if (_splitRadio.Checked)
-        {
-            _cashBox.Enabled = true;
-            _cardBox.Enabled = true;
-            _otherMethodCombo.Enabled = true;
-            _otherBox.Enabled = true;
-            _refBox.Enabled = true;
-            _cashBox.Text = totalText;
-        }
-
-        UpdateChange();
+            var active = card.Tag is true;
+            using var pen = new Pen(active ? XonitTheme.Primary : XonitTheme.BorderStrong, active ? 2.5f : 1f);
+            e.Graphics.DrawRectangle(pen, 1, 1, card.Width - 3, card.Height - 3);
+        };
+        var tLbl = new Label { Text = title, Location = new Point(8, 8), AutoSize = true, Font = new Font("Segoe UI", 6.75f, FontStyle.Bold), ForeColor = XonitTheme.TextSecondary, Cursor = Cursors.Hand };
+        var vLbl = new Label { Text = "0.00", Location = new Point(6, 28), Size = new Size(124, 30), Font = new Font("Segoe UI", 13.5f, FontStyle.Bold), ForeColor = XonitTheme.DarkNavy, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand };
+        card.Controls.AddRange(new Control[] { tLbl, vLbl });
+        card.Click += (_, _) => onTap();
+        tLbl.Click += (_, _) => onTap();
+        vLbl.Click += (_, _) => onTap();
+        return (card, vLbl);
     }
 
-    private void UpdateChange()
+    private void SelectMode(string mode)
     {
-        decimal.TryParse(_cashBox.Text, out var cash);
-        decimal.TryParse(_cardBox.Text, out var card);
-        decimal.TryParse(_otherBox.Text, out var other);
-        var paid = (_cashBox.Enabled ? Money.ToMinorUnits(Math.Max(0m, cash)) : 0L)
-                   + (_cardBox.Enabled ? Money.ToMinorUnits(Math.Max(0m, card)) : 0L)
-                   + (_otherBox.Enabled ? Money.ToMinorUnits(Math.Max(0m, other)) : 0L);
+        _activeMode = mode;
+        var full = Money.FromMinorUnits(_totalMinor).ToString("0.00");
+        _cashText = "0";
+        _cardText = "0";
+        _otherText = "0";
 
+        if (mode == "Cash") { _cashText = full; _activeField = "Cash"; }
+        else if (mode == "Card") { _cardText = full; _activeField = "Card"; }
+        else if (mode is "Bank" or "Credit" or "StoreCredit") { _otherText = full; _activeField = "Other"; }
+        else if (mode == "Split") { _cashText = full; _activeField = "Cash"; }
+
+        _replaceOnNextDigit = true;
+        foreach (var b in _methodButtons)
+        {
+            var selected = (string?)b.Tag == mode;
+            b.FillColor = selected ? XonitTheme.DarkNavy : XonitTheme.Surface;
+            b.TextColor = selected ? Color.White : XonitTheme.TextPrimary;
+            b.BorderColor = selected ? XonitTheme.DarkNavy : XonitTheme.BorderStrong;
+            b.Invalidate();
+        }
+        RefreshValues();
+    }
+
+    private void SelectField(string field)
+    {
+        _activeField = field;
+        _replaceOnNextDigit = true;
+        RefreshValues();
+    }
+
+    private string GetActiveText() => _activeField switch { "Card" => _cardText, "Other" => _otherText, _ => _cashText };
+
+    private void SetActiveFieldAmount(string value)
+    {
+        if (_activeField == "Card") _cardText = value;
+        else if (_activeField == "Other") _otherText = value;
+        else _cashText = value;
+        _replaceOnNextDigit = true;
+        RefreshValues();
+    }
+
+    private void AppendDigit(string d)
+    {
+        var cur = _replaceOnNextDigit ? "" : GetActiveText();
+        _replaceOnNextDigit = false;
+        if (d == "." && cur.Contains('.')) return;
+        var next = (cur == "0" && d != ".") ? d : cur + d;
+        if (string.IsNullOrEmpty(next)) next = "0";
+
+        if (_activeField == "Card") _cardText = next;
+        else if (_activeField == "Other") _otherText = next;
+        else _cashText = next;
+        RefreshValues();
+    }
+
+    private void BackspaceDigit()
+    {
+        _replaceOnNextDigit = false;
+        var cur = GetActiveText();
+        var next = cur.Length > 1 ? cur[..^1] : "0";
+        if (_activeField == "Card") _cardText = next;
+        else if (_activeField == "Other") _otherText = next;
+        else _cashText = next;
+        RefreshValues();
+    }
+
+    private void RefreshValues()
+    {
+        _cashValueLbl.Text = _cashText;
+        _cardValueLbl.Text = _cardText;
+        _otherValueLbl.Text = _otherText;
+
+        _cashCard.Tag = _activeField == "Cash";
+        _cardCard.Tag = _activeField == "Card";
+        _otherCard.Tag = _activeField == "Other";
+        _cashCard.Invalidate();
+        _cardCard.Invalidate();
+        _otherCard.Invalidate();
+
+        decimal.TryParse(_cashText, out var cash);
+        decimal.TryParse(_cardText, out var card);
+        decimal.TryParse(_otherText, out var other);
+        var paid = Money.ToMinorUnits(Math.Max(0m, cash)) + Money.ToMinorUnits(Math.Max(0m, card)) + Money.ToMinorUnits(Math.Max(0m, other));
         var diff = paid - _totalMinor;
         if (diff >= 0)
         {
@@ -204,12 +315,12 @@ public sealed class PaymentDialog : Form
 
     private void ConfirmPayment()
     {
-        decimal.TryParse(_cashBox.Text, out var cash);
-        decimal.TryParse(_cardBox.Text, out var card);
-        decimal.TryParse(_otherBox.Text, out var other);
-        var cashMinor = _cashBox.Enabled ? Money.ToMinorUnits(Math.Max(0m, cash)) : 0L;
-        var cardMinor = _cardBox.Enabled ? Money.ToMinorUnits(Math.Max(0m, card)) : 0L;
-        var otherMinor = _otherBox.Enabled ? Money.ToMinorUnits(Math.Max(0m, other)) : 0L;
+        decimal.TryParse(_cashText, out var cash);
+        decimal.TryParse(_cardText, out var card);
+        decimal.TryParse(_otherText, out var other);
+        var cashMinor = Money.ToMinorUnits(Math.Max(0m, cash));
+        var cardMinor = Money.ToMinorUnits(Math.Max(0m, card));
+        var otherMinor = Money.ToMinorUnits(Math.Max(0m, other));
 
         if (cashMinor + cardMinor + otherMinor < _totalMinor)
         {
@@ -217,16 +328,16 @@ public sealed class PaymentDialog : Form
             return;
         }
 
-        var otherMethod = _otherMethodCombo.SelectedIndex switch
+        var otherMethod = _activeMode switch
         {
-            1 => PaymentMethod.CustomerCredit,
-            2 => PaymentMethod.StoreCredit,
+            "Credit" => PaymentMethod.CustomerCredit,
+            "StoreCredit" => PaymentMethod.StoreCredit,
             _ => PaymentMethod.BankTransfer
         };
 
         if (otherMinor > 0 && otherMethod is PaymentMethod.CustomerCredit or PaymentMethod.StoreCredit && _customer is null)
         {
-            MessageBox.Show("Please select a customer on the POS screen before using Customer Credit or Store Credit.", "Customer Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show("Please select a customer before using Credit.", "Customer Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -246,7 +357,7 @@ public sealed class ReceiptPreviewDialog : Form
     public ReceiptPreviewDialog(Receipt receipt, AppServices services, string? printWarning = null)
     {
         Text = receipt.IsReprint ? $"Receipt Reprint — {receipt.ReceiptNumber}" : $"Receipt Preview — {receipt.ReceiptNumber}";
-        ClientSize = new Size(460, 560);
+        ClientSize = new Size(476, 592);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -263,12 +374,12 @@ public sealed class ReceiptPreviewDialog : Form
                 BackColor = XonitTheme.WarningSoft,
                 ForeColor = XonitTheme.Warning,
                 Location = new Point(16, 12),
-                Size = new Size(428, 36),
+                Size = new Size(444, 40),
                 TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(8, 0, 8, 0)
+                Padding = new Padding(10, 0, 10, 0)
             };
             Controls.Add(warn);
-            topOffset = 58;
+            topOffset = 62;
         }
 
         var preview = new TextBox
@@ -280,13 +391,13 @@ public sealed class ReceiptPreviewDialog : Form
             BackColor = XonitTheme.Surface,
             ForeColor = XonitTheme.TextPrimary,
             Location = new Point(16, topOffset),
-            Size = new Size(428, 490 - topOffset),
+            Size = new Size(444, 504 - topOffset),
             Text = EscPosReceiptFormatter.FormatPlainText(receipt)
         };
 
-        var printBtn = XonitTheme.CreatePrimaryButton("Print Receipt", 38);
-        printBtn.Location = new Point(16, 504);
-        printBtn.Size = new Size(210, 38);
+        var printBtn = TouchButton.Primary("PRINT RECEIPT", TouchMetrics.DialogButtonHeight);
+        printBtn.Location = new Point(16, 518);
+        printBtn.Size = new Size(216, TouchMetrics.DialogButtonHeight);
         printBtn.Click += async (_, _) =>
         {
             try
@@ -306,9 +417,9 @@ public sealed class ReceiptPreviewDialog : Form
             }
         };
 
-        var closeBtn = XonitTheme.CreateSecondaryButton("Close", 38);
-        closeBtn.Location = new Point(236, 504);
-        closeBtn.Size = new Size(208, 38);
+        var closeBtn = TouchButton.Secondary("CLOSE", TouchMetrics.DialogButtonHeight);
+        closeBtn.Location = new Point(244, 518);
+        closeBtn.Size = new Size(216, TouchMetrics.DialogButtonHeight);
         closeBtn.DialogResult = DialogResult.OK;
 
         Controls.AddRange(new Control[] { preview, printBtn, closeBtn });
@@ -319,7 +430,7 @@ public sealed class ReceiptPreviewDialog : Form
 public sealed class ProductPickerDialog : Form
 {
     private readonly AppServices _services;
-    private readonly TextBox _searchBox;
+    private readonly TouchTextBox _searchBox;
     private readonly DataGridView _grid;
     private IReadOnlyList<Product> _results = Array.Empty<Product>();
 
@@ -329,7 +440,7 @@ public sealed class ProductPickerDialog : Form
     {
         _services = services;
         Text = title;
-        ClientSize = new Size(640, 440);
+        ClientSize = new Size(700, 520);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -337,29 +448,24 @@ public sealed class ProductPickerDialog : Form
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        _searchBox = new TextBox
+        _searchBox = new TouchTextBox("Search product name, SKU, or barcode...", showKeyboardButton: true)
         {
             Location = new Point(16, 16),
-            Width = 500,
-            PlaceholderText = "Search by product name, SKU, or barcode..."
+            Width = 540
         };
-        _searchBox.KeyDown += async (_, e) =>
+        _searchBox.InnerBox.KeyDown += async (_, e) =>
         {
-            if (e.KeyCode == Keys.Enter)
-            {
-                e.SuppressKeyPress = true;
-                await LoadAsync();
-            }
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await LoadAsync(); }
         };
 
-        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 28);
-        searchBtn.Location = new Point(526, 14);
-        searchBtn.Width = 98;
+        var searchBtn = TouchButton.Primary("Search", TouchMetrics.InputHeight);
+        searchBtn.Location = new Point(566, 16);
+        searchBtn.Width = 118;
         searchBtn.Click += async (_, _) => await LoadAsync();
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
-        gridCard.Location = new Point(16, 54);
-        gridCard.Size = new Size(608, 318);
+        gridCard.Location = new Point(16, 78);
+        gridCard.Size = new Size(668, 354);
         _grid = XonitTheme.CreateStyledGrid();
         _grid.Columns.Add("SKU", "SKU");
         _grid.Columns.Add("Name", "PRODUCT NAME");
@@ -368,14 +474,15 @@ public sealed class ProductPickerDialog : Form
         _grid.CellDoubleClick += (_, _) => ConfirmSelection();
         gridCard.Controls.Add(_grid);
 
-        var selectBtn = XonitTheme.CreatePrimaryButton("Select Product", 38);
-        selectBtn.Location = new Point(360, 386);
-        selectBtn.Width = 152;
+        var selectBtn = TouchButton.Success("Select Product", TouchMetrics.DialogButtonHeight);
+        selectBtn.Location = new Point(386, 446);
+        selectBtn.Width = 176;
+        selectBtn.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
         selectBtn.Click += (_, _) => ConfirmSelection();
 
-        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 38);
-        cancelBtn.Location = new Point(522, 386);
-        cancelBtn.Width = 102;
+        var cancelBtn = TouchButton.Secondary("Cancel", TouchMetrics.DialogButtonHeight);
+        cancelBtn.Location = new Point(572, 446);
+        cancelBtn.Width = 112;
         cancelBtn.DialogResult = DialogResult.Cancel;
 
         Controls.AddRange(new Control[] { _searchBox, searchBtn, gridCard, selectBtn, cancelBtn });
@@ -385,23 +492,12 @@ public sealed class ProductPickerDialog : Form
 
     private async Task LoadAsync()
     {
-        var page = await _services.ProductService.SearchAsync(new ProductSearchQuery
-        {
-            SearchText = _searchBox.Text.Trim(),
-            Page = 1,
-            PageSize = 100
-        });
+        var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = _searchBox.Text.Trim(), Page = 1, PageSize = 100 });
         _results = page.Items;
         _grid.SuspendLayout();
         _grid.Rows.Clear();
         foreach (var p in _results)
-        {
-            _grid.Rows.Add(
-                p.Sku,
-                p.ProductName,
-                p.PrimaryBarcode ?? "-",
-                $"{Quantity.Format(p.AvailableStockMilli)} {p.UnitCode}");
-        }
+            _grid.Rows.Add(p.Sku, p.ProductName, p.PrimaryBarcode ?? "-", $"{Quantity.Format(p.AvailableStockMilli)} {p.UnitCode}");
         _grid.ResumeLayout();
     }
 
@@ -419,7 +515,7 @@ public sealed class ProductPickerDialog : Form
 public sealed class CustomerPickerDialog : Form
 {
     private readonly AppServices _services;
-    private readonly TextBox _searchBox;
+    private readonly TouchTextBox _searchBox;
     private readonly DataGridView _grid;
     private IReadOnlyList<Customer> _results = Array.Empty<Customer>();
 
@@ -430,7 +526,7 @@ public sealed class CustomerPickerDialog : Form
     {
         _services = services;
         Text = "Select Customer";
-        ClientSize = new Size(640, 440);
+        ClientSize = new Size(720, 520);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -438,17 +534,21 @@ public sealed class CustomerPickerDialog : Form
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        _searchBox = new TextBox { Location = new Point(16, 16), Width = 496, PlaceholderText = "Search customer by name, code, or phone..." };
-        _searchBox.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await LoadAsync(); } };
+        _searchBox = new TouchTextBox("Search customer by name, code, or phone...", showKeyboardButton: true)
+        {
+            Location = new Point(16, 16),
+            Width = 560
+        };
+        _searchBox.InnerBox.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await LoadAsync(); } };
 
-        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 28);
-        searchBtn.Location = new Point(522, 14);
-        searchBtn.Width = 102;
+        var searchBtn = TouchButton.Primary("Search", TouchMetrics.InputHeight);
+        searchBtn.Location = new Point(586, 16);
+        searchBtn.Width = 118;
         searchBtn.Click += async (_, _) => await LoadAsync();
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
-        gridCard.Location = new Point(16, 54);
-        gridCard.Size = new Size(608, 318);
+        gridCard.Location = new Point(16, 78);
+        gridCard.Size = new Size(688, 354);
         _grid = XonitTheme.CreateStyledGrid();
         _grid.Columns.Add("Code", "CODE");
         _grid.Columns.Add("Name", "NAME");
@@ -458,19 +558,20 @@ public sealed class CustomerPickerDialog : Form
         _grid.CellDoubleClick += (_, _) => ConfirmSelection();
         gridCard.Controls.Add(_grid);
 
-        var walkInBtn = XonitTheme.CreateSecondaryButton("Walk-In (Clear)", 38);
-        walkInBtn.Location = new Point(16, 386);
-        walkInBtn.Width = 140;
+        var walkInBtn = TouchButton.Warning("Walk-In (Clear)", TouchMetrics.DialogButtonHeight);
+        walkInBtn.Location = new Point(16, 446);
+        walkInBtn.Width = 170;
         walkInBtn.Click += (_, _) => { ClearedWalkIn = true; SelectedCustomer = null; DialogResult = DialogResult.OK; Close(); };
 
-        var selectBtn = XonitTheme.CreatePrimaryButton("Select Customer", 38);
-        selectBtn.Location = new Point(360, 386);
-        selectBtn.Width = 152;
+        var selectBtn = TouchButton.Success("Select Customer", TouchMetrics.DialogButtonHeight);
+        selectBtn.Location = new Point(406, 446);
+        selectBtn.Width = 178;
+        selectBtn.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
         selectBtn.Click += (_, _) => ConfirmSelection();
 
-        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 38);
-        cancelBtn.Location = new Point(522, 386);
-        cancelBtn.Width = 102;
+        var cancelBtn = TouchButton.Secondary("Cancel", TouchMetrics.DialogButtonHeight);
+        cancelBtn.Location = new Point(594, 446);
+        cancelBtn.Width = 110;
         cancelBtn.DialogResult = DialogResult.Cancel;
 
         Controls.AddRange(new Control[] { _searchBox, searchBtn, gridCard, walkInBtn, selectBtn, cancelBtn });
@@ -484,14 +585,7 @@ public sealed class CustomerPickerDialog : Form
         _grid.SuspendLayout();
         _grid.Rows.Clear();
         foreach (var c in _results)
-        {
-            _grid.Rows.Add(
-                c.CustomerCode,
-                c.FullName,
-                c.Phone ?? "-",
-                Money.Format(c.AvailableCreditMinor),
-                Money.Format(c.OutstandingBalanceMinor));
-        }
+            _grid.Rows.Add(c.CustomerCode, c.FullName, c.Phone ?? "-", Money.Format(c.AvailableCreditMinor), Money.Format(c.OutstandingBalanceMinor));
         _grid.ResumeLayout();
     }
 
@@ -510,8 +604,8 @@ public sealed class ManagerApprovalDialog : Form
 {
     private readonly AppServices _services;
     private readonly string _requiredPermission;
-    private readonly TextBox _userBox;
-    private readonly TextBox _passBox;
+    private readonly TouchTextBox _userBox;
+    private readonly TouchTextBox _passBox;
     private readonly Label _errorLbl;
 
     public User? ApprovedByUser { get; private set; }
@@ -521,7 +615,7 @@ public sealed class ManagerApprovalDialog : Form
         _services = services;
         _requiredPermission = requiredPermission;
         Text = "Manager Approval Required";
-        ClientSize = new Size(380, 260);
+        ClientSize = new Size(440, 344);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -532,40 +626,38 @@ public sealed class ManagerApprovalDialog : Form
         var infoLbl = new Label
         {
             Text = $"Supervisor authorization needed for:\n{actionDescription}",
-            Location = new Point(20, 16),
-            Size = new Size(340, 42),
+            Location = new Point(24, 16),
+            Size = new Size(392, 46),
             ForeColor = XonitTheme.TextPrimary,
-            Font = XonitTheme.BodyBoldFont
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold)
         };
 
-        _userBox = new TextBox { Location = new Point(20, 88), Width = 340, PlaceholderText = "Manager / Owner username" };
-        _passBox = new TextBox { Location = new Point(20, 140), Width = 340, UseSystemPasswordChar = true, PlaceholderText = "Password" };
-        _errorLbl = new Label { Location = new Point(20, 170), Size = new Size(340, 20), ForeColor = XonitTheme.Danger, Font = XonitTheme.SmallBoldFont };
+        _userBox = new TouchTextBox("Manager / Owner username", showKeyboardButton: true) { Location = new Point(24, 92), Width = 392 };
+        _passBox = new TouchTextBox("Password", showKeyboardButton: true, isPassword: true) { Location = new Point(24, 174), Width = 392 };
+        _errorLbl = new Label { Location = new Point(24, 232), Size = new Size(392, 22), ForeColor = XonitTheme.Danger, Font = XonitTheme.SmallBoldFont };
 
-        var approveBtn = XonitTheme.CreatePrimaryButton("Authorize", 38);
-        approveBtn.Location = new Point(20, 202);
-        approveBtn.Size = new Size(216, 38);
+        var approveBtn = TouchButton.Primary("AUTHORIZE", TouchMetrics.DialogButtonHeight);
+        approveBtn.Location = new Point(24, 264);
+        approveBtn.Size = new Size(256, TouchMetrics.DialogButtonHeight);
         approveBtn.Click += async (_, _) => await TryAuthorizeAsync(approveBtn);
 
-        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 38);
-        cancelBtn.Location = new Point(246, 202);
-        cancelBtn.Size = new Size(114, 38);
+        var cancelBtn = TouchButton.Secondary("Cancel", TouchMetrics.DialogButtonHeight);
+        cancelBtn.Location = new Point(290, 264);
+        cancelBtn.Size = new Size(126, TouchMetrics.DialogButtonHeight);
         cancelBtn.DialogResult = DialogResult.Cancel;
 
         Controls.AddRange(new Control[]
         {
             infoLbl,
-            XonitTheme.CreateFieldLabel("USERNAME", 20, 68), _userBox,
-            XonitTheme.CreateFieldLabel("PASSWORD", 20, 120), _passBox,
+            XonitTheme.CreateFieldLabel("USERNAME", 24, 70), _userBox,
+            XonitTheme.CreateFieldLabel("PASSWORD", 24, 152), _passBox,
             _errorLbl,
             approveBtn, cancelBtn
         });
-
-        AcceptButton = approveBtn;
         CancelButton = cancelBtn;
     }
 
-    private async Task TryAuthorizeAsync(Button approveBtn)
+    private async Task TryAuthorizeAsync(TouchButton approveBtn)
     {
         _errorLbl.Text = string.Empty;
         var username = _userBox.Text.Trim();
@@ -576,34 +668,20 @@ public sealed class ManagerApprovalDialog : Form
             return;
         }
 
-        approveBtn.Enabled = false;
+        approveBtn.IsLoading = true;
         try
         {
             var approver = await _services.Auth.LoginAsync(username, password);
-            if (approver is null)
-            {
-                _errorLbl.Text = "Invalid credentials.";
-                return;
-            }
+            if (approver is null) { _errorLbl.Text = "Invalid credentials."; return; }
 
             var allowed = await _services.PermissionService.HasPermissionAsync(approver.UserId, _requiredPermission);
-            if (!allowed)
-            {
-                _errorLbl.Text = $"'{approver.DisplayName}' lacks permission ({_requiredPermission}).";
-                return;
-            }
+            if (!allowed) { _errorLbl.Text = $"'{approver.DisplayName}' lacks permission ({_requiredPermission})."; return; }
 
             ApprovedByUser = approver;
             DialogResult = DialogResult.OK;
             Close();
         }
-        catch (Exception ex)
-        {
-            _errorLbl.Text = ex.Message;
-        }
-        finally
-        {
-            approveBtn.Enabled = true;
-        }
+        catch (Exception ex) { _errorLbl.Text = ex.Message; }
+        finally { approveBtn.IsLoading = false; }
     }
 }

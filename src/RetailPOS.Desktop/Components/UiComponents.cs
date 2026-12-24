@@ -9,8 +9,8 @@ public sealed record NavItem(string Key, string Label, string ShortIcon);
 /// </summary>
 public sealed class AppSidebar : Panel
 {
-    private const int ExpandedWidth = 228;
-    private const int CompactWidth = 64;
+    private const int ExpandedWidth = 236;
+    private const int CompactWidth = 76;
 
     private readonly Label _brandTitle;
     private readonly Label _brandSub;
@@ -40,7 +40,7 @@ public sealed class AppSidebar : Panel
         };
         _brandSub = new Label
         {
-            Text = "Supermarket · v5.0",
+            Text = "Touch POS · v5.0",
             ForeColor = Color.FromArgb(161, 161, 170),
             Font = XonitTheme.SmallFont,
             Location = new Point(18, 43),
@@ -50,13 +50,13 @@ public sealed class AppSidebar : Panel
         _toggleBtn = new Button
         {
             Text = "«",
-            Size = new Size(30, 30),
-            Location = new Point(ExpandedWidth - 40, 18),
+            Size = new Size(44, 44),
+            Location = new Point(ExpandedWidth - 52, 14),
             FlatStyle = FlatStyle.Flat,
             ForeColor = Color.FromArgb(212, 212, 216),
             BackColor = XonitTheme.NavHover,
             Cursor = Cursors.Hand,
-            Font = XonitTheme.BodyBoldFont
+            Font = new Font("Segoe UI", 13f, FontStyle.Bold)
         };
         _toggleBtn.FlatAppearance.BorderSize = 0;
         _toggleBtn.Click += (_, _) => ToggleCompact();
@@ -72,7 +72,7 @@ public sealed class AppSidebar : Panel
             AutoScroll = true,
             Location = new Point(0, 74),
             Width = ExpandedWidth,
-            Height = 600,
+            Height = 580,
             Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
             Padding = new Padding(8, 4, 8, 4),
             BackColor = XonitTheme.DarkNavy
@@ -85,12 +85,12 @@ public sealed class AppSidebar : Panel
             {
                 Text = $"  {item.ShortIcon}   {item.Label}",
                 TextAlign = ContentAlignment.MiddleLeft,
-                Size = new Size(ExpandedWidth - 16, 38),
-                Margin = new Padding(0, 0, 0, 3),
+                Size = new Size(ExpandedWidth - 16, TouchMetrics.NavItemHeight),
+                Margin = new Padding(0, 0, 0, 4),
                 FlatStyle = FlatStyle.Flat,
                 ForeColor = Color.FromArgb(244, 244, 245),
                 BackColor = XonitTheme.DarkNavy,
-                Font = XonitTheme.BodyFont,
+                Font = new Font("Segoe UI", 10.25f, FontStyle.Regular),
                 Cursor = Cursors.Hand,
                 Tag = item.Key
             };
@@ -104,13 +104,13 @@ public sealed class AppSidebar : Panel
 
         _lockBtn = new Button
         {
-            Text = "🔒  Lock Session",
+            Text = "⊗  Lock Terminal",
             Dock = DockStyle.Bottom,
-            Height = 40,
+            Height = 54,
             FlatStyle = FlatStyle.Flat,
             BackColor = XonitTheme.NavHover,
             ForeColor = Color.White,
-            Font = XonitTheme.SmallBoldFont,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
             Cursor = Cursors.Hand
         };
         _lockBtn.FlatAppearance.BorderSize = 0;
@@ -139,12 +139,13 @@ public sealed class AppSidebar : Panel
         _brandTitle.Visible = !_isCompact;
         _brandSub.Visible = !_isCompact;
         _toggleBtn.Text = _isCompact ? "»" : "«";
-        _toggleBtn.Location = new Point(_isCompact ? 17 : ExpandedWidth - 40, 18);
-        _lockBtn.Text = _isCompact ? "🔒" : "🔒  Lock Session";
+        _toggleBtn.Location = new Point(_isCompact ? 16 : ExpandedWidth - 52, 14);
+        _lockBtn.Text = _isCompact ? "⊗" : "⊗  Lock Terminal";
 
         foreach (var (_, entry) in _buttons)
         {
             entry.Button.Width = _isCompact ? CompactWidth - 16 : ExpandedWidth - 16;
+            entry.Button.Height = TouchMetrics.NavItemHeight;
             entry.Button.TextAlign = _isCompact ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft;
             entry.Button.Text = _isCompact ? entry.Item.ShortIcon : $"  {entry.Item.ShortIcon}   {entry.Item.Label}";
         }
@@ -164,15 +165,15 @@ public sealed class ToastNotification : Panel
     public ToastNotification()
     {
         Dock = DockStyle.Top;
-        Height = 36;
+        Height = 46;
         Visible = false;
-        Padding = new Padding(14, 0, 14, 0);
+        Padding = new Padding(16, 0, 12, 0);
         BackColor = XonitTheme.PrimarySoft;
 
         _messageLabel = new Label
         {
             Dock = DockStyle.Fill,
-            Font = XonitTheme.SmallBoldFont,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
             ForeColor = XonitTheme.Primary,
             TextAlign = ContentAlignment.MiddleLeft
         };
@@ -181,9 +182,9 @@ public sealed class ToastNotification : Panel
         {
             Text = "×",
             Dock = DockStyle.Right,
-            Width = 30,
+            Width = 48,
             FlatStyle = FlatStyle.Flat,
-            Font = XonitTheme.BodyBoldFont,
+            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
             ForeColor = XonitTheme.TextSecondary,
             Cursor = Cursors.Hand
         };
@@ -382,32 +383,32 @@ public sealed class PaginationControl : Panel
     public PaginationControl()
     {
         Dock = DockStyle.Bottom;
-        Height = 44;
+        Height = 56;
         BackColor = XonitTheme.Surface;
-        Padding = new Padding(12, 8, 12, 8);
+        Padding = new Padding(12, 6, 12, 6);
         Paint += (_, e) =>
         {
             using var pen = new Pen(XonitTheme.Border, 1f);
             e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         };
 
-        _prevBtn = XonitTheme.CreateSecondaryButton("← Previous", 28);
-        _prevBtn.Location = new Point(12, 8);
-        _prevBtn.Width = 100;
+        _prevBtn = XonitTheme.CreateSecondaryButton("‹ Previous", 42);
+        _prevBtn.Location = new Point(12, 7);
+        _prevBtn.Width = 124;
         _prevBtn.Click += (_, _) => PreviousClicked?.Invoke();
 
         _infoLabel = new Label
         {
             Text = "Page 1 of 1",
-            Location = new Point(124, 13),
+            Location = new Point(148, 18),
             AutoSize = true,
             ForeColor = XonitTheme.TextSecondary,
-            Font = XonitTheme.SmallBoldFont
+            Font = XonitTheme.BodyBoldFont
         };
 
-        _nextBtn = XonitTheme.CreateSecondaryButton("Next →", 28);
-        _nextBtn.Location = new Point(340, 8);
-        _nextBtn.Width = 90;
+        _nextBtn = XonitTheme.CreateSecondaryButton("Next ›", 42);
+        _nextBtn.Location = new Point(386, 7);
+        _nextBtn.Width = 116;
         _nextBtn.Click += (_, _) => NextClicked?.Invoke();
 
         Controls.AddRange(new Control[] { _prevBtn, _infoLabel, _nextBtn });
