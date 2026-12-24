@@ -11,6 +11,10 @@ public sealed record SalesSummaryRow(string SaleDate, int Transactions, long Gro
 public sealed record ProductSalesRow(long ProductId, string ProductName, string Sku, long QuantitySoldMilli, long NetSalesMinor, long CogsMinor, long GrossProfitMinor);
 public sealed record PaymentReportRow(PaymentMethod Method, int Count, long TotalMinor);
 public sealed record LossReportRow(long MovementId, long ProductId, string ProductName, StockMovementType MovementType, long QuantityLostMilli, long LossValueMinor, string? Reason, string CreatedAtUtc);
+public sealed record CashierSalesRow(long UserId, string CashierName, int Transactions, long NetSalesMinor, long CogsMinor, long GrossProfitMinor);
+public sealed record CategorySalesRow(long CategoryId, string CategoryName, long QuantitySoldMilli, long NetSalesMinor, long CogsMinor, long GrossProfitMinor);
+public sealed record DeadStockRow(long ProductId, string Sku, string ProductName, long AvailableStockMilli, long StockValueMinor);
+public sealed record InventoryValuationRow(long ProductId, string Sku, string ProductName, long QuantityMilli, long TotalValueMinor);
 
 public sealed class ReportRepository : IReportRepository
 {
@@ -266,5 +270,121 @@ public sealed class ReportRepository : IReportRepository
             (long)r.LossValueMinor,
             (string?)r.Reason,
             (string)r.CreatedAtUtc)).ToList();
+    }
+
+    public async Task<IReadOnlyList<CashierSalesRow>> GetSalesByCashierReportAsync(string fromDateLocal, string toDateLocal, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<dynamic>(
+            """
+            SELECT u.UserId, u.DisplayName AS CashierName,
+                   COUNT(*) AS Transactions,
+                   COALESCE(SUM(s.TotalMinor), 0) AS NetSalesMinor,
+                   COALESCE(SUM(s.TotalCogsMinor), 0) AS CogsMinor
+            FROM Sales s
+            INNER JOIN Users u ON u.UserId = s.CashierUserId
+            WHERE s.SaleDate >= @From AND s.SaleDate <= @To AND s.Status <> 4
+            GROUP BY u.UserId, u.DisplayName
+            ORDER BY NetSalesMinor DESC;
+            """,
+            new { From = fromDateLocal, To = toDateLocal }).ConfigureAwait(false);
+
+        return rows.Select(r => new CashierSalesRow(
+            (long)r.UserId,
+            (string)r.CashierName,
+            (int)(long)r.Transactions,
+            (long)r.NetSalesMinor,
+            (long)r.CogsMinor,
+            (long)r.NetSalesMinor - (long)r.CogsMinor)).ToList();
+    }
+
+    public async Task<IReadOnlyList<CategorySalesRow>> GetSalesByCategoryReportAsync(string fromDateLocal, string toDateLocal, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<dynamic>(
+            """
+            SELECT c.CategoryId, c.Name AS CategoryName,
+                   COALESCE(SUM(si.QuantityMilli), 0) AS QtySoldMilli,
+                   COALESCE(SUM(si.LineTotalMinor), 0) AS NetSalesMinor,
+                   COALESCE(SUM(si.CogsMinor), 0) AS CogsMinor
+            FROM SaleItems si
+            INNER JOIN Sales s ON s.SaleId = si.SaleId
+            INNER JOIN Products p ON p.ProductId = si.ProductId
+            INNER JOIN Categories c ON c.CategoryId = p.CategoryId
+            WHERE s.SaleDate >= @From AND s.SaleDate <= @To AND s.Status <> 4
+            GROUP BY c.CategoryId, c.Name
+            ORDER BY NetSalesMinor DESC;
+            """,
+            new { From = fromDateLocal, To = toDateLocal }).ConfigureAwait(false);
+
+        return rows.Select(r => new CategorySalesRow(
+            (long)r.CategoryId,
+            (string)r.CategoryName,
+            (long)r.QtySoldMilli,
+            (long)r.NetSalesMinor,
+            (long)r.CogsMinor,
+            (long)r.NetSalesMinor - (long)r.CogsMinor)).ToList();
+    }
+
+    public async Task<IReadOnlyList<DeadStockRow>> GetDeadStockReportAsync(string fromDateLocal, string toDateLocal, DateTime todayLocal, CancellationToken cancellationToken = default)
+    {
+        var today = todayLocal.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<dynamic>(
+            """
+            SELECT p.ProductId, p.Sku, p.ProductName,
+                   SUM(b.RemainingQuantityMilli) AS StockMilli,
+                   SUM(CAST(((b.RemainingQuantityMilli * b.UnitCostMinor) + 500) / 1000 AS INTEGER)) AS StockValueMinor
+            FROM Products p
+            INNER JOIN StockBatches b ON b.ProductId = p.ProductId
+            WHERE p.IsActive = 1
+              AND b.Status = 1
+              AND b.RemainingQuantityMilli > 0
+              AND (b.ExpiryDate IS NULL OR b.ExpiryDate >= @Today)
+              AND NOT EXISTS (
+                  SELECT 1 FROM SaleItems si
+                  INNER JOIN Sales s ON s.SaleId = si.SaleId
+                  WHERE si.ProductId = p.ProductId
+                    AND s.Status <> 4
+                    AND s.SaleDate >= @From AND s.SaleDate <= @To
+              )
+            GROUP BY p.ProductId, p.Sku, p.ProductName
+            ORDER BY StockValueMinor DESC;
+            """,
+            new { From = fromDateLocal, To = toDateLocal, Today = today }).ConfigureAwait(false);
+
+        return rows.Select(r => new DeadStockRow(
+            (long)r.ProductId,
+            (string)r.Sku,
+            (string)r.ProductName,
+            (long)r.StockMilli,
+            (long)r.StockValueMinor)).ToList();
+    }
+
+    public async Task<IReadOnlyList<InventoryValuationRow>> GetInventoryValuationAsync(DateTime todayLocal, CancellationToken cancellationToken = default)
+    {
+        var today = todayLocal.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<dynamic>(
+            """
+            SELECT p.ProductId, p.Sku, p.ProductName,
+                   SUM(b.RemainingQuantityMilli) AS QtyMilli,
+                   SUM(CAST(((b.RemainingQuantityMilli * b.UnitCostMinor) + 500) / 1000 AS INTEGER)) AS TotalValueMinor
+            FROM Products p
+            INNER JOIN StockBatches b ON b.ProductId = p.ProductId
+            WHERE b.Status = 1
+              AND b.RemainingQuantityMilli > 0
+              AND (b.ExpiryDate IS NULL OR b.ExpiryDate >= @Today)
+            GROUP BY p.ProductId, p.Sku, p.ProductName
+            ORDER BY TotalValueMinor DESC;
+            """,
+            new { Today = today }).ConfigureAwait(false);
+
+        return rows.Select(r => new InventoryValuationRow(
+            (long)r.ProductId,
+            (string)r.Sku,
+            (string)r.ProductName,
+            (long)r.QtyMilli,
+            (long)r.TotalValueMinor)).ToList();
     }
 }

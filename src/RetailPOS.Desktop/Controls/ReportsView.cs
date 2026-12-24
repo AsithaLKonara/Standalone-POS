@@ -1,4 +1,5 @@
 using System.Drawing;
+using RetailPOS.Application.Services;
 using RetailPOS.Core.ValueObjects;
 using RetailPOS.Desktop.Components;
 
@@ -9,6 +10,7 @@ public sealed class ReportsView : UserControl
     private readonly AppServices _services;
     private readonly DateTimePicker _fromPicker;
     private readonly DateTimePicker _toPicker;
+    private readonly TabControl _tabs;
     private readonly Label _revenueValue = new();
     private readonly Label _txValue = new();
     private readonly Label _profitValue = new();
@@ -19,7 +21,11 @@ public sealed class ReportsView : UserControl
 
     private readonly DataGridView _dailyGrid;
     private readonly DataGridView _productGrid;
+    private readonly DataGridView _cashierGrid;
+    private readonly DataGridView _categoryGrid;
     private readonly DataGridView _paymentGrid;
+    private readonly DataGridView _valuationGrid;
+    private readonly DataGridView _deadStockGrid;
     private readonly DataGridView _lossGrid;
     private readonly DataGridView _movementGrid;
 
@@ -30,7 +36,7 @@ public sealed class ReportsView : UserControl
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // Date filter bar
+        // Date filter & CSV export bar
         var filterBar = XonitTheme.CreateCard(new Padding(12));
         filterBar.Dock = DockStyle.Top;
         filterBar.Height = 54;
@@ -40,18 +46,24 @@ public sealed class ReportsView : UserControl
         applyBtn.Location = new Point(390, 11);
         applyBtn.Width = 120;
         applyBtn.Click += async (_, _) => await LoadReportsAsync();
+
+        var exportBtn = XonitTheme.CreateSecondaryButton("Export Tab to CSV", 30);
+        exportBtn.Location = new Point(522, 11);
+        exportBtn.Width = 142;
+        exportBtn.Click += (_, _) => ExportActiveTabToCsv();
+
         filterBar.Controls.AddRange(new Control[]
         {
             XonitTheme.CreateFieldLabel("FROM", 14, 18), _fromPicker,
             XonitTheme.CreateFieldLabel("TO", 208, 18), _toPicker,
-            applyBtn
+            applyBtn, exportBtn
         });
 
-        // All 7 KPI cards (Plan.md §4.6); Low Stock & Expiry Alerts jump straight to filtered Inventory view
-        var kpiPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 100, BackColor = XonitTheme.Background, Padding = new Padding(0, 8, 0, 4), WrapContents = true };
+        // 7 KPI cards (Low Stock & Expiry Alerts jump straight to filtered Inventory view)
+        var kpiPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 96, BackColor = XonitTheme.Background, Padding = new Padding(0, 8, 0, 4), WrapContents = true };
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Revenue", _revenueValue, XonitTheme.Primary, XonitTheme.PrimarySoft, 155, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Transactions", _txValue, XonitTheme.DarkNavy, XonitTheme.SurfaceMuted, 120, 76));
-        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Gross Profit", _profitValue, XonitTheme.Success, XonitTheme.SuccessSoft, 155, 76));
+        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Gross Profit", _profitValue, XonitTheme.SuccessText, XonitTheme.SuccessSoft, 155, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Discounts", _discountValue, XonitTheme.Warning, XonitTheme.WarningSoft, 130, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Returns", _returnsValue, XonitTheme.Danger, XonitTheme.DangerSoft, 130, 76));
         var lowStockCard = XonitTheme.CreateKpiCard("Low Stock", _lowStockValue, XonitTheme.Warning, XonitTheme.WarningSoft, 110, 76);
@@ -64,58 +76,42 @@ public sealed class ReportsView : UserControl
         kpiPanel.Controls.Add(lowStockCard);
         kpiPanel.Controls.Add(expiryCard);
 
-        var tabs = new TabControl { Dock = DockStyle.Fill, Font = XonitTheme.BodyFont };
+        _tabs = new TabControl { Dock = DockStyle.Fill, Font = XonitTheme.BodyFont };
 
-        _dailyGrid = XonitTheme.CreateStyledGrid();
-        _dailyGrid.Columns.Add("Date", "DATE");
-        _dailyGrid.Columns.Add("Tx", "TRANSACTIONS");
-        _dailyGrid.Columns.Add("Gross", "GROSS SALES");
-        _dailyGrid.Columns.Add("Discounts", "DISCOUNTS");
-        _dailyGrid.Columns.Add("Net", "NET SALES");
-        _dailyGrid.Columns.Add("COGS", "ACTUAL COGS");
-        _dailyGrid.Columns.Add("Profit", "GROSS PROFIT");
+        _dailyGrid = MakeGrid(("Date", "DATE"), ("Tx", "TRANSACTIONS"), ("Gross", "GROSS SALES"), ("Discounts", "DISCOUNTS"), ("Net", "NET SALES"), ("COGS", "ACTUAL COGS"), ("Profit", "GROSS PROFIT"));
+        _productGrid = MakeGrid(("SKU", "SKU"), ("Product", "PRODUCT"), ("Qty", "QTY SOLD"), ("Net", "NET SALES"), ("COGS", "ACTUAL COGS"), ("Profit", "GROSS PROFIT"));
+        _cashierGrid = MakeGrid(("Cashier", "CASHIER"), ("Tx", "TRANSACTIONS"), ("Sales", "NET SALES"), ("COGS", "ACTUAL COGS"), ("Profit", "GROSS PROFIT"));
+        _categoryGrid = MakeGrid(("Category", "CATEGORY"), ("Qty", "QTY SOLD"), ("Sales", "NET SALES"), ("COGS", "ACTUAL COGS"), ("Profit", "GROSS PROFIT"));
+        _paymentGrid = MakeGrid(("Method", "PAYMENT METHOD"), ("Count", "TRANSACTIONS"), ("Total", "TOTAL AMOUNT"));
+        _valuationGrid = MakeGrid(("SKU", "SKU"), ("Product", "PRODUCT"), ("Qty", "SELLABLE QTY"), ("Value", "STOCK VALUE (COST)"));
+        _deadStockGrid = MakeGrid(("SKU", "SKU"), ("Product", "PRODUCT"), ("Qty", "IDLE QTY"), ("Value", "TIED-UP VALUE"));
+        _lossGrid = MakeGrid(("Date", "DATE (UTC)"), ("Product", "PRODUCT"), ("Type", "LOSS TYPE"), ("Qty", "QTY LOST"), ("Value", "LOSS VALUE"), ("Reason", "REASON"));
+        _movementGrid = MakeGrid(("Date", "DATE (UTC)"), ("ProductId", "PRODUCT ID"), ("Type", "MOVEMENT"), ("Delta", "QTY CHANGE"), ("Ref", "REFERENCE"), ("Reason", "REASON"));
 
-        _productGrid = XonitTheme.CreateStyledGrid();
-        _productGrid.Columns.Add("SKU", "SKU");
-        _productGrid.Columns.Add("Product", "PRODUCT");
-        _productGrid.Columns.Add("Qty", "QTY SOLD");
-        _productGrid.Columns.Add("Net", "NET SALES");
-        _productGrid.Columns.Add("COGS", "ACTUAL COGS");
-        _productGrid.Columns.Add("Profit", "GROSS PROFIT");
+        _tabs.TabPages.Add(MakeTab("Daily Sales & Profit", _dailyGrid));
+        _tabs.TabPages.Add(MakeTab("Product Sales", _productGrid));
+        _tabs.TabPages.Add(MakeTab("By Cashier", _cashierGrid));
+        _tabs.TabPages.Add(MakeTab("By Category", _categoryGrid));
+        _tabs.TabPages.Add(MakeTab("Payments", _paymentGrid));
+        _tabs.TabPages.Add(MakeTab("Inventory Valuation", _valuationGrid));
+        _tabs.TabPages.Add(MakeTab("Dead Stock", _deadStockGrid));
+        _tabs.TabPages.Add(MakeTab("Inventory Losses", _lossGrid));
+        _tabs.TabPages.Add(MakeTab("Stock Movements", _movementGrid));
 
-        _paymentGrid = XonitTheme.CreateStyledGrid();
-        _paymentGrid.Columns.Add("Method", "PAYMENT METHOD");
-        _paymentGrid.Columns.Add("Count", "TRANSACTIONS");
-        _paymentGrid.Columns.Add("Total", "TOTAL AMOUNT");
-
-        _lossGrid = XonitTheme.CreateStyledGrid();
-        _lossGrid.Columns.Add("Date", "DATE (UTC)");
-        _lossGrid.Columns.Add("Product", "PRODUCT");
-        _lossGrid.Columns.Add("Type", "LOSS TYPE");
-        _lossGrid.Columns.Add("Qty", "QTY LOST");
-        _lossGrid.Columns.Add("Value", "LOSS VALUE");
-        _lossGrid.Columns.Add("Reason", "REASON");
-
-        _movementGrid = XonitTheme.CreateStyledGrid();
-        _movementGrid.Columns.Add("Date", "DATE (UTC)");
-        _movementGrid.Columns.Add("ProductId", "PRODUCT ID");
-        _movementGrid.Columns.Add("Type", "MOVEMENT");
-        _movementGrid.Columns.Add("Delta", "QTY CHANGE");
-        _movementGrid.Columns.Add("Ref", "REFERENCE");
-        _movementGrid.Columns.Add("Reason", "REASON");
-
-        tabs.TabPages.Add(MakeTab("Daily Sales & Profit", _dailyGrid));
-        tabs.TabPages.Add(MakeTab("Product Sales", _productGrid));
-        tabs.TabPages.Add(MakeTab("Payments", _paymentGrid));
-        tabs.TabPages.Add(MakeTab("Inventory Losses", _lossGrid));
-        tabs.TabPages.Add(MakeTab("Stock Movements", _movementGrid));
-
-        Controls.Add(tabs);
+        Controls.Add(_tabs);
         Controls.Add(kpiPanel);
         Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
         Controls.Add(filterBar);
 
         Load += async (_, _) => await LoadReportsAsync();
+    }
+
+    private static DataGridView MakeGrid(params (string Name, string Header)[] columns)
+    {
+        var grid = XonitTheme.CreateStyledGrid();
+        foreach (var (name, header) in columns)
+            grid.Columns.Add(name, header);
+        return grid;
     }
 
     private static void WireClick(Control root, Action onClick)
@@ -131,9 +127,28 @@ public sealed class ReportsView : UserControl
 
     private static TabPage MakeTab(string title, Control grid)
     {
-        var page = new TabPage(title) { BackColor = XonitTheme.Surface, Padding = new Padding(4) };
+        var page = new TabPage(title) { BackColor = XonitTheme.Surface, Padding = new Padding(4), Tag = grid };
         page.Controls.Add(grid);
         return page;
+    }
+
+    private void ExportActiveTabToCsv()
+    {
+        if (_tabs.SelectedTab?.Tag is not DataGridView grid) return;
+        using var sfd = new SaveFileDialog
+        {
+            Filter = "CSV File (*.csv)|*.csv",
+            FileName = $"XONIT_{_tabs.SelectedTab.Text.Replace(" ", "_").Replace("&", "and")}_{DateTime.Today:yyyyMMdd}.csv"
+        };
+        if (sfd.ShowDialog(this) != DialogResult.OK) return;
+
+        var headers = grid.Columns.Cast<DataGridViewColumn>().Select(c => c.HeaderText).ToList();
+        var rows = grid.Rows.Cast<DataGridViewRow>()
+            .Select(r => (IReadOnlyList<string?>)r.Cells.Cast<DataGridViewCell>().Select(c => c.Value?.ToString()).ToList())
+            .ToList();
+
+        CsvExportService.WriteCsvFile(sfd.FileName, headers, rows);
+        MessageBox.Show($"Exported {rows.Count} row(s) to:\n{sfd.FileName}", "CSV Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private async Task LoadReportsAsync()
@@ -153,24 +168,58 @@ public sealed class ReportsView : UserControl
         _lowStockValue.Text = kpis.LowStockCount.ToString();
         _expiryValue.Text = (kpis.ExpiredBatchCount + kpis.CriticalExpiryCount).ToString();
 
+        _dailyGrid.SuspendLayout();
         _dailyGrid.Rows.Clear();
         foreach (var r in await _services.Reports.GetDailySalesReportAsync(fromStr, toStr))
             _dailyGrid.Rows.Add(r.SaleDate, r.Transactions, Money.Format(r.GrossSalesMinor), Money.Format(r.DiscountsMinor), Money.Format(r.NetSalesMinor), Money.Format(r.CogsMinor), Money.Format(r.GrossProfitMinor));
+        _dailyGrid.ResumeLayout();
 
+        _productGrid.SuspendLayout();
         _productGrid.Rows.Clear();
         foreach (var r in await _services.Reports.GetProductSalesReportAsync(fromStr, toStr))
             _productGrid.Rows.Add(r.Sku, r.ProductName, Quantity.Format(r.QuantitySoldMilli), Money.Format(r.NetSalesMinor), Money.Format(r.CogsMinor), Money.Format(r.GrossProfitMinor));
+        _productGrid.ResumeLayout();
 
+        _cashierGrid.SuspendLayout();
+        _cashierGrid.Rows.Clear();
+        foreach (var r in await _services.Reports.GetSalesByCashierReportAsync(fromStr, toStr))
+            _cashierGrid.Rows.Add(r.CashierName, r.Transactions, Money.Format(r.NetSalesMinor), Money.Format(r.CogsMinor), Money.Format(r.GrossProfitMinor));
+        _cashierGrid.ResumeLayout();
+
+        _categoryGrid.SuspendLayout();
+        _categoryGrid.Rows.Clear();
+        foreach (var r in await _services.Reports.GetSalesByCategoryReportAsync(fromStr, toStr))
+            _categoryGrid.Rows.Add(r.CategoryName, Quantity.Format(r.QuantitySoldMilli), Money.Format(r.NetSalesMinor), Money.Format(r.CogsMinor), Money.Format(r.GrossProfitMinor));
+        _categoryGrid.ResumeLayout();
+
+        _paymentGrid.SuspendLayout();
         _paymentGrid.Rows.Clear();
         foreach (var r in await _services.Reports.GetPaymentReportAsync(fromStr, toStr))
             _paymentGrid.Rows.Add(r.Method.ToString(), r.Count, Money.Format(r.TotalMinor));
+        _paymentGrid.ResumeLayout();
 
+        _valuationGrid.SuspendLayout();
+        _valuationGrid.Rows.Clear();
+        foreach (var r in await _services.Reports.GetInventoryValuationAsync(today))
+            _valuationGrid.Rows.Add(r.Sku, r.ProductName, Quantity.Format(r.QuantityMilli), Money.Format(r.TotalValueMinor));
+        _valuationGrid.ResumeLayout();
+
+        _deadStockGrid.SuspendLayout();
+        _deadStockGrid.Rows.Clear();
+        foreach (var r in await _services.Reports.GetDeadStockReportAsync(fromStr, toStr, today))
+            _deadStockGrid.Rows.Add(r.Sku, r.ProductName, Quantity.Format(r.AvailableStockMilli), Money.Format(r.StockValueMinor));
+        _deadStockGrid.ResumeLayout();
+
+        _lossGrid.SuspendLayout();
         _lossGrid.Rows.Clear();
         foreach (var r in await _services.Reports.GetLossReportAsync(fromUtc, toUtc))
             _lossGrid.Rows.Add(r.CreatedAtUtc[..10], r.ProductName, r.MovementType.ToString(), Quantity.Format(r.QuantityLostMilli), Money.Format(r.LossValueMinor), r.Reason ?? "-");
+        _lossGrid.ResumeLayout();
 
+        _movementGrid.SuspendLayout();
         _movementGrid.Rows.Clear();
         foreach (var m in await _services.StockMovements.GetByDateRangeAsync(fromUtc, toUtc))
             _movementGrid.Rows.Add(m.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm"), m.ProductId, m.MovementType.ToString(), Quantity.Format(m.QuantityChangeMilli), m.ReferenceId ?? "-", m.Reason ?? "-");
+        _movementGrid.ResumeLayout();
     }
 }
