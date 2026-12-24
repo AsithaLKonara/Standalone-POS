@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <Version>2.0.0</Version>
+    <Version>4.0.0</Version>
     <!-- Single place to bump to net10.0 when building on .NET 10 SDK -->
     <PosTargetFramework>net8.0</PosTargetFramework>
     <PosDesktopTargetFramework>net8.0-windows</PosDesktopTargetFramework>

@@ -44,4 +44,4 @@ C:\ProgramData\XONIT\RetailPOS\
 
 ## Status
 
-**XONIT POS 2.0.0** implementation complete (Milestones 0–7, Migrations `001`–`010`, all 12 sidebar modules live, Release build with 0 warnings / 0 errors, and 56 automated tests). Physical legacy Windows 10 22H2 (4 GB RAM, Core i3 2nd Gen, HDD) and hardware validation remain external QA checks. See [XONIT_V2_IMPLEMENTATION_PLAN.md](Docs/XONIT_V2_IMPLEMENTATION_PLAN.md) and [QA_RELEASE_CHECKLIST.md](Docs/QA_RELEASE_CHECKLIST.md).
+**XONIT 4.0.0** implementation complete (Migrations `001`–`014`, all **15 sidebar modules** live including configurable Barcode Engine, Advanced Promotions & Simulator, Hardware Registry & Diagnostics, and Loss Prevention review workflow; Release build with 0 warnings / 0 errors; 59 automated tests). Physical legacy Windows hardware and LAN server deployment remain external QA/infrastructure phases. See [XONIT_V2_IMPLEMENTATION_PLAN.md](Docs/XONIT_V2_IMPLEMENTATION_PLAN.md), [XONIT_V4_LAN_ARCHITECTURE.md](Docs/XONIT_V4_LAN_ARCHITECTURE.md), and [QA_RELEASE_CHECKLIST.md](Docs/QA_RELEASE_CHECKLIST.md).

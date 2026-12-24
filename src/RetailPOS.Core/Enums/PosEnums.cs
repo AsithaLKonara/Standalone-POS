@@ -124,6 +124,63 @@ public enum StockCountStatus
     Cancelled = 3
 }
 
+public enum BarcodeValueType
+{
+    Weight = 1,
+    Price = 2
+}
+
+public enum PromotionConditionType
+{
+    Product = 1,
+    Category = 2,
+    MinQuantity = 3,
+    MinAmount = 4,
+    CustomerGroup = 5
+}
+
+public enum PromotionRewardType
+{
+    PercentageOff = 1,
+    FixedOff = 2,
+    BuyXGetY = 3,
+    BundleFixedPrice = 4,
+    SpecialUnitPrice = 5
+}
+
+public enum HardwareDeviceType
+{
+    BarcodeScanner = 1,
+    ReceiptPrinter = 2,
+    CashDrawer = 3,
+    WeighingScale = 4,
+    LabelPrinter = 5,
+    CustomerDisplay = 6
+}
+
+public enum SecurityEventSeverity
+{
+    Low = 1,
+    Medium = 2,
+    High = 3
+}
+
+public enum SecurityReviewStatus
+{
+    New = 1,
+    UnderReview = 2,
+    Resolved = 3,
+    Escalated = 4,
+    Dismissed = 5
+}
+
+public enum CommercialEdition
+{
+    Essential = 1,
+    Professional = 2,
+    Enterprise = 3
+}
+
 public enum PaperWidth
 {
     Mm58 = 58,

@@ -46,6 +46,10 @@ public sealed class AppServices : IDisposable
     public StockControlService StockControlService { get; }
     public IFinanceRepository Finance { get; }
     public FinanceService FinanceService { get; }
+    public BarcodeRuleRepository BarcodeRules { get; }
+    public PromotionRepository Promotions { get; }
+    public HardwareDeviceRepository HardwareDevices { get; }
+    public LossPreventionRepository LossPrevention { get; }
     public SqliteBackupService Backups { get; }
     public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
@@ -83,6 +87,10 @@ public sealed class AppServices : IDisposable
         StockControlService = new StockControlService(StockControl);
         Finance = new FinanceRepository(ConnectionFactory);
         FinanceService = new FinanceService(Finance);
+        BarcodeRules = new BarcodeRuleRepository(ConnectionFactory);
+        Promotions = new PromotionRepository(ConnectionFactory);
+        HardwareDevices = new HardwareDeviceRepository(ConnectionFactory);
+        LossPrevention = new LossPreventionRepository(ConnectionFactory);
         Backups = new SqliteBackupService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);

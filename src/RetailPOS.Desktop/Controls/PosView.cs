@@ -374,24 +374,38 @@ public sealed class PosView : UserControl
         var input = _scanBox.Text.Trim();
         if (string.IsNullOrEmpty(input)) return;
 
-        var product = await _services.ProductService.LookupByBarcodeAsync(input);
+        var rules = await _services.BarcodeRules.GetAllAsync(activeOnly: true);
+        var scan = BarcodeEngine.Parse(input, rules);
+        if (!scan.IsValid)
+        {
+            _statusLabel.Text = $"Invalid barcode: {scan.Error}";
+            return;
+        }
+
+        var product = await _services.ProductService.LookupByBarcodeAsync(scan.LookupCode);
         if (product is null)
         {
-            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = input, PageSize = 5 });
+            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = scan.LookupCode, PageSize = 5 });
             product = page.Items.FirstOrDefault();
         }
 
         if (product is null)
         {
-            _statusLabel.Text = $"No product found for '{input}'.";
+            _statusLabel.Text = $"No product found for '{input}' ({scan.Format}).";
             return;
         }
 
-        _cart.AddProduct(product, Quantity.Scale);
+        var qtyMilli = scan.EmbeddedQuantityMilli ?? Quantity.Scale;
+        _cart.AddProduct(product, qtyMilli);
+        if (scan.EmbeddedPriceMinor.HasValue && product.SellingPriceMinor > 0)
+            _cart.OverrideUnitPrice(product.ProductId, scan.EmbeddedPriceMinor.Value);
+
         _scanBox.Clear();
         SaveRecoverySnapshot();
         RefreshCart();
-        _statusLabel.Text = $"Added '{product.ProductName}' — {Money.Format(product.SellingPriceMinor)}";
+        _statusLabel.Text = scan.MatchedRuleName is null
+            ? $"Added '{product.ProductName}' — {Money.Format(product.SellingPriceMinor)}"
+            : $"Added '{product.ProductName}' ({Quantity.Format(qtyMilli)} {product.UnitCode}) via {scan.MatchedRuleName}";
     }
 
     private void OpenQuantityDialog()
@@ -444,10 +458,22 @@ public sealed class PosView : UserControl
         {
             if (decimal.TryParse(priceBox.Text, out var newPrice) && newPrice >= 0)
             {
-                _cart.OverrideUnitPrice(line.ProductId, Money.ToMinorUnits(newPrice));
+                var newMinor = Money.ToMinorUnits(newPrice);
+                _cart.OverrideUnitPrice(line.ProductId, newMinor);
+                _ = _services.LossPrevention.RecordEventAsync(new SecurityEvent
+                {
+                    EventType = "PriceOverride",
+                    UserId = _cashier.UserId,
+                    TerminalId = _services.ActiveTerminalId,
+                    RelatedEntityType = "Product",
+                    RelatedEntityId = line.ProductId.ToString(),
+                    AmountMinor = newMinor,
+                    Reason = $"Override price for {line.ProductName}",
+                    Severity = SecurityEventSeverity.Medium
+                });
                 SaveRecoverySnapshot();
                 RefreshCart();
-                _statusLabel.Text = $"Overrode price for '{line.ProductName}' to {Money.Format(Money.ToMinorUnits(newPrice))}.";
+                _statusLabel.Text = $"Overrode price for '{line.ProductName}' to {Money.Format(newMinor)}.";
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
@@ -583,6 +609,17 @@ public sealed class PosView : UserControl
                     return;
 
                 await _services.Sales.VoidSaleAtomicAsync(sale.SaleId, reasonBox.Text.Trim(), _cashier.UserId, DateTime.Today, _openSession?.CashSessionId);
+                await _services.LossPrevention.RecordEventAsync(new SecurityEvent
+                {
+                    EventType = "VoidSale",
+                    UserId = _cashier.UserId,
+                    TerminalId = _services.ActiveTerminalId,
+                    RelatedEntityType = "Sale",
+                    RelatedEntityId = sale.ReceiptNumber,
+                    AmountMinor = sale.TotalMinor,
+                    Reason = reasonBox.Text.Trim(),
+                    Severity = SecurityEventSeverity.High
+                });
                 MessageBox.Show($"Sale {sale.ReceiptNumber} has been voided and stock restored.", "Sale Voided", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();

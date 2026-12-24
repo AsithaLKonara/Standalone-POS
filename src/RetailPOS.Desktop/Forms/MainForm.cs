@@ -25,14 +25,14 @@ public sealed class MainForm : Form, IMessageFilter
         _services = services;
         _currentUser = currentUser;
 
-        Text = "XONIT POS 2.0 — Supermarket Management";
+        Text = "XONIT 4.0 — Premium Supermarket Management";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1080, 720);
-        Size = new Size(1360, 800);
+        Size = new Size(1380, 820);
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // V2 12-module collapsible navigation sidebar
+        // V4 15-module collapsible navigation sidebar (V3 Plan §5.2)
         var navItems = new NavItem[]
         {
             new("dashboard", "Dashboard", "⌂"),
@@ -40,11 +40,14 @@ public sealed class MainForm : Form, IMessageFilter
             new("products", "Products", "◫"),
             new("inventory", "Inventory", "▤"),
             new("purchasing", "Purchasing", "⇄"),
-            new("customers", "Customers", "☺"),
             new("suppliers", "Suppliers", "◈"),
+            new("customers", "Customers", "☺"),
+            new("promotions", "Promotions", "%"),
             new("finance", "Finance", "¤"),
-            new("employees", "Employees", "◎"),
             new("reports", "Reports", "▥"),
+            new("lossprevention", "Loss Prevention", "⚑"),
+            new("employees", "Employees", "◎"),
+            new("hardware", "Hardware", "▤"),
             new("settings", "Settings", "⚙"),
             new("admin", "Administration", "⛨")
         };
@@ -101,7 +104,7 @@ public sealed class MainForm : Form, IMessageFilter
             Margin = new Padding(8, 8, 8, 0)
         };
 
-        var versionBadge = XonitTheme.CreateStatusBadge("v2.0 OFFLINE", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
+        var versionBadge = XonitTheme.CreateStatusBadge("v4.0 OFFLINE", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
         versionBadge.Margin = new Padding(0, 5, 6, 0);
 
         rightBar.Controls.Add(quickSaleBtn);
@@ -211,8 +214,11 @@ public sealed class MainForm : Form, IMessageFilter
             "reports" => new ReportsView(_services, OpenInventoryWithMode),
             "settings" => new SettingsView(_services, _currentUser),
             "customers" => new CustomersView(_services, _currentUser),
+            "promotions" => new PromotionsView(_services, _currentUser),
             "finance" => new FinanceView(_services, _currentUser),
+            "lossprevention" => new LossPreventionView(_services, _currentUser),
             "employees" => new EmployeesView(_services, _currentUser),
+            "hardware" => new HardwareView(_services),
             "admin" => new AdminView(_services),
             _ => new DashboardView(_services, OpenInventoryWithMode)
         };
