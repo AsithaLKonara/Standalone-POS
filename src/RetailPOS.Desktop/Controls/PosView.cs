@@ -6,6 +6,7 @@ using RetailPOS.Core.Enums;
 using RetailPOS.Core.ValueObjects;
 using RetailPOS.Desktop.Components;
 using RetailPOS.Desktop.Forms;
+using RetailPOS.Infrastructure.Hardware;
 
 namespace RetailPOS.Desktop.Controls;
 
@@ -16,16 +17,31 @@ public sealed class PosView : UserControl
     private readonly CartService _cart = new();
     private readonly string _recoveryFilePath;
     private readonly TextBox _scanBox;
+    private readonly NumericUpDown _scanQtyBox;
+    private readonly Label _scanReadyBadge;
+    private readonly Panel _searchDropdownPanel;
+    private readonly ListBox _searchListBox;
+    private readonly System.Windows.Forms.Timer _searchDebounceTimer;
+    private IReadOnlyList<Product> _searchResults = Array.Empty<Product>();
+    private int _searchRequestVersion;
+    private bool _suppressSearchTextChanged;
+    private readonly TextBox _couponBox;
     private readonly DataGridView _cartGrid;
     private readonly Label _itemCountLabel;
     private readonly Label _subtotalLabel;
     private readonly Label _discountLabel;
+    private readonly Label _promoLabel;
     private readonly Label _totalLabel;
     private readonly Label _statusLabel;
     private readonly Button _customerBtn;
     private readonly Button _shiftBtn;
     private Customer? _selectedCustomer;
     private CashSession? _openSession;
+    private readonly Dictionary<long, long?> _productCategories = new();
+    private IReadOnlyList<AdvancedPromotion> _activePromotions = Array.Empty<AdvancedPromotion>();
+    private IReadOnlyList<PromotionCoupon> _activeCoupons = Array.Empty<PromotionCoupon>();
+    private PromotionEvaluationResult _lastPromoEval = new(0, 0, 0, Array.Empty<AppliedPromotionLine>());
+    private CustomerDisplayForm? _customerDisplay;
 
     public PosView(AppServices services, User cashier)
     {
@@ -37,48 +53,85 @@ public sealed class PosView : UserControl
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // Top barcode / search bar + Customer + Shift controls
+        // Top barcode / search bar + Scan Qty + Ready badge + Customer + Shift controls
         var topBar = XonitTheme.CreateCard(new Padding(10));
         topBar.Dock = DockStyle.Top;
         topBar.Height = 58;
 
-        _scanBox = new TextBox
+        _scanReadyBadge = XonitTheme.CreateStatusBadge("● READY", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
+        _scanReadyBadge.Dock = DockStyle.Left;
+        _scanReadyBadge.Width = 76;
+        _scanReadyBadge.TextAlign = ContentAlignment.MiddleCenter;
+
+        var scanQtyHost = new Panel { Dock = DockStyle.Left, Width = 74, Padding = new Padding(4, 0, 4, 0) };
+        scanQtyHost.Controls.Add(new Label
         {
-            PlaceholderText = "Scan barcode or type product name / SKU and press Enter (F1)...",
-            Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 11.5f),
-            BorderStyle = BorderStyle.FixedSingle
+            Text = "QTY",
+            Font = new Font("Segoe UI", 6.5f, FontStyle.Bold),
+            ForeColor = XonitTheme.TextSecondary,
+            Location = new Point(4, 0),
+            AutoSize = true
+        });
+        _scanQtyBox = new NumericUpDown
+        {
+            Minimum = 0.001m,
+            Maximum = 9999m,
+            DecimalPlaces = 3,
+            Increment = 1m,
+            Value = 1m,
+            Location = new Point(4, 12),
+            Width = 64,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
         };
-        _scanBox.KeyDown += async (_, e) =>
+        _scanQtyBox.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                await HandleScanOrSearchAsync();
+                FocusScanBox();
             }
         };
+        scanQtyHost.Controls.Add(_scanQtyBox);
 
-        var addBtn = XonitTheme.CreatePrimaryButton("Add Item", 34);
+        _scanBox = new TextBox
+        {
+            PlaceholderText = "Scan barcode or type to search product name / SKU (F1)...",
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", 11.5f),
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        _scanBox.TextChanged += (_, _) => OnScanBoxTextChanged();
+        _scanBox.KeyDown += async (_, e) => await HandleScanBoxKeyDownAsync(e);
+
+        var addBtn = XonitTheme.CreatePrimaryButton("Add", 34);
         addBtn.Dock = DockStyle.Right;
-        addBtn.Width = 94;
-        addBtn.Click += async (_, _) => await HandleScanOrSearchAsync();
+        addBtn.Width = 68;
+        addBtn.Click += async (_, _) =>
+        {
+            await HandleScanOrSearchAsync();
+            FocusScanBox();
+        };
 
         _customerBtn = XonitTheme.CreateSecondaryButton("Customer: Walk-In", 34);
         _customerBtn.Dock = DockStyle.Right;
-        _customerBtn.Width = 152;
-        _customerBtn.Click += (_, _) => OpenCustomerPicker();
+        _customerBtn.Width = 148;
+        _customerBtn.Click += (_, _) => { OpenCustomerPicker(); FocusScanBox(); };
 
         _shiftBtn = XonitTheme.CreateSecondaryButton("Shift: Closed", 34);
         _shiftBtn.Dock = DockStyle.Right;
-        _shiftBtn.Width = 116;
-        _shiftBtn.Click += async (_, _) => await OpenShiftDialogAsync();
+        _shiftBtn.Width = 108;
+        _shiftBtn.Click += async (_, _) => { await OpenShiftDialogAsync(); FocusScanBox(); };
 
         var reprintBtn = XonitTheme.CreateSecondaryButton("Reprint (F8)", 34);
         reprintBtn.Dock = DockStyle.Right;
-        reprintBtn.Width = 102;
-        reprintBtn.Click += (_, _) => OpenReprintDialog();
+        reprintBtn.Width = 96;
+        reprintBtn.Click += (_, _) => { OpenReprintDialog(); FocusScanBox(); };
 
         topBar.Controls.Add(_scanBox);
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 6 });
+        topBar.Controls.Add(scanQtyHost);
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 6 });
+        topBar.Controls.Add(_scanReadyBadge);
         topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6 });
         topBar.Controls.Add(addBtn);
         topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6 });
@@ -88,11 +141,73 @@ public sealed class PosView : UserControl
         topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6 });
         topBar.Controls.Add(reprintBtn);
 
+        // Live type-to-search dropdown overlay
+        _searchDebounceTimer = new System.Windows.Forms.Timer { Interval = 130 };
+        _searchDebounceTimer.Tick += async (_, _) =>
+        {
+            _searchDebounceTimer.Stop();
+            await ExecuteLiveSearchAsync();
+        };
+
+        _searchDropdownPanel = new Panel
+        {
+            Visible = false,
+            BackColor = XonitTheme.Surface,
+            BorderStyle = BorderStyle.FixedSingle,
+            Size = new Size(560, 260)
+        };
+        _searchListBox = new ListBox
+        {
+            Dock = DockStyle.Fill,
+            BorderStyle = BorderStyle.None,
+            Font = new Font("Segoe UI", 9.5f),
+            ItemHeight = 28,
+            DrawMode = DrawMode.OwnerDrawFixed,
+            IntegralHeight = false
+        };
+        _searchListBox.DrawItem += DrawSearchDropdownItem;
+        _searchListBox.MouseDown += async (_, e) =>
+        {
+            var idx = _searchListBox.IndexFromPoint(e.Location);
+            if (idx >= 0 && idx < _searchResults.Count)
+            {
+                await AddProductToCartAsync(_searchResults[idx]);
+                HideSearchDropdown();
+                FocusScanBox();
+            }
+        };
+        _searchListBox.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter && _searchListBox.SelectedIndex >= 0 && _searchListBox.SelectedIndex < _searchResults.Count)
+            {
+                e.SuppressKeyPress = true;
+                await AddProductToCartAsync(_searchResults[_searchListBox.SelectedIndex]);
+                HideSearchDropdown();
+                FocusScanBox();
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                HideSearchDropdown();
+                FocusScanBox();
+            }
+        };
+        _searchDropdownPanel.Controls.Add(_searchListBox);
+        _scanBox.Leave += (_, _) =>
+        {
+            // Delay slightly so clicking a dropdown item isn't cancelled before MouseDown fires
+            BeginInvoke(() =>
+            {
+                if (!_searchListBox.Focused && !_searchDropdownPanel.Bounds.Contains(PointToClient(Cursor.Position)))
+                    HideSearchDropdown();
+            });
+        };
+
         // Bottom shortcut strip
         var bottomBar = new Panel { Dock = DockStyle.Bottom, Height = 32, BackColor = XonitTheme.DarkNavy, Padding = new Padding(14, 7, 14, 0) };
         _statusLabel = new Label
         {
-            Text = "F1 Scan  ·  F2 Qty  ·  F3 Discount  ·  F4 Hold  ·  F5 Resume  ·  F8 Reprint  ·  F12 Checkout  ·  Del Remove",
+            Text = "F1 Scan  ·  ↑/↓ Search  ·  +/− Qty  ·  F2 Edit Qty  ·  F3 Discount  ·  F4 Hold  ·  F5 Resume  ·  F8 Reprint  ·  F12 Checkout  ·  Del Remove",
             ForeColor = Color.FromArgb(228, 228, 231),
             Font = XonitTheme.SmallFont,
             Dock = DockStyle.Fill
@@ -108,13 +223,15 @@ public sealed class PosView : UserControl
         _subtotalLabel = new Label { Text = "Rs. 0.00", Font = XonitTheme.HeadingFont, ForeColor = XonitTheme.TextPrimary, Location = new Point(16, 54), AutoSize = true };
         _discountLabel = new Label { Text = "Rs. 0.00", Font = XonitTheme.HeadingFont, ForeColor = XonitTheme.Warning, Location = new Point(16, 108), AutoSize = true };
 
-        var totalBanner = new Panel { Location = new Point(16, 146), Size = new Size(296, 82), BackColor = XonitTheme.PrimarySoft };
+        _promoLabel = new Label { Text = "No auto-promo applied", Font = XonitTheme.SmallFont, ForeColor = XonitTheme.SuccessText, Location = new Point(16, 134), Size = new Size(296, 16) };
+
+        var totalBanner = new Panel { Location = new Point(16, 154), Size = new Size(296, 80), BackColor = XonitTheme.PrimarySoft };
         totalBanner.Controls.Add(XonitTheme.CreateFieldLabel("TOTAL DUE", 14, 10));
         _totalLabel = new Label { Text = "Rs. 0.00", Font = XonitTheme.TotalDisplayFont, ForeColor = XonitTheme.Primary, Location = new Point(12, 28), AutoSize = true };
         totalBanner.Controls.Add(_totalLabel);
 
         var checkoutBtn = XonitTheme.CreatePrimaryButton("Pay & Complete Sale  (F12)", 44);
-        checkoutBtn.Location = new Point(16, 244);
+        checkoutBtn.Location = new Point(16, 246);
         checkoutBtn.Size = new Size(296, 44);
         checkoutBtn.Click += async (_, _) => await OpenPaymentCheckoutAsync();
 
@@ -153,6 +270,21 @@ public sealed class PosView : UserControl
         removeBtn.Size = new Size(143, 32);
         removeBtn.Click += (_, _) => RemoveSelectedLine();
 
+        _couponBox = new TextBox { Location = new Point(16, 480), Width = 200, PlaceholderText = "Optional coupon code..." };
+        _couponBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; RefreshCart(); }
+        };
+        var applyCouponBtn = XonitTheme.CreateSecondaryButton("Apply", 26);
+        applyCouponBtn.Location = new Point(222, 478);
+        applyCouponBtn.Size = new Size(90, 26);
+        applyCouponBtn.Click += (_, _) => RefreshCart();
+
+        var displayBtn = XonitTheme.CreateSecondaryButton("Toggle Customer Display", 30);
+        displayBtn.Location = new Point(16, 514);
+        displayBtn.Size = new Size(296, 30);
+        displayBtn.Click += (_, _) => ToggleCustomerDisplay();
+
         var clearBtn = XonitTheme.CreateSecondaryButton("Clear Cart", 32);
         clearBtn.Location = new Point(169, 422);
         clearBtn.Size = new Size(143, 32);
@@ -162,6 +294,8 @@ public sealed class PosView : UserControl
             if (MessageBox.Show("Clear all items in this cart?", "Clear Cart", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             {
                 _cart.Clear();
+                _productCategories.Clear();
+                _couponBox.Clear();
                 _selectedCustomer = null;
                 UpdateCustomerButton();
                 SaveRecoverySnapshot();
@@ -174,27 +308,87 @@ public sealed class PosView : UserControl
             _itemCountLabel,
             XonitTheme.CreateFieldLabel("SUBTOTAL", 16, 36), _subtotalLabel,
             XonitTheme.CreateFieldLabel("DISCOUNTS", 16, 90), _discountLabel,
+            _promoLabel,
             totalBanner,
-            checkoutBtn, qtyBtn, discBtn, holdBtn, resumeBtn, overrideBtn, voidBtn, removeBtn, clearBtn
+            checkoutBtn, qtyBtn, discBtn, holdBtn, resumeBtn, overrideBtn, voidBtn, removeBtn, clearBtn,
+            XonitTheme.CreateFieldLabel("COUPON CODE", 16, 462), _couponBox, applyCouponBtn,
+            displayBtn
         });
 
-        // Left cart card + styled DataGridView
+        // Left cart card + styled DataGridView with inline Qty editing and - / + steppers
         var cartCard = XonitTheme.CreateCard(new Padding(1));
         cartCard.Dock = DockStyle.Fill;
         _cartGrid = XonitTheme.CreateStyledGrid();
-        _cartGrid.Columns.Add("Product", "PRODUCT");
-        _cartGrid.Columns.Add("Qty", "QTY");
-        _cartGrid.Columns.Add("Price", "UNIT PRICE");
-        _cartGrid.Columns.Add("Discount", "DISCOUNT");
-        _cartGrid.Columns.Add("Total", "LINE TOTAL");
-        _cartGrid.Columns["Qty"]!.Width = 100;
-        _cartGrid.Columns["Price"]!.Width = 115;
-        _cartGrid.Columns["Discount"]!.Width = 105;
-        _cartGrid.Columns["Total"]!.Width = 125;
-        _cartGrid.CellDoubleClick += (_, _) => OpenQuantityDialog();
+        _cartGrid.ReadOnly = false;
+        _cartGrid.EditMode = DataGridViewEditMode.EditOnEnter;
+
+        var prodCol = new DataGridViewTextBoxColumn { Name = "Product", HeaderText = "PRODUCT", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, MinimumWidth = 170 };
+        var decCol = new DataGridViewButtonColumn { Name = "DecQty", HeaderText = "", Text = "−", UseColumnTextForButtonValue = true, Width = 36, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, FlatStyle = FlatStyle.Flat };
+        var qtyCol = new DataGridViewTextBoxColumn { Name = "Qty", HeaderText = "QTY", ReadOnly = false, Width = 68, AutoSizeMode = DataGridViewAutoSizeColumnMode.None };
+        qtyCol.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+        qtyCol.DefaultCellStyle.Font = XonitTheme.BodyBoldFont;
+        var incCol = new DataGridViewButtonColumn { Name = "IncQty", HeaderText = "", Text = "+", UseColumnTextForButtonValue = true, Width = 36, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, FlatStyle = FlatStyle.Flat };
+        var unitCol = new DataGridViewTextBoxColumn { Name = "Unit", HeaderText = "UNIT", ReadOnly = true, Width = 54, AutoSizeMode = DataGridViewAutoSizeColumnMode.None };
+        var priceCol = new DataGridViewTextBoxColumn { Name = "Price", HeaderText = "UNIT PRICE", ReadOnly = true, Width = 100, AutoSizeMode = DataGridViewAutoSizeColumnMode.None };
+        var discCol = new DataGridViewTextBoxColumn { Name = "Discount", HeaderText = "DISCOUNT", ReadOnly = true, Width = 92, AutoSizeMode = DataGridViewAutoSizeColumnMode.None };
+        var totalCol = new DataGridViewTextBoxColumn { Name = "Total", HeaderText = "LINE TOTAL", ReadOnly = true, Width = 112, AutoSizeMode = DataGridViewAutoSizeColumnMode.None };
+
+        _cartGrid.Columns.AddRange(prodCol, decCol, qtyCol, incCol, unitCol, priceCol, discCol, totalCol);
+
+        _cartGrid.CellContentClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.RowIndex >= _cart.Lines.Count) return;
+            var colName = _cartGrid.Columns[e.ColumnIndex].Name;
+            if (colName is "DecQty" or "IncQty")
+            {
+                var line = _cart.Lines[e.RowIndex];
+                var delta = colName == "IncQty" ? Quantity.Scale : -Quantity.Scale;
+                BeginInvoke(() =>
+                {
+                    AdjustLineQuantity(line.ProductId, delta, e.RowIndex);
+                    FocusScanBox();
+                });
+            }
+        };
+        _cartGrid.CellEndEdit += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.RowIndex >= _cart.Lines.Count) return;
+            if (_cartGrid.Columns[e.ColumnIndex].Name != "Qty") return;
+            var raw = _cartGrid.Rows[e.RowIndex].Cells["Qty"].Value?.ToString()?.Trim();
+            var line = _cart.Lines[e.RowIndex];
+            BeginInvoke(() =>
+            {
+                if (decimal.TryParse(raw, out var parsed) && parsed >= 0m)
+                {
+                    var newMilli = Quantity.ToMilliUnits(parsed);
+                    _cart.UpdateQuantity(line.ProductId, newMilli);
+                    SaveRecoverySnapshot();
+                    RefreshCart(lastItemText: $"{line.ProductName} × {Quantity.Format(newMilli)}");
+                    _statusLabel.Text = newMilli > 0
+                        ? $"Updated '{line.ProductName}' qty to {Quantity.Format(newMilli)} {line.UnitCode}."
+                        : $"Removed '{line.ProductName}' from cart.";
+                }
+                else
+                {
+                    _statusLabel.Text = $"Invalid quantity '{raw}'. Enter a number (e.g. 1, 2, 0.5).";
+                    RefreshCart();
+                }
+                FocusScanBox();
+            });
+        };
+        _cartGrid.CellClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && _cartGrid.Columns[e.ColumnIndex].Name is not ("Qty" or "DecQty" or "IncQty"))
+                FocusScanBox();
+        };
+        _cartGrid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && _cartGrid.Columns[e.ColumnIndex].Name != "Qty")
+                OpenQuantityDialog();
+        };
         _cartGrid.KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Delete) { e.SuppressKeyPress = true; RemoveSelectedLine(); }
+            if (e.KeyCode == Keys.Delete) { e.SuppressKeyPress = true; RemoveSelectedLine(); FocusScanBox(); }
         };
         cartCard.Controls.Add(_cartGrid);
 
@@ -204,29 +398,248 @@ public sealed class PosView : UserControl
         Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         Controls.Add(topBar);
         Controls.Add(bottomBar);
+        Controls.Add(_searchDropdownPanel);
+        _searchDropdownPanel.BringToFront();
+
+        Click += (_, _) => FocusScanBox();
+        topBar.Click += (_, _) => FocusScanBox();
+        rightPanel.Click += (_, _) => FocusScanBox();
+        Resize += (_, _) =>
+        {
+            if (_searchDropdownPanel.Visible) PositionSearchDropdown();
+        };
 
         Load += async (_, _) =>
         {
             await RefreshShiftStatusAsync();
+            await LoadActivePromotionsAsync();
             TryRecoverUnfinishedCart();
+            FocusScanBox();
         };
+        Disposed += (_, _) =>
+        {
+            _searchDebounceTimer.Dispose();
+            if (_customerDisplay is not null && !_customerDisplay.IsDisposed)
+                _customerDisplay.Close();
+        };
+    }
+
+    public void FocusScanBox()
+    {
+        if (IsDisposed || !Visible) return;
+        if (_scanBox.CanFocus)
+            _scanBox.Focus();
+    }
+
+    public void ForwardScanChar(char ch)
+    {
+        if (IsDisposed || !Visible) return;
+        if (!_scanBox.Focused)
+        {
+            _scanBox.Focus();
+            _scanBox.SelectionStart = _scanBox.TextLength;
+        }
+        _scanBox.SelectedText = ch.ToString();
     }
 
     public async Task<bool> HandleShortcutKeyAsync(Keys keyCode)
     {
         switch (keyCode)
         {
-            case Keys.F1: _scanBox.Focus(); return true;
-            case Keys.F2: OpenQuantityDialog(); return true;
-            case Keys.F3: OpenDiscountDialog(); return true;
-            case Keys.F4: await HoldCartAsync(); return true;
-            case Keys.F5: await OpenHeldCartsDialogAsync(); return true;
+            case Keys.F1: FocusScanBox(); return true;
+            case Keys.F2: OpenQuantityDialog(); FocusScanBox(); return true;
+            case Keys.F3: OpenDiscountDialog(); FocusScanBox(); return true;
+            case Keys.F4: await HoldCartAsync(); FocusScanBox(); return true;
+            case Keys.F5: await OpenHeldCartsDialogAsync(); FocusScanBox(); return true;
             case Keys.F6:
-            case Keys.F12: await OpenPaymentCheckoutAsync(); return true;
-            case Keys.F8: OpenReprintDialog(); return true;
-            case Keys.Delete when !_scanBox.Focused: RemoveSelectedLine(); return true;
+            case Keys.F12: await OpenPaymentCheckoutAsync(); FocusScanBox(); return true;
+            case Keys.F8: OpenReprintDialog(); FocusScanBox(); return true;
+            case Keys.Add when _scanBox.TextLength == 0:
+            case Keys.Oemplus when _scanBox.TextLength == 0 && (ModifierKeys & Keys.Control) == 0:
+                AdjustSelectedLineQuantity(Quantity.Scale);
+                return true;
+            case Keys.Subtract when _scanBox.TextLength == 0:
+            case Keys.OemMinus when _scanBox.TextLength == 0 && (ModifierKeys & Keys.Control) == 0:
+                AdjustSelectedLineQuantity(-Quantity.Scale);
+                return true;
+            case Keys.Delete when !_scanBox.Focused && !_cartGrid.IsCurrentCellInEditMode:
+                RemoveSelectedLine();
+                FocusScanBox();
+                return true;
             default: return false;
         }
+    }
+
+    private void OnScanBoxTextChanged()
+    {
+        if (_suppressSearchTextChanged) return;
+        var text = _scanBox.Text.Trim();
+        if (text.Length == 0)
+        {
+            _searchDebounceTimer.Stop();
+            HideSearchDropdown();
+            return;
+        }
+        _searchDebounceTimer.Stop();
+        _searchDebounceTimer.Start();
+    }
+
+    private async Task HandleScanBoxKeyDownAsync(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Down && _searchDropdownPanel.Visible && _searchListBox.Items.Count > 0)
+        {
+            e.SuppressKeyPress = true;
+            _searchListBox.SelectedIndex = Math.Min(_searchListBox.Items.Count - 1, _searchListBox.SelectedIndex + 1);
+            return;
+        }
+        if (e.KeyCode == Keys.Up && _searchDropdownPanel.Visible && _searchListBox.Items.Count > 0)
+        {
+            e.SuppressKeyPress = true;
+            _searchListBox.SelectedIndex = Math.Max(0, _searchListBox.SelectedIndex - 1);
+            return;
+        }
+        if (e.KeyCode == Keys.Escape && _searchDropdownPanel.Visible)
+        {
+            e.SuppressKeyPress = true;
+            HideSearchDropdown();
+            return;
+        }
+        if (e.KeyCode == Keys.Enter)
+        {
+            e.SuppressKeyPress = true;
+            _searchDebounceTimer.Stop();
+            await HandleScanOrSearchAsync();
+            FocusScanBox();
+        }
+    }
+
+    private async Task ExecuteLiveSearchAsync()
+    {
+        var query = _scanBox.Text.Trim();
+        if (query.Length == 0)
+        {
+            HideSearchDropdown();
+            return;
+        }
+
+        var version = ++_searchRequestVersion;
+        try
+        {
+            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery
+            {
+                SearchText = query,
+                Page = 1,
+                PageSize = 12
+            });
+            if (version != _searchRequestVersion || IsDisposed) return;
+
+            _searchResults = page.Items;
+            _searchListBox.BeginUpdate();
+            _searchListBox.Items.Clear();
+            foreach (var p in _searchResults)
+                _searchListBox.Items.Add(p);
+            if (_searchListBox.Items.Count > 0)
+                _searchListBox.SelectedIndex = 0;
+            _searchListBox.EndUpdate();
+
+            if (_searchResults.Count > 0)
+            {
+                PositionSearchDropdown();
+                _searchDropdownPanel.Visible = true;
+                _searchDropdownPanel.BringToFront();
+            }
+            else
+            {
+                HideSearchDropdown();
+            }
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Warning(ex, "Live POS search failed for query '{Query}'.", query);
+        }
+    }
+
+    private void PositionSearchDropdown()
+    {
+        var screenPos = _scanBox.PointToScreen(new Point(0, _scanBox.Height + 2));
+        var clientPos = PointToClient(screenPos);
+        var desiredWidth = Math.Max(_scanBox.Width, 520);
+        var rowCount = Math.Clamp(_searchResults.Count, 1, 8);
+        var desiredHeight = rowCount * _searchListBox.ItemHeight + 4;
+        _searchDropdownPanel.SetBounds(clientPos.X, clientPos.Y, desiredWidth, desiredHeight);
+    }
+
+    private void HideSearchDropdown()
+    {
+        _searchDropdownPanel.Visible = false;
+        _searchResults = Array.Empty<Product>();
+    }
+
+    private void DrawSearchDropdownItem(object? sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= _searchListBox.Items.Count) return;
+        if (_searchListBox.Items[e.Index] is not Product p) return;
+
+        var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+        var bg = selected ? XonitTheme.PrimarySoft : XonitTheme.Surface;
+        using (var bgBrush = new SolidBrush(bg))
+            e.Graphics.FillRectangle(bgBrush, e.Bounds);
+
+        var priceText = Money.Format(p.SellingPriceMinor);
+        var stockText = $"Stock: {Quantity.Format(p.AvailableStockMilli)} {p.UnitCode}";
+        var metaText = $"{p.Sku}  ·  {p.PrimaryBarcode ?? "No barcode"}  ·  {stockText}";
+
+        using var nameBrush = new SolidBrush(selected ? XonitTheme.Primary : XonitTheme.TextPrimary);
+        using var metaBrush = new SolidBrush(p.AvailableStockMilli <= 0 ? XonitTheme.Danger : XonitTheme.TextSecondary);
+        using var priceBrush = new SolidBrush(XonitTheme.DarkNavy);
+
+        var priceWidth = e.Graphics.MeasureString(priceText, XonitTheme.BodyBoldFont).Width;
+        var nameWidth = e.Graphics.MeasureString(p.ProductName, XonitTheme.BodyBoldFont).Width;
+        var nameRect = new Rectangle(e.Bounds.X + 10, e.Bounds.Y + 2, (int)Math.Min(nameWidth + 8, Math.Max(80, e.Bounds.Width - priceWidth - 26)), e.Bounds.Height - 4);
+        using var fmt = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+        e.Graphics.DrawString(p.ProductName, selected ? XonitTheme.BodyBoldFont : XonitTheme.BodyFont, nameBrush, nameRect, fmt);
+
+        var metaX = nameRect.Right + 6;
+        var metaAvail = e.Bounds.Right - (int)priceWidth - 16 - metaX;
+        if (metaAvail > 60)
+        {
+            var metaRect = new Rectangle(metaX, e.Bounds.Y + 2, metaAvail, e.Bounds.Height - 4);
+            e.Graphics.DrawString($"({metaText})", XonitTheme.SmallFont, metaBrush, metaRect, fmt);
+        }
+        e.Graphics.DrawString(priceText, XonitTheme.BodyBoldFont, priceBrush, e.Bounds.Right - priceWidth - 10, e.Bounds.Y + 5);
+
+        using var sepPen = new Pen(XonitTheme.Border);
+        e.Graphics.DrawLine(sepPen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+    }
+
+    private void AdjustSelectedLineQuantity(long deltaMilli)
+    {
+        var line = GetSelectedLine() ?? _cart.Lines.LastOrDefault();
+        if (line is null) return;
+        var rowIndex = _cart.Lines.ToList().FindIndex(l => l.ProductId == line.ProductId);
+        AdjustLineQuantity(line.ProductId, deltaMilli, rowIndex);
+        FocusScanBox();
+    }
+
+    private void AdjustLineQuantity(long productId, long deltaMilli, int preferredRowIndex = -1)
+    {
+        var line = _cart.Lines.FirstOrDefault(l => l.ProductId == productId);
+        if (line is null) return;
+
+        var newMilli = Math.Max(0L, line.QuantityMilli + deltaMilli);
+        _cart.UpdateQuantity(productId, newMilli);
+        SaveRecoverySnapshot();
+        RefreshCart(lastItemText: newMilli > 0 ? $"{line.ProductName} × {Quantity.Format(newMilli)}" : $"Removed {line.ProductName}");
+
+        if (preferredRowIndex >= 0 && _cartGrid.Rows.Count > 0)
+        {
+            var idx = Math.Clamp(preferredRowIndex, 0, _cartGrid.Rows.Count - 1);
+            _cartGrid.ClearSelection();
+            _cartGrid.Rows[idx].Selected = true;
+        }
+        _statusLabel.Text = newMilli > 0
+            ? $"'{line.ProductName}' qty: {Quantity.Format(newMilli)} {line.UnitCode}"
+            : $"Removed '{line.ProductName}' from cart.";
     }
 
     private CartLine? GetSelectedLine()
@@ -382,30 +795,67 @@ public sealed class PosView : UserControl
             return;
         }
 
+        // 1. Always prioritize exact barcode match (so hardware barcode scanners add immediately)
         var product = await _services.ProductService.LookupByBarcodeAsync(scan.LookupCode);
-        if (product is null)
+        if (product is not null)
         {
-            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = scan.LookupCode, PageSize = 5 });
-            product = page.Items.FirstOrDefault();
-        }
-
-        if (product is null)
-        {
-            _statusLabel.Text = $"No product found for '{input}' ({scan.Format}).";
+            await AddProductToCartAsync(product, scan);
+            HideSearchDropdown();
             return;
         }
 
-        var qtyMilli = scan.EmbeddedQuantityMilli ?? Quantity.Scale;
+        // 2. If the cashier navigated the type-to-search dropdown, add the highlighted item
+        if (_searchDropdownPanel.Visible && _searchListBox.SelectedIndex >= 0 && _searchListBox.SelectedIndex < _searchResults.Count)
+        {
+            await AddProductToCartAsync(_searchResults[_searchListBox.SelectedIndex], scan);
+            HideSearchDropdown();
+            return;
+        }
+
+        // 3. Fallback to first text/SKU match
+        var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = scan.LookupCode, PageSize = 5 });
+        product = page.Items.FirstOrDefault();
+        if (product is null)
+        {
+            _statusLabel.Text = $"No product found for '{input}' ({scan.Format}).";
+            _scanBox.SelectAll();
+            return;
+        }
+
+        await AddProductToCartAsync(product, scan);
+        HideSearchDropdown();
+    }
+
+    private Task AddProductToCartAsync(Product product, BarcodeScanResult? scan = null)
+    {
+        var multiplierMilli = Quantity.ToMilliUnits(Math.Max(0.001m, _scanQtyBox.Value));
+        var qtyMilli = scan?.EmbeddedQuantityMilli ?? multiplierMilli;
+
+        _productCategories[product.ProductId] = product.CategoryId;
         _cart.AddProduct(product, qtyMilli);
-        if (scan.EmbeddedPriceMinor.HasValue && product.SellingPriceMinor > 0)
+        if (scan?.EmbeddedPriceMinor.HasValue == true && product.SellingPriceMinor > 0)
             _cart.OverrideUnitPrice(product.ProductId, scan.EmbeddedPriceMinor.Value);
 
+        _suppressSearchTextChanged = true;
         _scanBox.Clear();
+        _suppressSearchTextChanged = false;
+        _scanQtyBox.Value = 1m;
+
         SaveRecoverySnapshot();
-        RefreshCart();
-        _statusLabel.Text = scan.MatchedRuleName is null
-            ? $"Added '{product.ProductName}' — {Money.Format(product.SellingPriceMinor)}"
+        RefreshCart(lastItemText: $"{product.ProductName}  ({Quantity.Format(qtyMilli)} {product.UnitCode})");
+
+        // Highlight the newly added/updated line so + / - keys work on it immediately
+        var idx = _cart.Lines.ToList().FindIndex(l => l.ProductId == product.ProductId);
+        if (idx >= 0 && idx < _cartGrid.Rows.Count)
+        {
+            _cartGrid.ClearSelection();
+            _cartGrid.Rows[idx].Selected = true;
+        }
+
+        _statusLabel.Text = scan?.MatchedRuleName is null
+            ? $"Added '{product.ProductName}' ({Quantity.Format(qtyMilli)} {product.UnitCode}) — {Money.Format(product.SellingPriceMinor)}"
             : $"Added '{product.ProductName}' ({Quantity.Format(qtyMilli)} {product.UnitCode}) via {scan.MatchedRuleName}";
+        return Task.CompletedTask;
     }
 
     private void OpenQuantityDialog()
@@ -471,6 +921,12 @@ public sealed class PosView : UserControl
                     Reason = $"Override price for {line.ProductName}",
                     Severity = SecurityEventSeverity.Medium
                 });
+                _ = _services.ElectronicJournal.AppendAsync(
+                    "PriceOverride",
+                    _services.ActiveTerminalId,
+                    _cashier.UserId,
+                    line.Sku,
+                    new { line.ProductId, line.ProductName, NewPriceMinor = newMinor });
                 SaveRecoverySnapshot();
                 RefreshCart();
                 _statusLabel.Text = $"Overrode price for '{line.ProductName}' to {Money.Format(newMinor)}.";
@@ -557,25 +1013,78 @@ public sealed class PosView : UserControl
         if (_selectedCustomer is not null)
             _selectedCustomer = await _services.CustomerService.GetByIdAsync(_selectedCustomer.CustomerId);
 
+        var appliedPromoLines = _lastPromoEval.AppliedPromotions;
+        var autoPromoDiscount = _cart.BillDiscountType == DiscountType.None ? _lastPromoEval.TotalDiscountMinor : 0L;
         var totals = _cart.CalculateTotals();
-        using var payDlg = new PaymentDialog(totals.TotalMinor, _selectedCustomer);
+        var payableTotal = Math.Max(0L, totals.TotalMinor - autoPromoDiscount);
+
+        using var payDlg = new PaymentDialog(payableTotal, _selectedCustomer);
         if (payDlg.ShowDialog(this) != DialogResult.OK) return;
 
         try
         {
-            var result = await _services.CheckoutService.CompleteCheckoutAsync(
-                _cart,
-                payDlg.Payments,
+            var appliedAutoPromoToCart = false;
+            if (autoPromoDiscount > 0 && _cart.BillDiscountType == DiscountType.None)
+            {
+                _cart.SetBillDiscount(DiscountType.FixedAmount, Money.FromMinorUnits(autoPromoDiscount));
+                appliedAutoPromoToCart = true;
+            }
+
+            CheckoutResult result;
+            try
+            {
+                result = await _services.CheckoutService.CompleteCheckoutAsync(
+                    _cart,
+                    payDlg.Payments,
+                    _cashier.UserId,
+                    _cashier.DisplayName,
+                    customerId: _selectedCustomer?.CustomerId,
+                    cashSessionId: _openSession?.CashSessionId);
+            }
+            catch
+            {
+                if (appliedAutoPromoToCart)
+                    _cart.SetBillDiscount(DiscountType.None, 0m);
+                throw;
+            }
+
+            if (appliedAutoPromoToCart && appliedPromoLines.Count > 0)
+            {
+                try
+                {
+                    await _services.Promotions.RecordSaleApplicationsAsync(result.Sale.SaleId, appliedPromoLines);
+                    await LoadActivePromotionsAsync();
+                }
+                catch (Exception ex)
+                {
+                    _services.Logger.Warning(ex, "Failed to persist promotion applications for sale {SaleId}.", result.Sale.SaleId);
+                }
+            }
+
+            await _services.ElectronicJournal.AppendAsync(
+                "Sale",
+                _services.ActiveTerminalId,
                 _cashier.UserId,
-                _cashier.DisplayName,
-                customerId: _selectedCustomer?.CustomerId,
-                cashSessionId: _openSession?.CashSessionId);
+                result.Sale.ReceiptNumber,
+                new
+                {
+                    result.Sale.SaleId,
+                    result.Sale.TotalMinor,
+                    PromoDiscountMinor = autoPromoDiscount,
+                    ItemCount = result.Sale.Items.Count,
+                    PaymentCount = result.Sale.Payments.Count
+                });
+
+            if (payDlg.Payments.Any(p => p.Method == PaymentMethod.Cash))
+                await TryKickCashDrawerAsync();
 
             _cart.Clear();
+            _productCategories.Clear();
+            _couponBox.Clear();
             _selectedCustomer = null;
             UpdateCustomerButton();
             SaveRecoverySnapshot();
-            RefreshCart();
+            RefreshCart(lastItemText: $"Thank you! Change: {Money.Format(result.Sale.ChangeMinor)}");
 
             using var preview = new ReceiptPreviewDialog(result.Receipt, _services, result.PrintError);
             preview.ShowDialog(this);
@@ -620,6 +1129,12 @@ public sealed class PosView : UserControl
                     Reason = reasonBox.Text.Trim(),
                     Severity = SecurityEventSeverity.High
                 });
+                await _services.ElectronicJournal.AppendAsync(
+                    "VoidSale",
+                    _services.ActiveTerminalId,
+                    _cashier.UserId,
+                    sale.ReceiptNumber,
+                    new { sale.SaleId, sale.TotalMinor, Reason = reasonBox.Text.Trim() });
                 MessageBox.Show($"Sale {sale.ReceiptNumber} has been voided and stock restored.", "Sale Voided", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
@@ -645,12 +1160,24 @@ public sealed class PosView : UserControl
         if (await _services.PermissionService.HasPermissionAsync(_cashier.UserId, permissionKey))
             return true;
 
-        MessageBox.Show(
-            $"Your role ({_cashier.RoleName ?? "Unknown"}) does not have permission for '{actionName}' ({permissionKey}).",
-            "Permission Denied",
-            MessageBoxButtons.OK,
-            MessageBoxIcon.Warning);
-        return false;
+        var ask = MessageBox.Show(
+            $"Your role ({_cashier.RoleName ?? "Unknown"}) does not have permission for '{actionName}' ({permissionKey}).\n\nWould you like a manager to authorize this action now?",
+            "Manager Approval Required",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+        if (ask != DialogResult.Yes) return false;
+
+        using var dlg = new ManagerApprovalDialog(_services, permissionKey, actionName);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ApprovedByUser is null)
+            return false;
+
+        await _services.ElectronicJournal.AppendAsync(
+            "ManagerApproval",
+            _services.ActiveTerminalId,
+            dlg.ApprovedByUser.UserId,
+            permissionKey,
+            new { Action = actionName, RequestedByUserId = _cashier.UserId, ApprovedBy = dlg.ApprovedByUser.Username });
+        return true;
     }
 
     private void OpenReprintDialog()
@@ -769,7 +1296,7 @@ public sealed class PosView : UserControl
         dlg.ShowDialog(this);
     }
 
-    private void RefreshCart()
+    private void RefreshCart(string? lastItemText = null)
     {
         _cartGrid.SuspendLayout();
         _cartGrid.Rows.Clear();
@@ -777,18 +1304,99 @@ public sealed class PosView : UserControl
         {
             _cartGrid.Rows.Add(
                 line.ProductName,
-                $"{Quantity.Format(line.QuantityMilli)} {line.UnitCode}",
+                "−",
+                Quantity.Format(line.QuantityMilli),
+                "+",
+                line.UnitCode,
                 Money.Format(line.UnitPriceMinor),
                 Money.Format(line.DiscountMinor),
                 Money.Format(line.NetTotalMinor));
         }
         _cartGrid.ResumeLayout();
 
+        var promoInputs = _cart.Lines
+            .Select(l => new PromoCartLineInput(
+                l.ProductId,
+                _productCategories.GetValueOrDefault(l.ProductId),
+                l.ProductName,
+                l.UnitPriceMinor,
+                l.QuantityMilli))
+            .ToList();
+
+        _lastPromoEval = PromotionEngine.Evaluate(
+            promoInputs,
+            _activePromotions,
+            DateTime.Now,
+            customerGroupId: null,
+            enteredCouponCode: _couponBox.Text.Trim(),
+            coupons: _activeCoupons);
+
         var totals = _cart.CalculateTotals();
+        var autoPromoDiscount = _cart.BillDiscountType == DiscountType.None ? _lastPromoEval.TotalDiscountMinor : 0L;
+        var totalDiscount = totals.ItemDiscountTotalMinor + totals.BillDiscountMinor + autoPromoDiscount;
+        var finalDue = Math.Max(0L, totals.TotalMinor - autoPromoDiscount);
+
         _itemCountLabel.Text = $"{_cart.Lines.Count} line item(s)";
         _subtotalLabel.Text = Money.Format(totals.SubtotalMinor);
-        _discountLabel.Text = Money.Format(totals.ItemDiscountTotalMinor + totals.BillDiscountMinor);
-        _totalLabel.Text = Money.Format(totals.TotalMinor);
+        _discountLabel.Text = Money.Format(totalDiscount);
+        _promoLabel.Text = autoPromoDiscount > 0
+            ? $"Promo: {string.Join(", ", _lastPromoEval.AppliedPromotions.Select(p => p.PromotionName))} (-{Money.Format(autoPromoDiscount)})"
+            : (!string.IsNullOrWhiteSpace(_couponBox.Text) ? "Coupon not applicable to current cart" : "No auto-promo applied");
+        _totalLabel.Text = Money.Format(finalDue);
+
+        if (_customerDisplay is not null && !_customerDisplay.IsDisposed)
+        {
+            var displayItem = lastItemText ?? (_cart.Lines.LastOrDefault()?.ProductName ?? "Welcome!");
+            _customerDisplay.UpdateDisplay(displayItem, finalDue, totalDiscount);
+        }
+    }
+
+    private async Task LoadActivePromotionsAsync()
+    {
+        try
+        {
+            _activePromotions = await _services.Promotions.GetAllAsync(activeOnly: true);
+            _activeCoupons = await _services.Promotions.GetCouponsAsync();
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Warning(ex, "Unable to load active promotions in POS.");
+        }
+    }
+
+    private async Task TryKickCashDrawerAsync()
+    {
+        try
+        {
+            var target = await _services.Settings.GetValueAsync("printer.target");
+            if (string.IsNullOrWhiteSpace(target)) return;
+            await new EscPosCashDrawer(target.Trim()).OpenDrawerAsync();
+        }
+        catch (Exception ex)
+        {
+            _services.Logger.Warning(ex, "Cash drawer kick failed.");
+            try
+            {
+                await _services.HardwareDevices.LogEventAsync(null, "DrawerKick", "ERROR", ex.Message);
+            }
+            catch { }
+        }
+    }
+
+    private void ToggleCustomerDisplay()
+    {
+        if (_customerDisplay is not null && !_customerDisplay.IsDisposed)
+        {
+            _customerDisplay.Close();
+            _customerDisplay = null;
+            _statusLabel.Text = "Customer display closed.";
+            return;
+        }
+        _customerDisplay = new CustomerDisplayForm("XONIT Supermarket");
+        _customerDisplay.MoveToSecondaryScreenIfAvailable();
+        _customerDisplay.Show();
+        RefreshCart();
+        _statusLabel.Text = "Customer display opened.";
     }
 
     private void SaveRecoverySnapshot()

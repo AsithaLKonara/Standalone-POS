@@ -50,6 +50,9 @@ public sealed class AppServices : IDisposable
     public PromotionRepository Promotions { get; }
     public HardwareDeviceRepository HardwareDevices { get; }
     public LossPreventionRepository LossPrevention { get; }
+    public ElectronicJournalRepository ElectronicJournal { get; }
+    public ZReportRepository ZReports { get; }
+    public MultiUnitAndBundleRepository MultiUnitAndBundles { get; }
     public SqliteBackupService Backups { get; }
     public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
@@ -91,6 +94,9 @@ public sealed class AppServices : IDisposable
         Promotions = new PromotionRepository(ConnectionFactory);
         HardwareDevices = new HardwareDeviceRepository(ConnectionFactory);
         LossPrevention = new LossPreventionRepository(ConnectionFactory);
+        ElectronicJournal = new ElectronicJournalRepository(ConnectionFactory);
+        ZReports = new ZReportRepository(ConnectionFactory, ElectronicJournal);
+        MultiUnitAndBundles = new MultiUnitAndBundleRepository(ConnectionFactory);
         Backups = new SqliteBackupService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
@@ -218,6 +224,31 @@ public sealed class AppServices : IDisposable
             // Never block POS startup on a failed auto-backup.
             Logger.Warning(ex, "Daily auto-backup failed on startup.");
         }
+    }
+
+    public async Task<string?> GetStoreTinAsync(CancellationToken cancellationToken = default) =>
+        await Settings.GetValueAsync("store.tin", cancellationToken).ConfigureAwait(false);
+
+    public async Task<string> GetStoreCodeAsync(CancellationToken cancellationToken = default)
+    {
+        var code = await Settings.GetValueAsync("store.code", cancellationToken).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(code) ? "XONT" : code.Trim().ToUpperInvariant();
+    }
+
+    public BackupHealthStatus CheckBackupHealth(double maxHours = 24.0)
+    {
+        DateTime? latestUtc = null;
+        foreach (var dir in new[] { Paths.DailyBackupsDirectory, Paths.ManualBackupsDirectory })
+        {
+            if (!Directory.Exists(dir)) continue;
+            var latestFile = Directory.EnumerateFiles(dir, "*.db*")
+                .Select(f => File.GetLastWriteTimeUtc(f))
+                .OrderByDescending(t => t)
+                .FirstOrDefault();
+            if (latestFile != default && (!latestUtc.HasValue || latestFile > latestUtc.Value))
+                latestUtc = latestFile;
+        }
+        return EncryptedBackupService.EvaluateHealth(latestUtc, DateTime.UtcNow, maxHours);
     }
 
     public void Dispose()

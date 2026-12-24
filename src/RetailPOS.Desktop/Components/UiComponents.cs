@@ -40,7 +40,7 @@ public sealed class AppSidebar : Panel
         };
         _brandSub = new Label
         {
-            Text = "Supermarket · v4.0",
+            Text = "Supermarket · v5.0",
             ForeColor = Color.FromArgb(161, 161, 170),
             Font = XonitTheme.SmallFont,
             Location = new Point(18, 43),

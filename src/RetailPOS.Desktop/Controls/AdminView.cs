@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing;
 using RetailPOS.Desktop.Components;
+using RetailPOS.Infrastructure.Security;
 
 namespace RetailPOS.Desktop.Controls;
 
@@ -63,13 +64,44 @@ public sealed class AdminView : UserControl
             catch (Exception ex) { MessageBox.Show(ex.Message, "Backup Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         };
 
+        var verifyEjBtn = XonitTheme.CreateSecondaryButton("Verify EJ Chain", 34);
+        verifyEjBtn.Location = new Point(576, 218);
+        verifyEjBtn.Width = 132;
+        verifyEjBtn.Click += async (_, _) =>
+        {
+            var res = await _services.ElectronicJournal.VerifyChainAsync();
+            MessageBox.Show(
+                res.IsValid
+                    ? $"Electronic Journal hash chain verified OK ({res.EntriesChecked} entries checked)."
+                    : $"TAMPERING DETECTED after {res.EntriesChecked} entries:\n{res.Error}",
+                res.IsValid ? "EJ Verified" : "EJ Integrity Failure",
+                MessageBoxButtons.OK,
+                res.IsValid ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+        };
+
+        var exportEjBtn = XonitTheme.CreateSecondaryButton("Export EJ Archive", 34);
+        exportEjBtn.Location = new Point(718, 218);
+        exportEjBtn.Width = 140;
+        exportEjBtn.Click += async (_, _) =>
+        {
+            using var sfd = new SaveFileDialog { Filter = "JSON Lines (*.jsonl)|*.jsonl", FileName = $"XONIT_EJ_{DateTime.Now.Year}.jsonl" };
+            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+            var count = await _services.ElectronicJournal.ExportYearlyArchiveAsync(DateTime.Now.Year, sfd.FileName);
+            MessageBox.Show($"Exported {count} journal entries for {DateTime.Now.Year} to:\n{sfd.FileName}", "EJ Archive Exported", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+
+        var testRestoreBtn = XonitTheme.CreateSecondaryButton("Test Enc. Restore", 34);
+        testRestoreBtn.Location = new Point(868, 218);
+        testRestoreBtn.Width = 140;
+        testRestoreBtn.Click += async (_, _) => await TestEncryptedRestoreAsync();
+
         card.Controls.AddRange(new Control[]
         {
             XonitTheme.CreateFieldLabel("DATABASE LOCATION & SIZE", 22, 18), _dbInfoLabel,
             XonitTheme.CreateFieldLabel("DATABASE INTEGRITY", 22, 66), _integrityLabel,
             XonitTheme.CreateFieldLabel("OFFLINE LICENSE STATUS", 22, 114), _licenseLabel,
             XonitTheme.CreateFieldLabel("RUNTIME DIAGNOSTICS", 22, 162), _sysInfoLabel,
-            checkBtn, openLogsBtn, backupBtn
+            checkBtn, openLogsBtn, backupBtn, verifyEjBtn, exportEjBtn, testRestoreBtn
         });
         diagTab.Controls.Add(card);
 
@@ -129,6 +161,38 @@ public sealed class AdminView : UserControl
         {
             _integrityLabel.Text = "Click 'Run DB Integrity Check' to verify SQLite pages.";
             _integrityLabel.ForeColor = XonitTheme.TextSecondary;
+        }
+    }
+
+    private async Task TestEncryptedRestoreAsync()
+    {
+        using var ofd = new OpenFileDialog { Filter = "Encrypted Backup (*.xnbk)|*.xnbk", Title = "Select Encrypted Backup to Test" };
+        if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+        using var passDlg = XonitTheme.CreateModalDialog("Test Encrypted Restore", 360, 165);
+        var passBox = new TextBox { Location = new Point(20, 42), Width = 316, UseSystemPasswordChar = true, PlaceholderText = "Backup passphrase..." };
+        var okBtn = XonitTheme.CreatePrimaryButton("Decrypt & Verify", 34);
+        okBtn.Location = new Point(20, 92);
+        okBtn.Width = 200;
+        okBtn.Click += (_, _) => { passDlg.DialogResult = DialogResult.OK; passDlg.Close(); };
+        passDlg.Controls.AddRange(new Control[] { XonitTheme.CreateFieldLabel("PASSPHRASE", 20, 20), passBox, okBtn });
+        passDlg.AcceptButton = okBtn;
+        if (passDlg.ShowDialog(this) != DialogResult.OK) return;
+
+        var tempDb = Path.Combine(Path.GetTempPath(), $"xonit_restore_test_{Guid.NewGuid():N}.db");
+        try
+        {
+            EncryptedBackupService.DecryptFile(ofd.FileName, tempDb, passBox.Text);
+            var status = await _services.Backups.VerifyIntegrityAsync(tempDb);
+            MessageBox.Show($"Restore test succeeded!\nPRAGMA integrity_check: {status}", "Restore Test Passed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Restore test FAILED:\n{ex.Message}", "Restore Test Failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (File.Exists(tempDb)) try { File.Delete(tempDb); } catch { }
         }
     }
 

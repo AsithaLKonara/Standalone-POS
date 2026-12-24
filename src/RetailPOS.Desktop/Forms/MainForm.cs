@@ -20,15 +20,20 @@ public sealed class MainForm : Form, IMessageFilter
     private string _activeKey = "dashboard";
     private string _activeTitle = "Dashboard";
 
-    public MainForm(AppServices services, User currentUser)
+    public MainForm(AppServices services, User currentUser, bool kioskMode = false)
     {
         _services = services;
         _currentUser = currentUser;
 
-        Text = "XONIT 4.0 — Premium Supermarket Management";
+        Text = "XONIT 5.0 — Enterprise Supermarket Management";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1080, 720);
         Size = new Size(1380, 820);
+        if (kioskMode)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            WindowState = FormWindowState.Maximized;
+        }
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
@@ -104,7 +109,7 @@ public sealed class MainForm : Form, IMessageFilter
             Margin = new Padding(8, 8, 8, 0)
         };
 
-        var versionBadge = XonitTheme.CreateStatusBadge("v4.0 OFFLINE", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
+        var versionBadge = XonitTheme.CreateStatusBadge("v5.0 OFFLINE", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
         versionBadge.Margin = new Padding(0, 5, 6, 0);
 
         rightBar.Controls.Add(quickSaleBtn);
@@ -135,7 +140,10 @@ public sealed class MainForm : Form, IMessageFilter
         {
             _lastActivityUtc = DateTime.UtcNow;
             if (_activePosView is not null && await _activePosView.HandleShortcutKeyAsync(e.KeyCode))
+            {
                 e.Handled = true;
+                e.SuppressKeyPress = true;
+            }
         };
         MouseMove += (_, _) => _lastActivityUtc = DateTime.UtcNow;
         System.Windows.Forms.Application.AddMessageFilter(this);
@@ -156,6 +164,10 @@ public sealed class MainForm : Form, IMessageFilter
         };
 
         Navigate("dashboard", "Dashboard");
+
+        var backupHealth = _services.CheckBackupHealth(24.0);
+        if (!backupHealth.IsHealthy)
+            Notify($"Backup Alert: {backupHealth.Message}", isError: true);
     }
 
     public void Notify(string message, bool isError = false, bool isSuccess = false) =>
@@ -164,11 +176,27 @@ public sealed class MainForm : Form, IMessageFilter
     public bool PreFilterMessage(ref Message m)
     {
         const int WM_KEYDOWN = 0x0100;
+        const int WM_CHAR = 0x0102;
         const int WM_LBUTTONDOWN = 0x0201;
         const int WM_RBUTTONDOWN = 0x0204;
         const int WM_MOUSEMOVE = 0x0200;
         if (m.Msg is WM_KEYDOWN or WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MOUSEMOVE)
             _lastActivityUtc = DateTime.UtcNow;
+
+        // Always-ready barcode scanner forwarding when POS screen is active (never interferes with modal dialogs or text inputs)
+        if (m.Msg == WM_CHAR && _activePosView is not null && ActiveForm == this && (ModifierKeys & (Keys.Control | Keys.Alt)) == 0)
+        {
+            var ch = (char)m.WParam.ToInt32();
+            if (ch >= 33 && ch <= 126) // Printable non-space ASCII (leaves Space for buttons)
+            {
+                var target = Control.FromHandle(m.HWnd);
+                if (target is not TextBoxBase and not ComboBox and not UpDownBase and not DataGridViewTextBoxEditingControl)
+                {
+                    _activePosView.ForwardScanChar(ch);
+                    return true;
+                }
+            }
+        }
         return false;
     }
 
@@ -224,6 +252,7 @@ public sealed class MainForm : Form, IMessageFilter
         };
         _contentPanel.Controls.Add(view);
         _contentPanel.ResumeLayout();
+        _activePosView?.FocusScanBox();
     }
 
     private void OpenInventoryWithMode(InventoryInitialMode mode)

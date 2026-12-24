@@ -505,3 +505,105 @@ public sealed class CustomerPickerDialog : Form
         Close();
     }
 }
+
+public sealed class ManagerApprovalDialog : Form
+{
+    private readonly AppServices _services;
+    private readonly string _requiredPermission;
+    private readonly TextBox _userBox;
+    private readonly TextBox _passBox;
+    private readonly Label _errorLbl;
+
+    public User? ApprovedByUser { get; private set; }
+
+    public ManagerApprovalDialog(AppServices services, string requiredPermission, string actionDescription)
+    {
+        _services = services;
+        _requiredPermission = requiredPermission;
+        Text = "Manager Approval Required";
+        ClientSize = new Size(380, 260);
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        BackColor = XonitTheme.Background;
+        Font = XonitTheme.BodyFont;
+
+        var infoLbl = new Label
+        {
+            Text = $"Supervisor authorization needed for:\n{actionDescription}",
+            Location = new Point(20, 16),
+            Size = new Size(340, 42),
+            ForeColor = XonitTheme.TextPrimary,
+            Font = XonitTheme.BodyBoldFont
+        };
+
+        _userBox = new TextBox { Location = new Point(20, 88), Width = 340, PlaceholderText = "Manager / Owner username" };
+        _passBox = new TextBox { Location = new Point(20, 140), Width = 340, UseSystemPasswordChar = true, PlaceholderText = "Password" };
+        _errorLbl = new Label { Location = new Point(20, 170), Size = new Size(340, 20), ForeColor = XonitTheme.Danger, Font = XonitTheme.SmallBoldFont };
+
+        var approveBtn = XonitTheme.CreatePrimaryButton("Authorize", 38);
+        approveBtn.Location = new Point(20, 202);
+        approveBtn.Size = new Size(216, 38);
+        approveBtn.Click += async (_, _) => await TryAuthorizeAsync(approveBtn);
+
+        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 38);
+        cancelBtn.Location = new Point(246, 202);
+        cancelBtn.Size = new Size(114, 38);
+        cancelBtn.DialogResult = DialogResult.Cancel;
+
+        Controls.AddRange(new Control[]
+        {
+            infoLbl,
+            XonitTheme.CreateFieldLabel("USERNAME", 20, 68), _userBox,
+            XonitTheme.CreateFieldLabel("PASSWORD", 20, 120), _passBox,
+            _errorLbl,
+            approveBtn, cancelBtn
+        });
+
+        AcceptButton = approveBtn;
+        CancelButton = cancelBtn;
+    }
+
+    private async Task TryAuthorizeAsync(Button approveBtn)
+    {
+        _errorLbl.Text = string.Empty;
+        var username = _userBox.Text.Trim();
+        var password = _passBox.Text;
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+        {
+            _errorLbl.Text = "Enter both username and password.";
+            return;
+        }
+
+        approveBtn.Enabled = false;
+        try
+        {
+            var approver = await _services.Auth.LoginAsync(username, password);
+            if (approver is null)
+            {
+                _errorLbl.Text = "Invalid credentials.";
+                return;
+            }
+
+            var allowed = await _services.PermissionService.HasPermissionAsync(approver.UserId, _requiredPermission);
+            if (!allowed)
+            {
+                _errorLbl.Text = $"'{approver.DisplayName}' lacks permission ({_requiredPermission}).";
+                return;
+            }
+
+            ApprovedByUser = approver;
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            _errorLbl.Text = ex.Message;
+        }
+        finally
+        {
+            approveBtn.Enabled = true;
+        }
+    }
+}

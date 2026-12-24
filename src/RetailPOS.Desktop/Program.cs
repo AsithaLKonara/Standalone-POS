@@ -5,9 +5,23 @@ namespace RetailPOS.Desktop;
 
 internal static class Program
 {
+    private const string SingleInstanceMutexName = @"Global\XONIT_RetailPOS";
+
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        using var mutex = new Mutex(true, SingleInstanceMutexName, out var isNewInstance);
+        if (!isNewInstance)
+        {
+            MessageBox.Show(
+                "XONIT Retail POS is already running on this workstation.",
+                "Already Running",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        var kioskMode = args.Any(a => string.Equals(a, "--kiosk", StringComparison.OrdinalIgnoreCase));
         ApplicationConfiguration.Initialize();
 
         using var services = new AppServices(new AppDataPaths());
@@ -26,7 +40,7 @@ internal static class Program
             if (loginForm.ShowDialog() != DialogResult.OK || loginForm.AuthenticatedUser is null)
                 return;
 
-            System.Windows.Forms.Application.Run(new MainForm(services, loginForm.AuthenticatedUser));
+            System.Windows.Forms.Application.Run(new MainForm(services, loginForm.AuthenticatedUser, kioskMode));
         }
         catch (Exception ex)
         {

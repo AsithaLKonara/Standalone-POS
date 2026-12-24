@@ -49,14 +49,24 @@ public sealed class ReportsView : UserControl
 
         var exportBtn = XonitTheme.CreateSecondaryButton("Export Tab to CSV", 30);
         exportBtn.Location = new Point(522, 11);
-        exportBtn.Width = 142;
+        exportBtn.Width = 136;
         exportBtn.Click += (_, _) => ExportActiveTabToCsv();
+
+        var htmlBtn = XonitTheme.CreateSecondaryButton("Export HTML / Print", 30);
+        htmlBtn.Location = new Point(666, 11);
+        htmlBtn.Width = 148;
+        htmlBtn.Click += async (_, _) => await ExportActiveTabToHtmlAsync();
+
+        var xReportBtn = XonitTheme.CreateSecondaryButton("X-Report", 30);
+        xReportBtn.Location = new Point(822, 11);
+        xReportBtn.Width = 90;
+        xReportBtn.Click += async (_, _) => await ShowXReportAsync();
 
         filterBar.Controls.AddRange(new Control[]
         {
             XonitTheme.CreateFieldLabel("FROM", 14, 18), _fromPicker,
             XonitTheme.CreateFieldLabel("TO", 208, 18), _toPicker,
-            applyBtn, exportBtn
+            applyBtn, exportBtn, htmlBtn, xReportBtn
         });
 
         // 7 KPI cards (Low Stock & Expiry Alerts jump straight to filtered Inventory view)
@@ -149,6 +159,54 @@ public sealed class ReportsView : UserControl
 
         CsvExportService.WriteCsvFile(sfd.FileName, headers, rows);
         MessageBox.Show($"Exported {rows.Count} row(s) to:\n{sfd.FileName}", "CSV Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private async Task ExportActiveTabToHtmlAsync()
+    {
+        if (_tabs.SelectedTab?.Tag is not DataGridView grid) return;
+        using var sfd = new SaveFileDialog
+        {
+            Filter = "HTML Print Report (*.html)|*.html",
+            FileName = $"XONIT_{_tabs.SelectedTab.Text.Replace(" ", "_").Replace("&", "and")}_{DateTime.Today:yyyyMMdd}.html"
+        };
+        if (sfd.ShowDialog(this) != DialogResult.OK) return;
+
+        var storeName = await _services.Settings.GetValueAsync("store.name") ?? "XONIT Retail Store";
+        var storeTin = await _services.GetStoreTinAsync();
+        var headers = grid.Columns.Cast<DataGridViewColumn>().Select(c => c.HeaderText).ToList();
+        var rows = grid.Rows.Cast<DataGridViewRow>()
+            .Select(r => (IReadOnlyList<string?>)r.Cells.Cast<DataGridViewCell>().Select(c => c.Value?.ToString()).ToList())
+            .ToList();
+
+        var html = HtmlReportExporter.BuildTableReportHtml(
+            storeName,
+            storeTin,
+            _tabs.SelectedTab.Text,
+            $"{_fromPicker.Value:yyyy-MM-dd} to {_toPicker.Value:yyyy-MM-dd}",
+            headers,
+            rows,
+            new[] { ("Revenue", _revenueValue.Text), ("Gross Profit", _profitValue.Text), ("Transactions", _txValue.Text) });
+        HtmlReportExporter.WriteHtmlFile(sfd.FileName, html);
+        MessageBox.Show($"Print-ready HTML report saved to:\n{sfd.FileName}\n\nOpen in any browser and use Print → Save as PDF.", "HTML Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private async Task ShowXReportAsync()
+    {
+        var todayStr = DateTime.Today.ToString("yyyy-MM-dd");
+        var session = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
+        var x = await _services.ZReports.BuildXReportAsync(todayStr, session?.CashSessionId);
+        MessageBox.Show(
+            $"X-REPORT ({x.ZReportNumber})\nDate: {x.BusinessDate}\n\n" +
+            $"Gross Sales: {Money.Format(x.GrossSalesMinor)}\n" +
+            $"Discounts: {Money.Format(x.DiscountsMinor)}\n" +
+            $"Returns: {Money.Format(x.ReturnsMinor)}\n" +
+            $"Net Sales: {Money.Format(x.NetSalesMinor)}\n" +
+            $"VAT Total: {Money.Format(x.VatTotalMinor)}\n" +
+            $"Voids: {x.VoidCount} ({Money.Format(x.VoidTotalMinor)})\n" +
+            $"Expected Cash: {Money.Format(x.ExpectedCashMinor)}",
+            "X-Report (Mid-Day Summary)",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
     }
 
     private async Task LoadReportsAsync()

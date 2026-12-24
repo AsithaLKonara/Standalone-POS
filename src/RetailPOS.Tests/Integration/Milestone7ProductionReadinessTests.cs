@@ -96,10 +96,10 @@ public sealed class Milestone7ProductionReadinessTests : IDisposable
                 new { SaleId = saleId, Pid = pid, Now = now });
         }
 
-        // 2. Run full migration runner (002 -> 014)
+        // 2. Run full migration runner (002 -> 019)
         var runner = new DatabaseMigrationRunner(_factory);
         var appliedCount = await runner.MigrateAsync();
-        Assert.Equal(13, appliedCount);
+        Assert.Equal(18, appliedCount);
 
         // Idempotent re-run applies 0 migrations
         Assert.Equal(0, await runner.MigrateAsync());

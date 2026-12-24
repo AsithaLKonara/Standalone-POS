@@ -1,8 +1,10 @@
 using System.Drawing;
+using RetailPOS.Application.Services;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Desktop.Components;
+using RetailPOS.Infrastructure.Security;
 
 namespace RetailPOS.Desktop.Controls;
 
@@ -11,6 +13,8 @@ public sealed class SettingsView : UserControl
     private readonly AppServices _services;
     private readonly User _currentUser;
     private readonly TextBox _storeNameBox;
+    private readonly TextBox _storeTinBox;
+    private readonly TextBox _storeCodeBox;
     private readonly ComboBox _paperWidthCombo;
     private readonly TextBox _printerBox;
     private readonly TextBox _scalePortBox;
@@ -29,18 +33,20 @@ public sealed class SettingsView : UserControl
 
         var topCard = XonitTheme.CreateCard(new Padding(18));
         topCard.Dock = DockStyle.Top;
-        topCard.Height = 278;
+        topCard.Height = 312;
 
         _storeNameBox = new TextBox { Location = new Point(165, 22), Width = 280 };
-        _paperWidthCombo = new ComboBox { Location = new Point(165, 58), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
+        _storeTinBox = new TextBox { Location = new Point(165, 58), Width = 140, PlaceholderText = "9-digit TIN" };
+        _storeCodeBox = new TextBox { Location = new Point(365, 58), Width = 80, PlaceholderText = "SMRT" };
+        _paperWidthCombo = new ComboBox { Location = new Point(165, 94), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
         _paperWidthCombo.Items.AddRange(new object[] { "80mm", "58mm" });
         _paperWidthCombo.SelectedIndex = 0;
-        _printerBox = new TextBox { Location = new Point(165, 94), Width = 280, PlaceholderText = @"e.g. \\.\USB001 or C:\temp\receipt.bin" };
-        _scalePortBox = new TextBox { Location = new Point(165, 130), Width = 140, Text = "COM3" };
-        _backupDirBox = new TextBox { Location = new Point(165, 166), Width = 280 };
+        _printerBox = new TextBox { Location = new Point(165, 130), Width = 280, PlaceholderText = @"e.g. \\.\USB001 or C:\temp\receipt.bin" };
+        _scalePortBox = new TextBox { Location = new Point(165, 166), Width = 140, Text = "COM3" };
+        _backupDirBox = new TextBox { Location = new Point(165, 202), Width = 280 };
 
         var browseBtn = XonitTheme.CreateSecondaryButton("Browse...", 26);
-        browseBtn.Location = new Point(454, 164);
+        browseBtn.Location = new Point(454, 200);
         browseBtn.Width = 90;
         browseBtn.Click += (_, _) =>
         {
@@ -49,26 +55,26 @@ public sealed class SettingsView : UserControl
         };
 
         var saveBtn = XonitTheme.CreatePrimaryButton("Save Settings", 36);
-        saveBtn.Location = new Point(165, 214);
-        saveBtn.Width = 136;
+        saveBtn.Location = new Point(165, 250);
+        saveBtn.Width = 128;
         saveBtn.Click += async (_, _) => await SaveSettingsAsync();
 
         var testPrintBtn = XonitTheme.CreateSecondaryButton("Test Print", 36);
-        testPrintBtn.Location = new Point(310, 214);
-        testPrintBtn.Width = 112;
+        testPrintBtn.Location = new Point(301, 250);
+        testPrintBtn.Width = 104;
         testPrintBtn.Click += async (_, _) => await TestPrintAsync();
 
         var backupBtn = XonitTheme.CreateSecondaryButton("Backup Now", 36);
-        backupBtn.Location = new Point(430, 214);
-        backupBtn.Width = 114;
+        backupBtn.Location = new Point(413, 250);
+        backupBtn.Width = 110;
         backupBtn.Click += async (_, _) => await CreateBackupAsync();
 
         var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 36);
-        restoreBtn.Location = new Point(552, 214);
-        restoreBtn.Width = 130;
+        restoreBtn.Location = new Point(531, 250);
+        restoreBtn.Width = 128;
         restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
 
-        // Right column: Account & Licensing
+        // Right column: Account, Licensing & Encrypted Backup
         _installIdLabel = new Label { Text = "Loading...", Font = XonitTheme.MonoFont, ForeColor = XonitTheme.DarkNavy, Location = new Point(575, 42), AutoSize = true };
         var changePwdBtn = XonitTheme.CreateSecondaryButton("Change Password", 34);
         changePwdBtn.Location = new Point(575, 86);
@@ -80,26 +86,33 @@ public sealed class SettingsView : UserControl
         licenseBtn.Width = 180;
         licenseBtn.Click += async (_, _) => await ActivateLicenseAsync();
 
+        var encBackupBtn = XonitTheme.CreateSecondaryButton("Encrypted Backup (AES-256)", 34);
+        encBackupBtn.Location = new Point(575, 174);
+        encBackupBtn.Width = 220;
+        encBackupBtn.Click += async (_, _) => await CreateEncryptedBackupAsync();
+
         _licenseStatusLabel = new Label
         {
             Text = "Checking license...",
             Font = XonitTheme.SmallFont,
             ForeColor = XonitTheme.TextSecondary,
-            Location = new Point(575, 174),
-            Size = new Size(340, 42)
+            Location = new Point(575, 214),
+            Size = new Size(340, 34)
         };
 
         topCard.Controls.AddRange(new Control[]
         {
             XonitTheme.CreateFieldLabel("STORE NAME", 20, 26), _storeNameBox,
-            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 62), _paperWidthCombo,
-            XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 98), _printerBox,
-            XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 134), _scalePortBox,
-            XonitTheme.CreateFieldLabel("BACKUP FOLDER", 20, 170), _backupDirBox, browseBtn,
+            XonitTheme.CreateFieldLabel("STORE 9-DIGIT TIN", 20, 62), _storeTinBox,
+            XonitTheme.CreateFieldLabel("CODE", 318, 62), _storeCodeBox,
+            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 98), _paperWidthCombo,
+            XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 134), _printerBox,
+            XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 170), _scalePortBox,
+            XonitTheme.CreateFieldLabel("BACKUP FOLDER", 20, 206), _backupDirBox, browseBtn,
             saveBtn, testPrintBtn, backupBtn, restoreBtn,
             XonitTheme.CreateFieldLabel("INSTALLATION ID (LIFETIME LICENSE)", 575, 22),
             _installIdLabel,
-            changePwdBtn, licenseBtn, _licenseStatusLabel
+            changePwdBtn, licenseBtn, encBackupBtn, _licenseStatusLabel
         });
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
@@ -122,6 +135,8 @@ public sealed class SettingsView : UserControl
     private async Task LoadAsync()
     {
         _storeNameBox.Text = await _services.Settings.GetValueAsync("store.name") ?? "XONIT Retail Store";
+        _storeTinBox.Text = await _services.Settings.GetValueAsync("store.tin") ?? string.Empty;
+        _storeCodeBox.Text = await _services.Settings.GetValueAsync("store.code") ?? "XONT";
         _paperWidthCombo.SelectedItem = await _services.Settings.GetValueAsync("printer.width") ?? "80mm";
         _printerBox.Text = await _services.Settings.GetValueAsync("printer.target") ?? string.Empty;
         _scalePortBox.Text = await _services.Settings.GetValueAsync("scale.port") ?? "COM3";
@@ -142,7 +157,15 @@ public sealed class SettingsView : UserControl
 
     private async Task SaveSettingsAsync()
     {
+        var tin = _storeTinBox.Text.Trim();
+        if (!string.IsNullOrEmpty(tin) && !TaxCalculator.IsValidSriLankaTin(tin))
+        {
+            MessageBox.Show("Store TIN must be exactly 9 numeric digits (or leave blank).", "Invalid TIN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         await _services.Settings.SetValueAsync("store.name", _storeNameBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.tin", tin);
+        await _services.Settings.SetValueAsync("store.code", string.IsNullOrWhiteSpace(_storeCodeBox.Text) ? "XONT" : _storeCodeBox.Text.Trim().ToUpperInvariant());
         await _services.Settings.SetValueAsync("printer.width", _paperWidthCombo.SelectedItem?.ToString() ?? "80mm");
         await _services.Settings.SetValueAsync("printer.target", _printerBox.Text.Trim());
         await _services.Settings.SetValueAsync("scale.port", _scalePortBox.Text.Trim());
@@ -183,6 +206,35 @@ public sealed class SettingsView : UserControl
             await RefreshBackupHistoryAsync();
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Backup Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private async Task CreateEncryptedBackupAsync()
+    {
+        using var passDlg = XonitTheme.CreateModalDialog("AES-256 Encrypted Backup", 380, 175);
+        var passBox = new TextBox { Location = new Point(20, 44), Width = 336, UseSystemPasswordChar = true, PlaceholderText = "Enter strong backup passphrase..." };
+        var okBtn = XonitTheme.CreatePrimaryButton("Create Encrypted Backup", 36);
+        okBtn.Location = new Point(20, 96);
+        okBtn.Width = 220;
+        okBtn.Click += (_, _) => { passDlg.DialogResult = DialogResult.OK; passDlg.Close(); };
+        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 36);
+        cancelBtn.Location = new Point(250, 96);
+        cancelBtn.Width = 106;
+        cancelBtn.DialogResult = DialogResult.Cancel;
+        passDlg.Controls.AddRange(new Control[] { XonitTheme.CreateFieldLabel("ENCRYPTION PASSPHRASE", 20, 22), passBox, okBtn, cancelBtn });
+        passDlg.AcceptButton = okBtn;
+        if (passDlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(passBox.Text)) return;
+
+        try
+        {
+            var dir = string.IsNullOrWhiteSpace(_backupDirBox.Text) ? _services.Paths.ManualBackupsDirectory : _backupDirBox.Text.Trim();
+            var rawRecord = await _services.Backups.CreateBackupAsync(dir, "enc_stage");
+            var encPath = rawRecord.FilePath + ".xnbk";
+            EncryptedBackupService.EncryptFile(rawRecord.FilePath, encPath, passBox.Text);
+            if (File.Exists(rawRecord.FilePath)) File.Delete(rawRecord.FilePath);
+            MessageBox.Show($"AES-256-GCM encrypted backup saved:\n{encPath}", "Encrypted Backup Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            await RefreshBackupHistoryAsync();
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Encrypted Backup Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
     private async Task RestoreBackupAsync()

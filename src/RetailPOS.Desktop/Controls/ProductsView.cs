@@ -1,4 +1,5 @@
 using System.Drawing;
+using RetailPOS.Application.Services;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
@@ -198,12 +199,17 @@ public sealed class ProductsView : UserControl
         catBtn.Margin = new Padding(0, 0, 6, 2);
         catBtn.Click += async (_, _) => await OpenCategoriesDialogAsync();
 
+        var csvImportBtn = XonitTheme.CreateSecondaryButton("CSV Import", 31);
+        csvImportBtn.Width = 98;
+        csvImportBtn.Margin = new Padding(0, 0, 6, 2);
+        csvImportBtn.Click += async (_, _) => await OpenCsvImportPreviewAsync();
+
         var deleteBtn = XonitTheme.CreateDangerButton("Deactivate", 31);
         deleteBtn.Width = 96;
         deleteBtn.Margin = new Padding(0, 0, 6, 2);
         deleteBtn.Click += async (_, _) => await DeactivateSelectedAsync();
 
-        actionFlow.Controls.AddRange(new Control[] { addBtn, editBtn, barcodeBtn, catBtn, deleteBtn });
+        actionFlow.Controls.AddRange(new Control[] { addBtn, editBtn, barcodeBtn, catBtn, csvImportBtn, deleteBtn });
 
         toolbar.Controls.Add(actionFlow);
         toolbar.Controls.Add(filterFlow);
@@ -560,6 +566,53 @@ public sealed class ProductsView : UserControl
         await RefreshCats();
         dlg.ShowDialog(this);
         await LoadCategoryDropdownAsync();
+    }
+
+    private async Task OpenCsvImportPreviewAsync()
+    {
+        using var ofd = new OpenFileDialog { Filter = "CSV Files (*.csv)|*.csv", Title = "Select Product CSV (Dry-Run Validation)" };
+        if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+        var content = await File.ReadAllTextAsync(ofd.FileName);
+        var existingPage = await _services.ProductService.SearchAsync(new ProductSearchQuery { IncludeInactive = true, Page = 1, PageSize = 10_000 });
+        var existingSkus = existingPage.Items.Select(p => p.Sku).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var existingBarcodes = existingPage.Items.Where(p => !string.IsNullOrWhiteSpace(p.PrimaryBarcode)).Select(p => p.PrimaryBarcode!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var res = CsvProductImportService.ParseAndValidate(content, existingSkus, existingBarcodes);
+        var summary = $"CSV Dry-Run Validation Complete:\n\nValid rows ready to import: {res.ValidRows.Count}\nValidation errors: {res.Errors.Count}";
+        if (res.Errors.Count > 0)
+            summary += "\n\nFirst errors:\n" + string.Join("\n", res.Errors.Take(8));
+
+        if (res.ValidRows.Count == 0 || MessageBox.Show(summary + "\n\nImport valid rows now?", "CSV Import Preview", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            if (res.ValidRows.Count == 0)
+                MessageBox.Show(summary, "CSV Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var cats = (await _services.ProductService.GetCategoriesAsync()).ToList();
+        var units = (await _services.ProductService.GetUnitsAsync()).ToList();
+        var imported = 0;
+        foreach (var row in res.ValidRows)
+        {
+            var cat = cats.FirstOrDefault(c => string.Equals(c.Name, row.CategoryName, StringComparison.OrdinalIgnoreCase)) ?? cats[0];
+            var unit = units.FirstOrDefault(u => string.Equals(u.Code, row.UnitCode, StringComparison.OrdinalIgnoreCase)) ?? units[0];
+            await _services.ProductService.CreateProductAsync(new Product
+            {
+                Sku = row.Sku,
+                ProductName = row.ProductName,
+                PrimaryBarcode = row.Barcode,
+                CategoryId = cat.CategoryId,
+                UnitId = unit.UnitId,
+                CostPriceMinor = Money.ToMinorUnits(row.CostPrice),
+                SellingPriceMinor = Money.ToMinorUnits(row.SellingPrice),
+                ReorderLevelMilli = Quantity.ToMilliUnits(row.ReorderLevel)
+            });
+            imported++;
+        }
+
+        MessageBox.Show($"Imported {imported} product(s) successfully.", "CSV Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        await LoadProductsAsync();
     }
 
     private sealed record FilterItem<T>(string Text, T Value)
