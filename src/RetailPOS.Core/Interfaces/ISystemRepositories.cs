@@ -7,7 +7,10 @@ public interface IUserRepository
     Task<int> CountUsersAsync(CancellationToken cancellationToken = default);
     Task<User?> GetByIdAsync(long userId, CancellationToken cancellationToken = default);
     Task<User?> GetByUsernameAsync(string username, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<User>> GetAllAsync(bool includeInactive = true, CancellationToken cancellationToken = default);
     Task<long> CreateAsync(User user, CancellationToken cancellationToken = default);
+    Task UpdateEmployeeAsync(User user, CancellationToken cancellationToken = default);
+    Task SetActiveAsync(long userId, bool isActive, CancellationToken cancellationToken = default);
     Task UpdatePasswordAsync(long userId, string passwordHash, string passwordSalt, int iterations, CancellationToken cancellationToken = default);
     Task UpdateLoginTrackingAsync(long userId, int failedAttempts, DateTime? lockedUntilUtc, DateTime? lastLoginAtUtc, CancellationToken cancellationToken = default);
 }

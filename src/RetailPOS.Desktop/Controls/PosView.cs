@@ -141,12 +141,12 @@ public sealed class PosView : UserControl
         var overrideBtn = XonitTheme.CreateSecondaryButton("Price Override", 32);
         overrideBtn.Location = new Point(16, 380);
         overrideBtn.Size = new Size(143, 32);
-        overrideBtn.Click += (_, _) => OpenPriceOverrideDialog();
+        overrideBtn.Click += async (_, _) => await OpenPriceOverrideDialogAsync();
 
         var voidBtn = XonitTheme.CreateDangerButton("Void Sale", 32);
         voidBtn.Location = new Point(169, 380);
         voidBtn.Size = new Size(143, 32);
-        voidBtn.Click += (_, _) => OpenVoidSaleDialog();
+        voidBtn.Click += async (_, _) => await OpenVoidSaleDialogAsync();
 
         var removeBtn = XonitTheme.CreateDangerButton("Remove Line (Del)", 32);
         removeBtn.Location = new Point(16, 422);
@@ -427,8 +427,11 @@ public sealed class PosView : UserControl
         dlg.ShowDialog(this);
     }
 
-    private void OpenPriceOverrideDialog()
+    private async Task OpenPriceOverrideDialogAsync()
     {
+        if (!await EnsurePermissionAsync(RetailPOS.Application.Authorization.PermissionKeys.PosPriceOverride, "Price Override"))
+            return;
+
         var line = GetSelectedLine();
         if (line is null) { _statusLabel.Text = "Select a cart line first to override its price."; return; }
 
@@ -559,8 +562,11 @@ public sealed class PosView : UserControl
         }
     }
 
-    private void OpenVoidSaleDialog()
+    private async Task OpenVoidSaleDialogAsync()
     {
+        if (!await EnsurePermissionAsync(RetailPOS.Application.Authorization.PermissionKeys.PosVoidSale, "Void Sale"))
+            return;
+
         using var dlg = XonitTheme.CreateModalDialog("Void Completed Sale", 430, 225);
         var recBox = new TextBox { Location = new Point(20, 44), Width = 386, PlaceholderText = "Enter receipt number to void..." };
         var reasonBox = new TextBox { Location = new Point(20, 100), Width = 386, PlaceholderText = "Reason for voiding (required)..." };
@@ -595,6 +601,19 @@ public sealed class PosView : UserControl
             voidBtn, cancelBtn
         });
         dlg.ShowDialog(this);
+    }
+
+    private async Task<bool> EnsurePermissionAsync(string permissionKey, string actionName)
+    {
+        if (await _services.PermissionService.HasPermissionAsync(_cashier.UserId, permissionKey))
+            return true;
+
+        MessageBox.Show(
+            $"Your role ({_cashier.RoleName ?? "Unknown"}) does not have permission for '{actionName}' ({permissionKey}).",
+            "Permission Denied",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Warning);
+        return false;
     }
 
     private void OpenReprintDialog()

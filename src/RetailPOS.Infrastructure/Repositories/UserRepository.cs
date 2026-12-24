@@ -48,6 +48,21 @@ public sealed class UserRepository : IUserRepository
         return row?.ToEntity();
     }
 
+    public async Task<IReadOnlyList<User>> GetAllAsync(bool includeInactive = true, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var filter = includeInactive ? string.Empty : "WHERE u.IsActive = 1";
+        var rows = await conn.QueryAsync<UserRow>(
+            $"""
+            SELECT u.*, r.Name AS RoleName
+            FROM Users u
+            LEFT JOIN Roles r ON r.RoleId = u.RoleId
+            {filter}
+            ORDER BY u.UserId;
+            """).ConfigureAwait(false);
+        return rows.Select(r => r.ToEntity()).ToList();
+    }
+
     public async Task<long> CreateAsync(User user, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -56,11 +71,13 @@ public sealed class UserRepository : IUserRepository
             INSERT INTO Users (
                 Username, DisplayName, PasswordHash, PasswordSalt, HashIterations,
                 RecoveryCodeHash, RecoveryCodeSalt, FailedLoginAttempts, LockedUntilUtc,
-                IsActive, CreatedAtUtc, UpdatedAtUtc, LastLoginAtUtc
+                IsActive, CreatedAtUtc, UpdatedAtUtc, LastLoginAtUtc,
+                RoleId, EmployeeCode, Phone, Email, MaxDiscountPercent
             ) VALUES (
                 @Username, @DisplayName, @PasswordHash, @PasswordSalt, @HashIterations,
                 @RecoveryCodeHash, @RecoveryCodeSalt, @FailedLoginAttempts, @LockedUntilUtc,
-                @IsActive, @CreatedAtUtc, @UpdatedAtUtc, @LastLoginAtUtc
+                @IsActive, @CreatedAtUtc, @UpdatedAtUtc, @LastLoginAtUtc,
+                @RoleId, @EmployeeCode, @Phone, @Email, @MaxDiscountPercent
             );
             SELECT last_insert_rowid();
             """,
@@ -78,8 +95,51 @@ public sealed class UserRepository : IUserRepository
                 IsActive = user.IsActive ? 1 : 0,
                 CreatedAtUtc = user.CreatedAtUtc.ToUniversalTime().ToString("O"),
                 UpdatedAtUtc = user.UpdatedAtUtc.ToUniversalTime().ToString("O"),
-                LastLoginAtUtc = user.LastLoginAtUtc?.ToUniversalTime().ToString("O")
+                LastLoginAtUtc = user.LastLoginAtUtc?.ToUniversalTime().ToString("O"),
+                user.RoleId,
+                user.EmployeeCode,
+                user.Phone,
+                user.Email,
+                MaxDiscountPercent = user.MaxDiscountPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)
             }).ConfigureAwait(false);
+    }
+
+    public async Task UpdateEmployeeAsync(User user, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            """
+            UPDATE Users
+            SET DisplayName = @DisplayName,
+                RoleId = @RoleId,
+                EmployeeCode = @EmployeeCode,
+                Phone = @Phone,
+                Email = @Email,
+                MaxDiscountPercent = @MaxDiscountPercent,
+                IsActive = @IsActive,
+                UpdatedAtUtc = @UpdatedAtUtc
+            WHERE UserId = @UserId;
+            """,
+            new
+            {
+                user.UserId,
+                user.DisplayName,
+                user.RoleId,
+                user.EmployeeCode,
+                user.Phone,
+                user.Email,
+                MaxDiscountPercent = user.MaxDiscountPercent.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                IsActive = user.IsActive ? 1 : 0,
+                UpdatedAtUtc = DateTime.UtcNow.ToString("O")
+            }).ConfigureAwait(false);
+    }
+
+    public async Task SetActiveAsync(long userId, bool isActive, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            "UPDATE Users SET IsActive = @IsActive, UpdatedAtUtc = @Now WHERE UserId = @UserId;",
+            new { UserId = userId, IsActive = isActive ? 1 : 0, Now = DateTime.UtcNow.ToString("O") }).ConfigureAwait(false);
     }
 
     public async Task UpdatePasswordAsync(long userId, string passwordHash, string passwordSalt, int iterations, CancellationToken cancellationToken = default)

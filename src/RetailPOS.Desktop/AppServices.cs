@@ -35,6 +35,7 @@ public sealed class AppServices : IDisposable
     public ReportRepository Reports { get; }
     public IRolePermissionRepository RolePermissions { get; }
     public PermissionService PermissionService { get; }
+    public EmployeeService EmployeeService { get; }
     public ICustomerRepository Customers { get; }
     public CustomerService CustomerService { get; }
     public ICashSessionRepository CashSessions { get; }
@@ -85,6 +86,7 @@ public sealed class AppServices : IDisposable
         Backups = new SqliteBackupService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
+        EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs);
         ProductService = new ProductService(Products, Categories, Units);
         InventoryService = new InventoryService(Inventory, Products);
         SalesReturnService = new SalesReturnService(Sales, Inventory);

@@ -212,16 +212,8 @@ public sealed class MainForm : Form, IMessageFilter
             "settings" => new SettingsView(_services, _currentUser),
             "customers" => new CustomersView(_services, _currentUser),
             "finance" => new FinanceView(_services, _currentUser),
-            "employees" => new EmptyState(
-                "Employees, Roles & Permissions",
-                "Multi-user employee management, 6-role RBAC permission matrix, and PIN-based manager approvals are scheduled for XONIT 2.0 Milestone 5 (Migration 002).",
-                "Open Settings",
-                () => Navigate("settings", "Settings")),
-            "admin" => new EmptyState(
-                "System Administration",
-                "Database health diagnostics, audit log viewer, license status, and signed updater controls will be consolidated here in Milestone 5–7. Use Settings for backups and licensing today.",
-                "Open Settings & Backup",
-                () => Navigate("settings", "Settings")),
+            "employees" => new EmployeesView(_services, _currentUser),
+            "admin" => new AdminView(_services),
             _ => new DashboardView(_services, OpenInventoryWithMode)
         };
         _contentPanel.Controls.Add(view);
