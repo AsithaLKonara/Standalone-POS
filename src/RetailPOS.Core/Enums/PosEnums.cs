@@ -33,7 +33,10 @@ public enum PaymentMethod
 {
     Cash = 1,
     Card = 2,
-    Split = 3
+    Split = 3,
+    BankTransfer = 4,
+    CustomerCredit = 5,
+    StoreCredit = 6
 }
 
 public enum DiscountType
@@ -60,7 +63,42 @@ public enum SaleStatus
 {
     Completed = 1,
     PartiallyReturned = 2,
-    FullyReturned = 3
+    FullyReturned = 3,
+    Voided = 4
+}
+
+public enum FinancialAccountType
+{
+    Cash = 1,
+    Bank = 2
+}
+
+public enum CashSessionStatus
+{
+    Open = 1,
+    Closed = 2,
+    Reviewed = 3
+}
+
+public enum CashMovementType
+{
+    OpeningFloat = 1,
+    CashSale = 2,
+    CashRefund = 3,
+    CashIn = 4,
+    CashOut = 5,
+    Expense = 6,
+    CreditCollection = 7,
+    SupplierPayment = 8
+}
+
+public enum CustomerLedgerEntryType
+{
+    CreditSale = 1,
+    PaymentReceived = 2,
+    StoreCreditIssued = 3,
+    StoreCreditUsed = 4,
+    Adjustment = 5
 }
 
 public enum PaperWidth

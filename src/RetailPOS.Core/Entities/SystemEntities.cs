@@ -16,6 +16,14 @@ public sealed class User
     public DateTime CreatedAtUtc { get; set; }
     public DateTime UpdatedAtUtc { get; set; }
     public DateTime? LastLoginAtUtc { get; set; }
+
+    // V2 Role / Employee extensions
+    public long? RoleId { get; set; }
+    public string? RoleName { get; set; }
+    public string? EmployeeCode { get; set; }
+    public string? Phone { get; set; }
+    public string? Email { get; set; }
+    public decimal MaxDiscountPercent { get; set; } = 100m;
 }
 
 public sealed class AppSetting

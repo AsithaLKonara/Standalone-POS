@@ -210,11 +210,7 @@ public sealed class MainForm : Form, IMessageFilter
             "suppliers" => new RestockingView(_services, _currentUser),
             "reports" => new ReportsView(_services, OpenInventoryWithMode),
             "settings" => new SettingsView(_services, _currentUser),
-            "customers" => new EmptyState(
-                "Customers & Credit Accounts",
-                "Customer registration, credit limits, ledger statements, and loyalty accounts are scheduled for XONIT 2.0 Milestone 2 & 5 (Migration 004).",
-                "Go to Point of Sale",
-                () => Navigate("pos", "Point of Sale")),
+            "customers" => new CustomersView(_services, _currentUser),
             "finance" => new EmptyState(
                 "Cashbook, Shifts & Expenses",
                 "Cash sessions, drawer reconciliation, expenses, accounts receivable/payable, and P&L are scheduled for XONIT 2.0 Milestone 4 (Migrations 003 & 006).",

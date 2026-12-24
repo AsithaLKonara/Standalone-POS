@@ -1,3 +1,4 @@
+using RetailPOS.Application.Authorization;
 using RetailPOS.Application.Services;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Backup;
@@ -32,7 +33,14 @@ public sealed class AppServices : IDisposable
     public IStockMovementRepository StockMovements { get; }
     public ISalesRepository Sales { get; }
     public ReportRepository Reports { get; }
+    public IRolePermissionRepository RolePermissions { get; }
+    public PermissionService PermissionService { get; }
+    public ICustomerRepository Customers { get; }
+    public CustomerService CustomerService { get; }
+    public ICashSessionRepository CashSessions { get; }
+    public CashSessionService CashSessionService { get; }
     public SqliteBackupService Backups { get; }
+    public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
@@ -56,6 +64,12 @@ public sealed class AppServices : IDisposable
         StockMovements = new StockMovementRepository(ConnectionFactory);
         Sales = new SalesRepository(ConnectionFactory);
         Reports = new ReportRepository(ConnectionFactory);
+        RolePermissions = new RolePermissionRepository(ConnectionFactory);
+        PermissionService = new PermissionService(RolePermissions);
+        Customers = new CustomerRepository(ConnectionFactory);
+        CustomerService = new CustomerService(Customers);
+        CashSessions = new CashSessionRepository(ConnectionFactory);
+        CashSessionService = new CashSessionService(CashSessions);
         Backups = new SqliteBackupService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
@@ -80,13 +94,14 @@ public sealed class AppServices : IDisposable
         var storeName = await Settings.GetValueAsync("store.name", cancellationToken).ConfigureAwait(false);
         var storeId = await Settings.GetValueAsync("store.id", cancellationToken).ConfigureAwait(false);
         var terminalId = await Settings.GetValueAsync("terminal.id", cancellationToken).ConfigureAwait(false);
+        ActiveTerminalId = string.IsNullOrWhiteSpace(terminalId) ? "TERM-01" : terminalId.Trim();
         var printer = await CreateReceiptPrinterAsync(cancellationToken).ConfigureAwait(false);
 
         CheckoutService = new CheckoutService(
             Sales,
             printer,
             string.IsNullOrWhiteSpace(storeId) ? "STORE-01" : storeId.Trim(),
-            string.IsNullOrWhiteSpace(terminalId) ? "TERM-01" : terminalId.Trim(),
+            ActiveTerminalId,
             string.IsNullOrWhiteSpace(storeName) ? "XONIT Retail Store" : storeName.Trim());
     }
 

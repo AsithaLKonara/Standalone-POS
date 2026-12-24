@@ -22,7 +22,7 @@ public sealed class DatabaseMigrationTests : IDisposable
         var runner = new DatabaseMigrationRunner(factory);
 
         var firstRun = await runner.MigrateAsync();
-        Assert.Equal(1, firstRun);
+        Assert.True(firstRun >= 4, $"Expected at least 4 migrations applied, got {firstRun}");
 
         // Re-running should apply 0 migrations
         var secondRun = await runner.MigrateAsync();

@@ -24,7 +24,12 @@ public sealed class UserRepository : IUserRepository
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var row = await conn.QuerySingleOrDefaultAsync<UserRow>(
-            "SELECT * FROM Users WHERE UserId = @UserId;",
+            """
+            SELECT u.*, r.Name AS RoleName
+            FROM Users u
+            LEFT JOIN Roles r ON r.RoleId = u.RoleId
+            WHERE u.UserId = @UserId;
+            """,
             new { UserId = userId }).ConfigureAwait(false);
         return row?.ToEntity();
     }
@@ -33,7 +38,12 @@ public sealed class UserRepository : IUserRepository
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var row = await conn.QuerySingleOrDefaultAsync<UserRow>(
-            "SELECT * FROM Users WHERE Username = @Username COLLATE NOCASE;",
+            """
+            SELECT u.*, r.Name AS RoleName
+            FROM Users u
+            LEFT JOIN Roles r ON r.RoleId = u.RoleId
+            WHERE u.Username = @Username COLLATE NOCASE;
+            """,
             new { Username = username }).ConfigureAwait(false);
         return row?.ToEntity();
     }
@@ -134,6 +144,12 @@ public sealed class UserRepository : IUserRepository
         public string CreatedAtUtc { get; set; } = string.Empty;
         public string UpdatedAtUtc { get; set; } = string.Empty;
         public string? LastLoginAtUtc { get; set; }
+        public long? RoleId { get; set; }
+        public string? RoleName { get; set; }
+        public string? EmployeeCode { get; set; }
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+        public string? MaxDiscountPercent { get; set; }
 
         public User ToEntity() => new()
         {
@@ -150,7 +166,13 @@ public sealed class UserRepository : IUserRepository
             IsActive = IsActive != 0,
             CreatedAtUtc = DateTime.Parse(CreatedAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind),
             UpdatedAtUtc = DateTime.Parse(UpdatedAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind),
-            LastLoginAtUtc = string.IsNullOrEmpty(LastLoginAtUtc) ? null : DateTime.Parse(LastLoginAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind)
+            LastLoginAtUtc = string.IsNullOrEmpty(LastLoginAtUtc) ? null : DateTime.Parse(LastLoginAtUtc, null, System.Globalization.DateTimeStyles.RoundtripKind),
+            RoleId = RoleId,
+            RoleName = RoleName,
+            EmployeeCode = EmployeeCode,
+            Phone = Phone,
+            Email = Email,
+            MaxDiscountPercent = decimal.TryParse(MaxDiscountPercent, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var md) ? md : 100m
         };
     }
 }

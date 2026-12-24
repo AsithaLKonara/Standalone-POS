@@ -39,6 +39,8 @@ public sealed class CheckoutService
         string cashierName,
         string? idempotencyKey = null,
         DateTime? localNow = null,
+        long? customerId = null,
+        long? cashSessionId = null,
         CancellationToken ct = default)
     {
         if (cart.Lines.Count == 0)
@@ -46,6 +48,13 @@ public sealed class CheckoutService
 
         if (payments.Count == 0)
             throw new ValidationException("At least one payment is required.");
+
+        var effectiveCustomerId = customerId ?? cart.CustomerId;
+        if (payments.Any(p => p.Method is Core.Enums.PaymentMethod.CustomerCredit or Core.Enums.PaymentMethod.StoreCredit)
+            && !effectiveCustomerId.HasValue)
+        {
+            throw new ValidationException("Please select a customer for Customer Credit or Store Credit payments.");
+        }
 
         var totals = cart.CalculateTotals();
         var paidTotal = payments.Sum(p => p.AmountMinor);
@@ -68,6 +77,8 @@ public sealed class CheckoutService
             SaleDateLocal = dateLocal,
             CreatedAtUtc = nowUtc,
             CashierUserId = cashierUserId,
+            CustomerId = effectiveCustomerId,
+            CashSessionId = cashSessionId,
             SubtotalMinor = totals.SubtotalMinor,
             ItemDiscountTotalMinor = totals.ItemDiscountTotalMinor,
             BillDiscountType = cart.BillDiscountType,
@@ -93,6 +104,7 @@ public sealed class CheckoutService
             {
                 Method = p.Method,
                 AmountMinor = p.AmountMinor,
+                TenderedAmountMinor = p.AmountMinor,
                 Reference = p.Reference,
                 PaidAtUtc = nowUtc
             }).ToList()

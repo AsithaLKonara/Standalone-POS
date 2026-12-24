@@ -36,7 +36,7 @@ public sealed class ReportRepository : IReportRepository
                    COALESCE(SUM(ItemDiscountTotalMinor + BillDiscountMinor), 0) AS Discounts,
                    COALESCE(SUM(TotalCogsMinor), 0) AS Cogs
             FROM Sales
-            WHERE SaleDate >= @From AND SaleDate <= @To;
+            WHERE SaleDate >= @From AND SaleDate <= @To AND Status <> 4;
             """,
             new { From = fromDateLocal, To = toDateLocal }).ConfigureAwait(false);
 
@@ -118,7 +118,7 @@ public sealed class ReportRepository : IReportRepository
                        COALESCE(SUM(TotalMinor), 0) AS SaleTotalMinor,
                        COALESCE(SUM(TotalCogsMinor), 0) AS CogsMinor
                 FROM Sales
-                WHERE SaleDate >= @From AND SaleDate <= @To
+                WHERE SaleDate >= @From AND SaleDate <= @To AND Status <> 4
                 GROUP BY SaleDate
             ),
             DailyReturns AS (
@@ -178,7 +178,7 @@ public sealed class ReportRepository : IReportRepository
                        COALESCE(SUM(si.CogsMinor), 0) AS CogsMinor
                 FROM SaleItems si
                 INNER JOIN Sales s ON s.SaleId = si.SaleId
-                WHERE s.SaleDate >= @From AND s.SaleDate <= @To
+                WHERE s.SaleDate >= @From AND s.SaleDate <= @To AND s.Status <> 4
                   AND (@ProductId IS NULL OR si.ProductId = @ProductId)
                 GROUP BY si.ProductId, si.ProductName, si.Sku
             ),
@@ -230,7 +230,7 @@ public sealed class ReportRepository : IReportRepository
                    COALESCE(SUM(MAX(0, p.AmountMinor - CASE WHEN p.Method = 1 THEN s.ChangeMinor ELSE 0 END)), 0) AS TotalMinor
             FROM Payments p
             INNER JOIN Sales s ON s.SaleId = p.SaleId
-            WHERE s.SaleDate >= @From AND s.SaleDate <= @To
+            WHERE s.SaleDate >= @From AND s.SaleDate <= @To AND s.Status <> 4
               AND (@Method IS NULL OR p.Method = @Method)
             GROUP BY p.Method
             ORDER BY TotalMinor DESC;

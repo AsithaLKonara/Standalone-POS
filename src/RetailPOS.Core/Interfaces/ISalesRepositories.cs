@@ -14,6 +14,7 @@ public interface ISalesRepository
     /// Atomically persists the sale, items, batch allocations, payments, batch decrements, and stock movements.
     /// </summary>
     Task<long> CommitSaleAtomicAsync(Sale sale, DateTime todayLocal, CancellationToken cancellationToken = default);
+    Task VoidSaleAtomicAsync(long saleId, string reason, long voidedByUserId, DateTime todayLocal, long? cashSessionId = null, CancellationToken cancellationToken = default);
     Task<long> HoldCartAsync(HeldCart heldCart, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<HeldCart>> GetHeldCartsAsync(CancellationToken cancellationToken = default);
     Task DeleteHeldCartAsync(long heldCartId, CancellationToken cancellationToken = default);

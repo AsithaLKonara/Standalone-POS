@@ -35,6 +35,8 @@ public sealed class CartState
     public List<CartLine> Lines { get; set; } = new();
     public DiscountType BillDiscountType { get; set; } = DiscountType.None;
     public decimal BillDiscountValue { get; set; }
+    public long? CustomerId { get; set; }
+    public string? CustomerName { get; set; }
 }
 
 public sealed record CartTotals(
@@ -51,6 +53,23 @@ public sealed class CartService
     public IReadOnlyList<CartLine> Lines => _state.Lines;
     public DiscountType BillDiscountType => _state.BillDiscountType;
     public decimal BillDiscountValue => _state.BillDiscountValue;
+    public long? CustomerId => _state.CustomerId;
+    public string? CustomerName => _state.CustomerName;
+
+    public void SetCustomer(long? customerId, string? customerName)
+    {
+        _state.CustomerId = customerId;
+        _state.CustomerName = customerId.HasValue ? customerName : null;
+    }
+
+    public void OverrideUnitPrice(long productId, long newUnitPriceMinor)
+    {
+        var line = _state.Lines.FirstOrDefault(l => l.ProductId == productId)
+            ?? throw new EntityNotFoundException("CartLine", productId);
+        if (newUnitPriceMinor < 0)
+            throw new ValidationException("Unit price cannot be negative.");
+        line.UnitPriceMinor = newUnitPriceMinor;
+    }
 
     public void AddProduct(Product product, long quantityMilli = Quantity.Scale)
     {

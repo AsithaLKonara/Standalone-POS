@@ -24,6 +24,12 @@ public sealed class Sale
     public long ChangeMinor { get; set; }
     public SaleStatus Status { get; set; } = SaleStatus.Completed;
     public string? Notes { get; set; }
+    public long? CashSessionId { get; set; }
+    public long? CustomerId { get; set; }
+    public long TaxTotalMinor { get; set; }
+    public DateTime? VoidedAtUtc { get; set; }
+    public long? VoidedByUserId { get; set; }
+    public string? VoidReason { get; set; }
 
     public List<SaleItem> Items { get; set; } = new();
     public List<Payment> Payments { get; set; } = new();
@@ -65,6 +71,8 @@ public sealed class Payment
     public long SaleId { get; set; }
     public PaymentMethod Method { get; set; }
     public long AmountMinor { get; set; }
+    public long? TenderedAmountMinor { get; set; }
+    public long? AccountId { get; set; }
     public string? Reference { get; set; }
     public DateTime PaidAtUtc { get; set; }
 }
