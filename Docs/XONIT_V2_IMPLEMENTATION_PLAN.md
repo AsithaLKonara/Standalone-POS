@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-24  
 **Strategy:** Balanced, incremental, database-first delivery using the existing 6-project solution.  
-**Current Gate:** Task 001 (Audit) complete — **awaiting user approval before starting Milestone 0 stabilization fixes or Milestone 1 UI work.**
+**Current Status:** **Milestones 0–7 implemented and verified** (Release build: 0 warnings, 0 errors; Migrations `001`–`010`; all 12 sidebar modules live). Physical legacy Windows 10 22H2 hardware and peripheral QA remain external release sign-off checks.
 
 ---
 

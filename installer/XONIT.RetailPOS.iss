@@ -1,11 +1,11 @@
 ; XONIT Retail POS — Inno Setup Installer Script (Windows 10/11 x64)
 [Setup]
 AppName=XONIT Retail POS
-AppVersion=1.0.0
+AppVersion=2.0.0
 AppPublisher=XONIT
 DefaultDirName={autopf}\XONIT\RetailPOS
 DefaultGroupName=XONIT Retail POS
-OutputBaseFilename=XONIT-RetailPOS-Setup-1.0.0
+OutputBaseFilename=XONIT-RetailPOS-Setup-2.0.0
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible

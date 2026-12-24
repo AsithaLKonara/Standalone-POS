@@ -44,4 +44,4 @@ C:\ProgramData\XONIT\RetailPOS\
 
 ## Status
 
-V1.0 baseline implemented and verified (39+ automated tests passing). Currently executing **V2 Milestone 0 — Stabilization & Bug Fixes** per [XONIT_V2_IMPLEMENTATION_PLAN.md](Docs/XONIT_V2_IMPLEMENTATION_PLAN.md). See [DEVELOPMENT_ROADMAP.md](Docs/DEVELOPMENT_ROADMAP.md) for V1 history.
+**XONIT POS 2.0.0** implementation complete (Milestones 0–7, Migrations `001`–`010`, all 12 sidebar modules live, Release build with 0 warnings / 0 errors, and 56 automated tests). Physical legacy Windows 10 22H2 (4 GB RAM, Core i3 2nd Gen, HDD) and hardware validation remain external QA checks. See [XONIT_V2_IMPLEMENTATION_PLAN.md](Docs/XONIT_V2_IMPLEMENTATION_PLAN.md) and [QA_RELEASE_CHECKLIST.md](Docs/QA_RELEASE_CHECKLIST.md).
