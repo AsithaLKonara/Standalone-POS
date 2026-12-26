@@ -17,6 +17,8 @@ struct IssuedLicenseRecord: Codable {
     let deviceCode: String
     let activationCode: String
     let issuedAtUtc: String
+    var status: String?
+    var notes: String?
 }
 
 // MARK: - Crypto & Storage Engine
@@ -98,10 +100,22 @@ final class LicenseEngine {
             edition: payload.edition,
             deviceCode: payload.installationId,
             activationCode: code,
-            issuedAtUtc: issuedAt
+            issuedAtUtc: issuedAt,
+            status: "Active",
+            notes: nil
         )
         appendHistory(record)
         return record
+    }
+
+    func markTransferred(deviceCode: String, issuedAtUtc: String) {
+        var list = loadHistory()
+        for i in list.indices {
+            if list[i].deviceCode == deviceCode && list[i].issuedAtUtc == issuedAtUtc {
+                list[i].status = "Transferred"
+            }
+        }
+        saveHistory(list)
     }
 
     func loadHistory() -> [IssuedLicenseRecord] {
@@ -115,6 +129,10 @@ final class LicenseEngine {
     private func appendHistory(_ record: IssuedLicenseRecord) {
         var list = loadHistory()
         list.insert(record, at: 0)
+        saveHistory(list)
+    }
+
+    private func saveHistory(_ list: [IssuedLicenseRecord]) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(list) {
@@ -164,14 +182,16 @@ if let idx = cliArgs.firstIndex(of: "--sign"), idx + 3 < cliArgs.count {
 
 // MARK: - macOS AppKit UI (macOS 12 Monterey compatible)
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private var window: NSWindow!
     private let engine = LicenseEngine()
+    private var allHistory: [IssuedLicenseRecord] = []
     private var history: [IssuedLicenseRecord] = []
 
     private let customerField = NSTextField()
     private let deviceField = NSTextField()
     private let editionPopup = NSPopUpButton()
+    private let searchField = NSTextField()
     private let outputView = NSTextView()
     private let statusLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
@@ -189,7 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             alert.runModal()
         }
 
-        history = engine.loadHistory()
+        allHistory = engine.loadHistory()
+        history = allHistory
         buildUI()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -303,8 +324,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         root.addSubview(histCard)
 
         let histTitle = makeLabel("ISSUED LICENSES HISTORY", size: 10.5, bold: true, color: .secondaryLabelColor)
-        histTitle.frame = NSRect(x: 20, y: 230, width: 320, height: 16)
+        histTitle.frame = NSRect(x: 20, y: 230, width: 190, height: 16)
         histCard.addSubview(histTitle)
+
+        searchField.frame = NSRect(x: 215, y: 225, width: 195, height: 24)
+        searchField.placeholderString = "Search store or device..."
+        searchField.delegate = self
+        histCard.addSubview(searchField)
+
+        let transferBtn = NSButton(title: "Mark Transferred", target: self, action: #selector(transferSelectedHistory))
+        transferBtn.bezelStyle = .rounded
+        transferBtn.frame = NSRect(x: 422, y: 224, width: 142, height: 28)
+        histCard.addSubview(transferBtn)
 
         let copyHistBtn = NSButton(title: "Copy Selected Key", target: self, action: #selector(copySelectedHistory))
         copyHistBtn.bezelStyle = .rounded
@@ -316,10 +347,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         scroll.borderType = .bezelBorder
 
         let cols: [(String, String, CGFloat)] = [
-            ("customer", "Customer / Store", 190),
-            ("device", "Device Code", 190),
-            ("edition", "Edition", 145),
-            ("date", "Issued (UTC)", 160)
+            ("customer", "Customer / Store", 170),
+            ("device", "Device Code", 180),
+            ("edition", "Edition", 125),
+            ("status", "Status", 82),
+            ("date", "Issued (UTC)", 130)
         ]
         for (id, heading, width) in cols {
             let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
@@ -354,8 +386,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         do {
             let record = try engine.generateActivationCode(customerName: customer, edition: edition, deviceCode: device)
             outputView.string = record.activationCode
-            history = engine.loadHistory()
-            tableView.reloadData()
+            allHistory = engine.loadHistory()
+            applySearchFilter()
             statusLabel.textColor = .systemGreen
             statusLabel.stringValue = "Generated lifetime license for \(customer) (\(device))."
         } catch {
@@ -404,6 +436,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         statusLabel.stringValue = "Copied license key for \(rec.customerName)."
     }
 
+    @objc private func transferSelectedHistory() {
+        let row = tableView.selectedRow
+        guard row >= 0 && row < history.count else { return }
+        let rec = history[row]
+        engine.markTransferred(deviceCode: rec.deviceCode, issuedAtUtc: rec.issuedAtUtc)
+        allHistory = engine.loadHistory()
+        applySearchFilter()
+        // Pre-fill customer & edition for fast replacement-PC re-issue
+        customerField.stringValue = rec.customerName
+        editionPopup.selectItem(withTitle: rec.edition)
+        deviceField.stringValue = ""
+        deviceField.becomeFirstResponder()
+        statusLabel.textColor = primaryColor
+        statusLabel.stringValue = "Marked \(rec.deviceCode) as Transferred. Enter the new computer's Device Code to re-issue."
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        applySearchFilter()
+    }
+
+    private func applySearchFilter() {
+        let q = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty {
+            history = allHistory
+        } else {
+            history = allHistory.filter {
+                $0.customerName.lowercased().contains(q)
+                    || $0.deviceCode.lowercased().contains(q)
+                    || $0.edition.lowercased().contains(q)
+                    || ($0.status ?? "Active").lowercased().contains(q)
+            }
+        }
+        tableView.reloadData()
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { history.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -413,6 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         case "customer": text = rec.customerName
         case "device": text = rec.deviceCode
         case "edition": text = rec.edition
+        case "status": text = rec.status ?? "Active"
         case "date": text = String(rec.issuedAtUtc.prefix(19)).replacingOccurrences(of: "T", with: " ")
         default: text = ""
         }
