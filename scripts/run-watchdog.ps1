@@ -1,4 +1,4 @@
-﻿# XONIT Retail POS — Auto-Restart Crash Watchdog Launcher (Windows)
+# XONIT Retail POS — Auto-Restart Crash Watchdog Launcher (Windows)
 # Restarts XONIT.RetailPOS.exe within 2 seconds if it exits unexpectedly (non-zero exit code).
 param(
     [string]$ExePath = "$PSScriptRoot\..\XONIT.RetailPOS.exe",
