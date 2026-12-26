@@ -136,7 +136,18 @@ public sealed class AppServices : IDisposable
     public async Task<IReceiptPrinter?> CreateReceiptPrinterAsync(CancellationToken cancellationToken = default)
     {
         var target = await Settings.GetValueAsync("printer.target", cancellationToken).ConfigureAwait(false);
-        return string.IsNullOrWhiteSpace(target) ? null : new EscPosReceiptPrinter(target.Trim());
+        if (string.IsNullOrWhiteSpace(target)) return null;
+
+        var trimmed = target.Trim();
+        if (trimmed.StartsWith("win:", StringComparison.OrdinalIgnoreCase))
+        {
+            var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "xonit_logo.png");
+            return new RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter(
+                trimmed[4..].Trim(),
+                File.Exists(logoPath) ? logoPath : null);
+        }
+
+        return new EscPosReceiptPrinter(trimmed);
     }
 
     public string GetCurrentDeviceCode() => DeviceFingerprint.GetCurrentDeviceCode();
