@@ -72,8 +72,11 @@ public sealed class LicenseActivationForm : Form
         copyBtn.Click += (_, _) =>
         {
             Clipboard.SetText(_deviceCode);
-            _errorLabel.ForeColor = XonitTheme.Success;
-            _errorLabel.Text = "Device code copied to clipboard.";
+            if (_errorLabel is not null)
+            {
+                _errorLabel.ForeColor = XonitTheme.Success;
+                _errorLabel.Text = "Device code copied to clipboard.";
+            }
         };
 
         var step2 = XonitTheme.CreateFieldLabel("STEP 2 — ENTER OR PASTE YOUR ACTIVATION CODE", 20, 92);
