@@ -9,6 +9,7 @@
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/
+tools/LicenseGeneratorMac/build/
 x64/
 x86/
 [Ww][Ii][Nn]32/

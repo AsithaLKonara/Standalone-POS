@@ -4,6 +4,7 @@ using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Desktop.Components;
+using RetailPOS.Desktop.Forms;
 using RetailPOS.Infrastructure.Security;
 
 namespace RetailPOS.Desktop.Controls;
@@ -81,7 +82,7 @@ public sealed class SettingsView : UserControl
         changePwdBtn.Width = 180;
         changePwdBtn.Click += async (_, _) => await OpenChangePasswordDialogAsync();
 
-        var licenseBtn = XonitTheme.CreateSecondaryButton("Activate License File", 34);
+        var licenseBtn = XonitTheme.CreateSecondaryButton("Activate / Enter License Code", 34);
         licenseBtn.Location = new Point(575, 130);
         licenseBtn.Width = 180;
         licenseBtn.Click += async (_, _) => await ActivateLicenseAsync();
@@ -110,7 +111,7 @@ public sealed class SettingsView : UserControl
             XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 170), _scalePortBox,
             XonitTheme.CreateFieldLabel("BACKUP FOLDER", 20, 206), _backupDirBox, browseBtn,
             saveBtn, testPrintBtn, backupBtn, restoreBtn,
-            XonitTheme.CreateFieldLabel("INSTALLATION ID (LIFETIME LICENSE)", 575, 22),
+            XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 575, 22),
             _installIdLabel,
             changePwdBtn, licenseBtn, encBackupBtn, _licenseStatusLabel
         });
@@ -282,13 +283,10 @@ public sealed class SettingsView : UserControl
 
     private async Task ActivateLicenseAsync()
     {
-        using var ofd = new OpenFileDialog { Filter = "License JSON (*.json;*.lic)|*.json;*.lic", Title = "Select Signed Offline License File" };
-        if (ofd.ShowDialog(this) != DialogResult.OK) return;
-        var json = await File.ReadAllTextAsync(ofd.FileName);
-        var result = await _services.ValidateAndSaveLicenseAsync(json);
+        using var form = new LicenseActivationForm(_services);
+        form.ShowDialog(this);
+        _installIdLabel.Text = _services.GetCurrentDeviceCode();
         await RefreshLicenseStatusAsync();
-        var icon = result.IsVerified ? MessageBoxIcon.Information : (result.IsActivated ? MessageBoxIcon.Warning : MessageBoxIcon.Error);
-        MessageBox.Show(result.Summary, result.IsActivated ? "License Activation" : "License Rejected", MessageBoxButtons.OK, icon);
     }
 
     private async Task RefreshBackupHistoryAsync()

@@ -139,13 +139,35 @@ public sealed class AppServices : IDisposable
         return string.IsNullOrWhiteSpace(target) ? null : new EscPosReceiptPrinter(target.Trim());
     }
 
+    public string GetCurrentDeviceCode() => DeviceFingerprint.GetCurrentDeviceCode();
+
+    public async Task<LicenseVerificationResult> ValidateStoredLicenseAsync(CancellationToken cancellationToken = default)
+    {
+        var stored = await Settings.GetValueAsync("license.signed_json", cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(stored))
+            return new LicenseVerificationResult(false, "This terminal is not activated yet.", null);
+
+        var verifier = new LicenseVerifier(LicensePublicKey.Pem);
+        return verifier.Verify(stored, GetCurrentDeviceCode());
+    }
+
+    public async Task<LicenseVerificationResult> ActivateLicenseAsync(string codeOrJson, CancellationToken cancellationToken = default)
+    {
+        var verifier = new LicenseVerifier(LicensePublicKey.Pem);
+        var result = verifier.Verify(codeOrJson, GetCurrentDeviceCode());
+        if (result.IsValid)
+        {
+            await Settings.SetValueAsync("license.signed_json", codeOrJson.Trim(), cancellationToken).ConfigureAwait(false);
+            Logger.Information("Lifetime license activated for {Customer} ({Edition}) on device {Device}.",
+                result.Payload?.CustomerName, result.Payload?.Edition, result.Payload?.InstallationId);
+        }
+        return result;
+    }
+
     public async Task<string> GetOrCreateInstallationIdAsync(CancellationToken cancellationToken = default)
     {
-        var existing = await Settings.GetValueAsync("license.installation_id", cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(existing)) return existing;
-        var generated = $"XONIT-{Guid.NewGuid():N}"[..16].ToUpperInvariant();
-        await Settings.SetValueAsync("license.installation_id", generated, cancellationToken).ConfigureAwait(false);
-        return generated;
+        await Task.CompletedTask;
+        return GetCurrentDeviceCode();
     }
 
     public async Task<LicenseStatusResult> GetLicenseStatusAsync(CancellationToken cancellationToken = default)
@@ -204,7 +226,10 @@ public sealed class AppServices : IDisposable
         if (!string.IsNullOrWhiteSpace(fromSettings)) return fromSettings;
 
         var keyPath = Path.Combine(Paths.ConfigDirectory, "license_public_key.pem");
-        return File.Exists(keyPath) ? await File.ReadAllTextAsync(keyPath, cancellationToken).ConfigureAwait(false) : null;
+        if (File.Exists(keyPath))
+            return await File.ReadAllTextAsync(keyPath, cancellationToken).ConfigureAwait(false);
+
+        return LicensePublicKey.IsConfigured ? LicensePublicKey.Pem : null;
     }
 
     private async Task EnsureDailyBackupAsync(CancellationToken cancellationToken)

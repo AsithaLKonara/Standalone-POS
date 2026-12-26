@@ -29,6 +29,15 @@ internal static class Program
         {
             services.InitializeAsync().GetAwaiter().GetResult();
 
+            // Hardware-bound offline lifetime license gate (prevents copying software/DB to another PC)
+            var licenseStatus = services.ValidateStoredLicenseAsync().GetAwaiter().GetResult();
+            if (!licenseStatus.IsValid)
+            {
+                using var activationForm = new LicenseActivationForm(services, licenseStatus.Error);
+                if (activationForm.ShowDialog() != DialogResult.OK)
+                    return;
+            }
+
             if (services.Auth.RequiresInitialSetupAsync().GetAwaiter().GetResult())
             {
                 using var setupForm = new SetupAdminForm(services.Auth);
