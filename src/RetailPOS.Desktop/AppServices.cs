@@ -57,7 +57,10 @@ public sealed class AppServices : IDisposable
     public SqliteBackupService Backups { get; }
     public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
+    public IBarcodeIntelligenceRepository BarcodeIntelligence { get; }
+    public BarcodeLookupOrchestrator BarcodeOrchestrator { get; }
     public IExternalBarcodeLookupService BarcodeLookup { get; }
+    public ProductImageCache ImageCache { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
     public InventoryService InventoryService { get; }
@@ -100,7 +103,10 @@ public sealed class AppServices : IDisposable
         ZReports = new ZReportRepository(ConnectionFactory, ElectronicJournal);
         MultiUnitAndBundles = new MultiUnitAndBundleRepository(ConnectionFactory);
         Backups = new SqliteBackupService(ConnectionFactory);
-        BarcodeLookup = new OpenFoodFactsBarcodeLookupService();
+        BarcodeIntelligence = new BarcodeIntelligenceRepository(ConnectionFactory);
+        BarcodeOrchestrator = BarcodeLookupOrchestrator.CreateDefault(BarcodeIntelligence);
+        BarcodeLookup = BarcodeOrchestrator;
+        ImageCache = new ProductImageCache(Path.Combine(Paths.RootDirectory, "ImageCache"));
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
         EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs);

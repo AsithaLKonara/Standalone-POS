@@ -443,44 +443,59 @@ public sealed class ProductsView : UserControl
             BackColor = XonitTheme.SurfaceMuted,
             ForeColor = XonitTheme.TextSecondary,
             Font = XonitTheme.SmallFont,
-            PlaceholderText = "Detected brand, package size, manufacturer, origin & ingredients will appear here..."
+            PlaceholderText = "Detected brand, package size, provenance, origin, ingredients & attribution will appear here..."
         };
+
+        RetailPOS.Core.Interfaces.ExternalProductInfo? lastExternal = null;
 
         async Task RunSmartLookupAsync()
         {
-            var code = barcodeBox.Text.Trim();
-            if (string.IsNullOrEmpty(code)) return;
+            var rawCode = barcodeBox.Text.Trim();
+            if (string.IsNullOrEmpty(rawCode)) return;
 
             lookupBtn.Enabled = false;
             lookupStatusLabel.ForeColor = XonitTheme.TextSecondary;
-            lookupStatusLabel.Text = "Checking local database...";
+            lookupStatusLabel.Text = "Analyzing barcode & checking local database...";
             try
             {
+                var analysis = RetailPOS.Application.Services.BarcodeIntelligenceEngine.Analyze(rawCode);
+                var lookupCode = string.IsNullOrEmpty(analysis.LookupBarcode) ? rawCode : analysis.LookupBarcode;
+
                 // 1. Offline-first: check local SQLite first
-                var local = await _services.ProductService.LookupByBarcodeAsync(code);
+                var local = await _services.ProductService.LookupByBarcodeAsync(lookupCode);
                 if (local is not null && (existing is null || local.ProductId != existing.ProductId))
                 {
                     lookupStatusLabel.ForeColor = XonitTheme.Warning;
-                    lookupStatusLabel.Text = $"Already registered locally: {local.ProductName} (SKU: {local.Sku})";
+                    lookupStatusLabel.Text = $"{analysis.Summary} · Already registered: {local.ProductName} ({local.Sku})";
                     return;
                 }
 
-                // 2. Optional online lookup via Open Food Facts v3
-                lookupStatusLabel.Text = "Searching Open Food Facts...";
-                var external = await _services.BarcodeLookup.LookupAsync(code);
-                if (external is null)
+                // 2. Multi-provider orchestrator with negative caching, retry & provenance
+                lookupStatusLabel.Text = $"{analysis.Summary} · Searching providers...";
+                var detailed = await _services.BarcodeOrchestrator.LookupDetailedAsync(rawCode);
+                lastExternal = detailed.Product;
+
+                if (detailed.Product is null)
                 {
                     lookupStatusLabel.ForeColor = XonitTheme.Warning;
-                    lookupStatusLabel.Text = "Not found online (or offline). Please enter product details manually.";
+                    lookupStatusLabel.Text = detailed.StatusMessage ?? analysis.Summary;
+                    if (analysis.BatchOrLot is not null || analysis.ExpiryDate.HasValue)
+                    {
+                        infoBox.Text = $"Barcode Intelligence: {analysis.Summary}\r\n"
+                            + $"GTIN-14: {analysis.NormalizedGtin14 ?? "-"}\r\n"
+                            + $"Lot/Batch: {analysis.BatchOrLot ?? "-"}  |  Expiry: {analysis.ExpiryDate?.ToString("yyyy-MM-dd") ?? "-"}";
+                    }
                     return;
                 }
 
+                var external = detailed.Product;
+                barcodeBox.Text = lookupCode;
                 var suggested = external.GetSuggestedDisplayName();
                 if (!string.IsNullOrWhiteSpace(suggested) && (existing is null || string.IsNullOrWhiteSpace(nameBox.Text)))
                     nameBox.Text = suggested;
 
                 if (string.IsNullOrWhiteSpace(skuBox.Text))
-                    skuBox.Text = $"BAR-{code[^Math.Min(8, code.Length)..]}";
+                    skuBox.Text = $"BAR-{lookupCode[^Math.Min(8, lookupCode.Length)..]}";
 
                 // Auto-match category if an existing local category matches
                 if (!string.IsNullOrWhiteSpace(external.Category))
@@ -503,13 +518,17 @@ public sealed class ProductsView : UserControl
                     }
                 }
 
-                infoBox.Text = $"Source: {external.Source}\r\n"
-                    + $"Brand: {external.Brand ?? "-"}   |   Size: {external.PackageSize ?? "-"}   |   Category: {external.Category ?? "-"}\r\n"
-                    + $"Origin/Mfg: {external.CountryOfOrigin ?? external.Manufacturer ?? "-"}\r\n"
-                    + $"Ingredients: {external.Ingredients ?? "-"}";
+                var attribution = detailed.Attributions.Count > 0
+                    ? string.Join(" | ", detailed.Attributions)
+                    : (external.AttributionText ?? string.Empty);
+
+                infoBox.Text = $"Format: {analysis.Summary}  |  GTIN-14: {external.Gtin14 ?? analysis.NormalizedGtin14 ?? "-"}\r\n"
+                    + $"Source: {external.Source}{(detailed.FromCache ? " (Cached)" : "")}  |  Brand: {external.Brand ?? "-"}  |  Size: {external.PackageSize ?? "-"}\r\n"
+                    + $"Origin/Mfg: {external.CountryOfOrigin ?? external.Manufacturer ?? "-"}  |  Ingredients: {external.Ingredients ?? "-"}\r\n"
+                    + $"{attribution}";
 
                 lookupStatusLabel.ForeColor = XonitTheme.Success;
-                lookupStatusLabel.Text = $"Found on {external.Source}! Enter cost & selling price, then save to cache offline.";
+                lookupStatusLabel.Text = $"Found ({external.Source})! Enter cost & selling price, then save offline.";
                 costBox.Focus();
             }
             finally
@@ -538,9 +557,10 @@ public sealed class ProductsView : UserControl
                 decimal.TryParse(costBox.Text, out var cost);
                 decimal.TryParse(priceBox.Text, out var price);
                 decimal.TryParse(reorderBox.Text, out var reorder);
+                long savedProductId;
                 if (existing is null)
                 {
-                    await _services.ProductService.CreateProductAsync(new Product
+                    savedProductId = await _services.ProductService.CreateProductAsync(new Product
                     {
                         ProductName = nameBox.Text,
                         Sku = skuBox.Text,
@@ -563,6 +583,37 @@ public sealed class ProductsView : UserControl
                     existing.CategoryId = (long)catCombo.SelectedValue!;
                     existing.UnitId = (long)unitCombo.SelectedValue!;
                     await _services.ProductService.UpdateProductAsync(existing);
+                    savedProductId = existing.ProductId;
+                }
+
+                // Persist enriched external metadata & field provenance to SQLite
+                if (lastExternal is not null)
+                {
+                    await _services.BarcodeIntelligence.SaveExternalMetadataAsync(new RetailPOS.Core.Interfaces.ProductExternalMetadataRecord
+                    {
+                        ProductId = savedProductId,
+                        Provider = lastExternal.Source,
+                        ProviderProductId = lastExternal.ProviderProductId,
+                        GenericName = lastExternal.GenericName,
+                        Brand = lastExternal.Brand,
+                        BrandOwner = lastExternal.BrandOwner,
+                        Variant = lastExternal.Variant,
+                        PackagingType = lastExternal.PackagingType,
+                        NetContent = lastExternal.PackageSize,
+                        CountryOfOrigin = lastExternal.CountryOfOrigin,
+                        CountriesSold = lastExternal.CountriesSold,
+                        Description = lastExternal.Description,
+                        Ingredients = lastExternal.Ingredients,
+                        Allergens = lastExternal.Allergens,
+                        NutritionJson = lastExternal.NutritionJson,
+                        StorageInstructions = lastExternal.StorageInstructions,
+                        ImageUrl = lastExternal.ImageUrl,
+                        Manufacturer = lastExternal.Manufacturer,
+                        FieldProvenanceJson = lastExternal.FieldProvenance is null ? null : System.Text.Json.JsonSerializer.Serialize(lastExternal.FieldProvenance),
+                        RawMetadataJson = lastExternal.RawMetadataJson,
+                        AttributionText = lastExternal.AttributionText,
+                        RetrievedAtUtc = DateTime.UtcNow
+                    });
                 }
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
