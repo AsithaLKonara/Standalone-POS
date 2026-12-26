@@ -3,6 +3,7 @@ using RetailPOS.Application.Services;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Backup;
 using RetailPOS.Infrastructure.Database;
+using RetailPOS.Infrastructure.External;
 using RetailPOS.Infrastructure.Hardware;
 using RetailPOS.Infrastructure.Logging;
 using RetailPOS.Infrastructure.Repositories;
@@ -56,6 +57,7 @@ public sealed class AppServices : IDisposable
     public SqliteBackupService Backups { get; }
     public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
+    public IExternalBarcodeLookupService BarcodeLookup { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
     public InventoryService InventoryService { get; }
@@ -98,6 +100,7 @@ public sealed class AppServices : IDisposable
         ZReports = new ZReportRepository(ConnectionFactory, ElectronicJournal);
         MultiUnitAndBundles = new MultiUnitAndBundleRepository(ConnectionFactory);
         Backups = new SqliteBackupService(ConnectionFactory);
+        BarcodeLookup = new OpenFoodFactsBarcodeLookupService();
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
         EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs);

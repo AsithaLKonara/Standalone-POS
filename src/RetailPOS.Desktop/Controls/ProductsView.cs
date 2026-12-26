@@ -409,20 +409,128 @@ public sealed class ProductsView : UserControl
         var units = await _services.ProductService.GetUnitsAsync();
         if (categories.Count == 0 || units.Count == 0) return;
 
-        using var dlg = XonitTheme.CreateModalDialog(existing is null ? "New Product" : $"Edit Product — {existing.Sku}", 440, 440);
-        var nameBox = new TextBox { Location = new Point(155, 22), Width = 250, Text = existing?.ProductName ?? "" };
-        var skuBox = new TextBox { Location = new Point(155, 58), Width = 250, Text = existing?.Sku ?? "" };
-        var barcodeBox = new TextBox { Location = new Point(155, 94), Width = 250, Text = existing?.PrimaryBarcode ?? "" };
-        var costBox = new TextBox { Location = new Point(155, 130), Width = 250, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.CostPriceMinor).ToString("0.00") };
-        var priceBox = new TextBox { Location = new Point(155, 166), Width = 250, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.SellingPriceMinor).ToString("0.00") };
-        var reorderBox = new TextBox { Location = new Point(155, 202), Width = 250, Text = existing is null ? "5" : Quantity.FromMilliUnits(existing.ReorderLevelMilli).ToString("0.###") };
-        var catCombo = new ComboBox { Location = new Point(155, 238), Width = 250, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = categories.ToList(), DisplayMember = "Name", ValueMember = "CategoryId" };
-        var unitCombo = new ComboBox { Location = new Point(155, 274), Width = 250, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = units.ToList(), DisplayMember = "Code", ValueMember = "UnitId" };
+        using var dlg = XonitTheme.CreateModalDialog(existing is null ? "New Product — Smart Barcode Lookup" : $"Edit Product — {existing.Sku}", 500, 500);
+        var barcodeBox = new TextBox { Location = new Point(155, 22), Width = 206, Text = existing?.PrimaryBarcode ?? "", PlaceholderText = "Scan EAN-13 / UPC-A / EAN-8" };
+        var lookupBtn = XonitTheme.CreateSecondaryButton("Smart Lookup", 26);
+        lookupBtn.Location = new Point(368, 20);
+        lookupBtn.Width = 108;
+
+        var lookupStatusLabel = new Label
+        {
+            Text = existing is null ? "Scan barcode & click Smart Lookup (local DB first, then Open Food Facts)." : "",
+            Location = new Point(24, 52),
+            Size = new Size(452, 20),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
+
+        var nameBox = new TextBox { Location = new Point(155, 80), Width = 321, Text = existing?.ProductName ?? "" };
+        var skuBox = new TextBox { Location = new Point(155, 116), Width = 321, Text = existing?.Sku ?? "" };
+        var costBox = new TextBox { Location = new Point(155, 152), Width = 321, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.CostPriceMinor).ToString("0.00") };
+        var priceBox = new TextBox { Location = new Point(155, 188), Width = 321, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.SellingPriceMinor).ToString("0.00") };
+        var reorderBox = new TextBox { Location = new Point(155, 224), Width = 321, Text = existing is null ? "5" : Quantity.FromMilliUnits(existing.ReorderLevelMilli).ToString("0.###") };
+        var catCombo = new ComboBox { Location = new Point(155, 260), Width = 321, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = categories.ToList(), DisplayMember = "Name", ValueMember = "CategoryId" };
+        var unitCombo = new ComboBox { Location = new Point(155, 296), Width = 321, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = units.ToList(), DisplayMember = "Code", ValueMember = "UnitId" };
         if (existing is not null) { catCombo.SelectedValue = existing.CategoryId; unitCombo.SelectedValue = existing.UnitId; }
 
-        var saveBtn = XonitTheme.CreatePrimaryButton(existing is null ? "Create Product" : "Save Changes", 38);
-        saveBtn.Location = new Point(155, 326);
-        saveBtn.Width = 250;
+        var infoBox = new TextBox
+        {
+            Location = new Point(24, 336),
+            Size = new Size(452, 82),
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            BackColor = XonitTheme.SurfaceMuted,
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont,
+            PlaceholderText = "Detected brand, package size, manufacturer, origin & ingredients will appear here..."
+        };
+
+        async Task RunSmartLookupAsync()
+        {
+            var code = barcodeBox.Text.Trim();
+            if (string.IsNullOrEmpty(code)) return;
+
+            lookupBtn.Enabled = false;
+            lookupStatusLabel.ForeColor = XonitTheme.TextSecondary;
+            lookupStatusLabel.Text = "Checking local database...";
+            try
+            {
+                // 1. Offline-first: check local SQLite first
+                var local = await _services.ProductService.LookupByBarcodeAsync(code);
+                if (local is not null && (existing is null || local.ProductId != existing.ProductId))
+                {
+                    lookupStatusLabel.ForeColor = XonitTheme.Warning;
+                    lookupStatusLabel.Text = $"Already registered locally: {local.ProductName} (SKU: {local.Sku})";
+                    return;
+                }
+
+                // 2. Optional online lookup via Open Food Facts v3
+                lookupStatusLabel.Text = "Searching Open Food Facts...";
+                var external = await _services.BarcodeLookup.LookupAsync(code);
+                if (external is null)
+                {
+                    lookupStatusLabel.ForeColor = XonitTheme.Warning;
+                    lookupStatusLabel.Text = "Not found online (or offline). Please enter product details manually.";
+                    return;
+                }
+
+                var suggested = external.GetSuggestedDisplayName();
+                if (!string.IsNullOrWhiteSpace(suggested) && (existing is null || string.IsNullOrWhiteSpace(nameBox.Text)))
+                    nameBox.Text = suggested;
+
+                if (string.IsNullOrWhiteSpace(skuBox.Text))
+                    skuBox.Text = $"BAR-{code[^Math.Min(8, code.Length)..]}";
+
+                // Auto-match category if an existing local category matches
+                if (!string.IsNullOrWhiteSpace(external.Category))
+                {
+                    var matchCat = categories.FirstOrDefault(c =>
+                        external.Category.Contains(c.Name, StringComparison.OrdinalIgnoreCase)
+                        || c.Name.Contains(external.Category, StringComparison.OrdinalIgnoreCase));
+                    if (matchCat is not null) catCombo.SelectedValue = matchCat.CategoryId;
+                }
+
+                // Auto-match unit from package size (e.g. 500ml -> ML, 1.5l -> L, 250g -> G, 1kg -> KG)
+                if (!string.IsNullOrWhiteSpace(external.PackageSize))
+                {
+                    var sz = external.PackageSize.ToLowerInvariant();
+                    string? unitCode = sz.Contains("ml") ? "ML" : sz.Contains("kg") ? "KG" : sz.Contains("g") ? "G" : sz.Contains("l") ? "L" : null;
+                    if (unitCode is not null)
+                    {
+                        var matchUnit = units.FirstOrDefault(u => string.Equals(u.Code, unitCode, StringComparison.OrdinalIgnoreCase));
+                        if (matchUnit is not null) unitCombo.SelectedValue = matchUnit.UnitId;
+                    }
+                }
+
+                infoBox.Text = $"Source: {external.Source}\r\n"
+                    + $"Brand: {external.Brand ?? "-"}   |   Size: {external.PackageSize ?? "-"}   |   Category: {external.Category ?? "-"}\r\n"
+                    + $"Origin/Mfg: {external.CountryOfOrigin ?? external.Manufacturer ?? "-"}\r\n"
+                    + $"Ingredients: {external.Ingredients ?? "-"}";
+
+                lookupStatusLabel.ForeColor = XonitTheme.Success;
+                lookupStatusLabel.Text = $"Found on {external.Source}! Enter cost & selling price, then save to cache offline.";
+                costBox.Focus();
+            }
+            finally
+            {
+                lookupBtn.Enabled = true;
+            }
+        }
+
+        lookupBtn.Click += async (_, _) => await RunSmartLookupAsync();
+        barcodeBox.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await RunSmartLookupAsync();
+            }
+        };
+
+        var saveBtn = XonitTheme.CreatePrimaryButton(existing is null ? "Save Product (Offline Cache)" : "Save Changes", 40);
+        saveBtn.Location = new Point(155, 434);
+        saveBtn.Width = 321;
         saveBtn.Click += async (_, _) =>
         {
             try
@@ -467,14 +575,16 @@ public sealed class ProductsView : UserControl
 
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("Product Name", 24, 26), nameBox,
-            XonitTheme.CreateFieldLabel("SKU", 24, 62), skuBox,
-            XonitTheme.CreateFieldLabel("Primary Barcode", 24, 98), barcodeBox,
-            XonitTheme.CreateFieldLabel("Cost Price", 24, 134), costBox,
-            XonitTheme.CreateFieldLabel("Selling Price", 24, 170), priceBox,
-            XonitTheme.CreateFieldLabel("Reorder Level", 24, 206), reorderBox,
-            XonitTheme.CreateFieldLabel("Category", 24, 242), catCombo,
-            XonitTheme.CreateFieldLabel("Unit", 24, 278), unitCombo,
+            XonitTheme.CreateFieldLabel("Primary Barcode", 24, 26), barcodeBox, lookupBtn,
+            lookupStatusLabel,
+            XonitTheme.CreateFieldLabel("Product Name", 24, 84), nameBox,
+            XonitTheme.CreateFieldLabel("SKU", 24, 120), skuBox,
+            XonitTheme.CreateFieldLabel("Cost Price", 24, 156), costBox,
+            XonitTheme.CreateFieldLabel("Selling Price", 24, 192), priceBox,
+            XonitTheme.CreateFieldLabel("Reorder Level", 24, 228), reorderBox,
+            XonitTheme.CreateFieldLabel("Category", 24, 264), catCombo,
+            XonitTheme.CreateFieldLabel("Unit", 24, 300), unitCombo,
+            infoBox,
             saveBtn
         });
         dlg.AcceptButton = saveBtn;
