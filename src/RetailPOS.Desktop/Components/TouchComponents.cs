@@ -40,6 +40,22 @@ internal static class TouchDrawing
 
     public static Color Darken(Color c, int amount = 18) =>
         Color.FromArgb(c.A, Math.Max(0, c.R - amount), Math.Max(0, c.G - amount), Math.Max(0, c.B - amount));
+
+    /// <summary>
+    /// Walks up the parent chain to find the first opaque (non-transparent) background color.
+    /// GDI+ Graphics.Clear(Color.Transparent) paints solid black on WinForms controls.
+    /// </summary>
+    public static Color ResolveOpaqueBackColor(Control? control)
+    {
+        var current = control?.Parent;
+        while (current is not null)
+        {
+            if (current.BackColor != Color.Transparent && current.BackColor.A == 255)
+                return current.BackColor;
+            current = current.Parent;
+        }
+        return XonitTheme.Background;
+    }
 }
 
 /// <summary>
@@ -165,7 +181,7 @@ public sealed class TouchButton : Control, IButtonControl
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-        g.Clear(Parent?.BackColor ?? XonitTheme.Background);
+        g.Clear(TouchDrawing.ResolveOpaqueBackColor(this));
 
         var rect = new Rectangle(1, 1, Math.Max(4, Width - 3), Math.Max(4, Height - 3));
         var bg = !Enabled
@@ -234,12 +250,13 @@ public sealed class TouchIconButton : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? XonitTheme.Background);
+        g.Clear(TouchDrawing.ResolveOpaqueBackColor(this));
         var rect = new Rectangle(1, 1, Width - 3, Height - 3);
         var bg = !Enabled ? XonitTheme.SurfaceMuted : (_pressed ? XonitTheme.Border : (_hovered ? HoverColor : FillColor));
         using var path = TouchDrawing.CreateRoundedRect(rect, CornerRadius);
         using (var b = new SolidBrush(bg)) g.FillPath(b, path);
-        using (var p = new Pen(BorderColor, 1f)) g.DrawPath(p, path);
+        if (BorderColor != Color.Transparent)
+            using (var p = new Pen(BorderColor, 1f)) g.DrawPath(p, path);
         TextRenderer.DrawText(g, Text, Font, rect, Enabled ? TextColor : XonitTheme.TextSecondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }
@@ -263,7 +280,7 @@ public sealed class TouchTextBox : Panel
     {
         Height = TouchMetrics.InputHeight;
         BackColor = XonitTheme.Surface;
-        Padding = new Padding(12, 0, 4, 0);
+        Padding = new Padding(12, 2, 4, 2);
         XonitTheme.EnableDoubleBuffering(this);
 
         InnerBox = new TextBox
@@ -277,7 +294,7 @@ public sealed class TouchTextBox : Panel
             ForeColor = XonitTheme.TextPrimary
         };
 
-        var textHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 4, 0), BackColor = XonitTheme.Surface };
+        var textHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 4, 0), BackColor = XonitTheme.Surface };
         textHost.Controls.Add(InnerBox);
         Controls.Add(textHost);
 
@@ -316,8 +333,11 @@ public sealed class TouchTextBox : Panel
         Paint += (_, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            e.Graphics.Clear(TouchDrawing.ResolveOpaqueBackColor(this));
+            var rect = new Rectangle(1, 1, Math.Max(4, Width - 3), Math.Max(4, Height - 3));
             using var path = TouchDrawing.CreateRoundedRect(rect, 8);
+            using (var bgBrush = new SolidBrush(XonitTheme.Surface))
+                e.Graphics.FillPath(bgBrush, path);
             using var pen = new Pen(InnerBox.Focused ? XonitTheme.Primary : XonitTheme.BorderStrong, InnerBox.Focused ? 2f : 1f);
             e.Graphics.DrawPath(pen, path);
         };
@@ -357,7 +377,7 @@ public sealed class TouchCategoryTile : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? XonitTheme.Background);
+        g.Clear(TouchDrawing.ResolveOpaqueBackColor(this));
         var rect = new Rectangle(1, 1, Width - 3, Height - 3);
         var bg = _selected ? XonitTheme.DarkNavy : (_hovered ? XonitTheme.PrimarySoft : XonitTheme.Surface);
         var fg = _selected ? Color.White : (_hovered ? XonitTheme.Primary : XonitTheme.TextPrimary);
@@ -399,7 +419,7 @@ public sealed class TouchProductCard : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? XonitTheme.Background);
+        g.Clear(TouchDrawing.ResolveOpaqueBackColor(this));
 
         var rect = new Rectangle(1, 1, Width - 3, Height - 3);
         var outOfStock = Product.AvailableStockMilli <= 0;
