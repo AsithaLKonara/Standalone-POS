@@ -13,50 +13,74 @@ var flags = args.Skip(5).ToHashSet(StringComparer.OrdinalIgnoreCase);
 var skipProcessCheck = flags.Contains("--skip-process-check");
 var shouldRestart = flags.Contains("--restart");
 var shouldWaitForExit = flags.Contains("--wait-for-exit") || shouldRestart;
+var installDir = args[3].Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+var dbPath = args[4].Trim();
+
+void LogLine(string message)
+{
+    Console.WriteLine(message);
+    try
+    {
+        var dbDir = Path.GetDirectoryName(dbPath);
+        var rootDir = string.IsNullOrWhiteSpace(dbDir) ? Path.GetTempPath() : (Directory.GetParent(dbDir)?.FullName ?? dbDir);
+        var logDir = Path.Combine(rootDir, "Updates");
+        Directory.CreateDirectory(logDir);
+        File.AppendAllText(Path.Combine(logDir, "updater.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+    }
+    catch { }
+}
 
 Console.Title = "XONIT Retail POS — Software Updater";
-Console.WriteLine("============================================");
-Console.WriteLine("   XONIT Retail POS — Software Updater");
-Console.WriteLine("============================================");
+LogLine("============================================");
+LogLine("   XONIT Retail POS — Software Updater");
+LogLine("============================================");
+LogLine($"InstallDir: {installDir}");
 
 try
 {
     if (!skipProcessCheck && shouldWaitForExit && UpdateApplier.IsTargetProcessRunning())
     {
-        Console.WriteLine("Waiting for XONIT Retail POS to close...");
+        LogLine("Waiting for XONIT Retail POS to close...");
         UpdateApplier.WaitForTargetProcessExit("XONIT.RetailPOS", timeoutMs: 15000);
     }
 
-    var result = UpdateApplier.ApplyUpdate(args[0], args[1], args[2], args[3], args[4], skipProcessCheck);
-    WriteLastUpdateResult(args[4], args[0], result);
+    var result = UpdateApplier.ApplyUpdate(args[0], args[1], args[2], installDir, dbPath, skipProcessCheck);
+    WriteLastUpdateResult(dbPath, args[0], result);
     if (result.ExitCode == 0)
     {
-        Console.WriteLine(result.Message);
+        LogLine(result.Message);
         if (shouldRestart)
         {
-            var exePath = Path.Combine(args[3], "XONIT.RetailPOS.exe");
+            var exePath = Path.Combine(installDir, "XONIT.RetailPOS.exe");
             if (File.Exists(exePath))
             {
-                Console.WriteLine("Restarting XONIT Retail POS...");
+                LogLine($"Restarting XONIT Retail POS ({exePath})...");
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = exePath,
-                    WorkingDirectory = args[3],
+                    WorkingDirectory = installDir,
                     UseShellExecute = true
                 });
-                Thread.Sleep(500);
+                Thread.Sleep(600);
+            }
+            else
+            {
+                LogLine($"WARNING: Executable not found at {exePath}");
+                Thread.Sleep(4000);
             }
         }
     }
     else
     {
-        Console.Error.WriteLine(result.Message);
+        LogLine(result.Message);
+        Thread.Sleep(4000);
     }
     return result.ExitCode;
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine($"FAILED: {ex.Message}");
+    LogLine($"FAILED: {ex.Message}");
+    Thread.Sleep(4000);
     return 99;
 }
 

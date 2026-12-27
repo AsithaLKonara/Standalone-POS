@@ -966,12 +966,24 @@ public sealed class SettingsView : UserControl
                 return;
             }
 
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            var needsElevation =
+                (!string.IsNullOrEmpty(programFiles) && installDir.StartsWith(programFiles, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(programFilesX86) && installDir.StartsWith(programFilesX86, StringComparison.OrdinalIgnoreCase));
+
+            var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = updaterExe,
-                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{AppContext.BaseDirectory}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart",
-                UseShellExecute = true
-            });
+                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{installDir}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart",
+                UseShellExecute = true,
+                WorkingDirectory = installDir
+            };
+            if (needsElevation && OperatingSystem.IsWindows())
+                psi.Verb = "runas";
+
+            System.Diagnostics.Process.Start(psi);
             System.Windows.Forms.Application.Exit();
         }
         catch (Exception ex)
