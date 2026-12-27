@@ -1,12 +1,12 @@
 ; XONIT Retail POS — Inno Setup Installer Script (Windows 10/11 x64)
 [Setup]
 AppName=XONIT Retail POS
-AppVersion=5.0.0
+AppVersion=5.1.0
 AppPublisher=XONIT
 SetupIconFile=..\src\RetailPOS.Desktop\Assets\xonit_icon.ico
 DefaultDirName={autopf}\XONIT\RetailPOS
 DefaultGroupName=XONIT Retail POS
-OutputBaseFilename=XONIT-RetailPOS-Setup-5.0.0
+OutputBaseFilename=XONIT-RetailPOS-Setup-5.1.0
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -22,11 +22,12 @@ Name: "{commonappdata}\XONIT\RetailPOS\Config"
 Name: "{commonappdata}\XONIT\RetailPOS\Updates"
 
 [Files]
-Source: "..\release\XONIT-RetailPOS-v5.0.0-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\release\XONIT-RetailPOS-v5.1.0-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\XONIT Retail POS"; Filename: "{app}\XONIT.RetailPOS.exe"; IconFilename: "{app}\app\xonit_icon.ico"
 Name: "{group}\XONIT Retail POS (Kiosk)"; Filename: "{app}\XONIT.RetailPOS.exe"; Parameters: "--kiosk"; IconFilename: "{app}\app\xonit_icon.ico"
+Name: "{group}\XONIT Retail POS (Watchdog)"; Filename: "powershell.exe"; Parameters: "-ExecutionPolicy Bypass -File ""{app}\scripts\run-watchdog.ps1"" -ExePath ""{app}\XONIT.RetailPOS.exe"""; IconFilename: "{app}\app\xonit_icon.ico"
 Name: "{commondesktop}\XONIT Retail POS"; Filename: "{app}\XONIT.RetailPOS.exe"; IconFilename: "{app}\app\xonit_icon.ico"
 
 [Run]

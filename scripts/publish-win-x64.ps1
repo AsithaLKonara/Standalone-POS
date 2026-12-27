@@ -1,4 +1,4 @@
-# XONIT Retail POS v5.0.0 — Clean Windows x64 Release Packager
+﻿# XONIT Retail POS v5.0.0 — Clean Windows x64 Release Packager
 # Usage:
 #   Framework-dependent single-file (tiny exe, requires .NET 8 Desktop Runtime):
 #     .\scripts\publish-win-x64.ps1
@@ -7,7 +7,7 @@
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Version = "5.0.0",
+    [string]$Version = "5.1.0",
     [string]$ReleaseRoot = "release",
     [switch]$SelfContained
 )
@@ -33,6 +33,7 @@ New-Item -ItemType Directory -Force -Path `
     (Join-Path $packageDir "updater"),
     (Join-Path $packageDir "config"),
     (Join-Path $packageDir "docs"),
+    (Join-Path $packageDir "scripts"),
     (Join-Path $packageDir "installer") | Out-Null
 
 $r2rFlag = if ($SelfContained) { "true" } else { "false" }
@@ -75,6 +76,7 @@ Write-Host "=== Copying branding assets, docs, installer & launcher helpers ==="
 Copy-Item "src/RetailPOS.Desktop/Assets/xonit_icon.ico" (Join-Path $packageDir "app\xonit_icon.ico") -Force
 Copy-Item "src/RetailPOS.Desktop/Assets/xonit_logo.png" (Join-Path $packageDir "app\xonit_logo.png") -Force
 Copy-Item "installer/XONIT.RetailPOS.iss" (Join-Path $packageDir "installer\XONIT.RetailPOS.iss") -Force
+Copy-Item "scripts/run-watchdog.ps1" (Join-Path $packageDir "scripts\run-watchdog.ps1") -Force
 
 $docsToCopy = @(
     "Docs/XONIT_V5_ENTERPRISE_MARKET_REPORT_AND_PLAN.md",
@@ -94,9 +96,9 @@ start "" "%~dp0XONIT.RetailPOS.exe" --kiosk
 "@ | Set-Content -Path (Join-Path $packageDir "Start-XONIT-Kiosk.bat") -Encoding ASCII
 
 @"
-# Place your RSA public key PEM as license_public_key.pem inside:
-#   C:\ProgramData\XONIT\RetailPOS\Config\license_public_key.pem
-# to enable cryptographic signature verification for offline license files.
+# XONIT Retail POS v$Version uses an EMBEDDED RSA-2048 public key for offline
+# lifetime license verification — no manual key file setup is required.
+# Activation codes (XONIT1.xxx.xxx) are issued per hardware Device Code (XDEV-...).
 "@ | Set-Content -Path (Join-Path $packageDir "config\README-LICENSE-CONFIG.txt") -Encoding UTF8
 
 $runtimeReqLine = if ($SelfContained) {
@@ -139,16 +141,19 @@ Runtime Data Location (Never overwritten on updates)
     Updates\
 "@ | Set-Content -Path (Join-Path $packageDir "README-INSTALL.txt") -Encoding UTF8
 
-Write-Host "=== Generating SHA-256 CHECKSUMS.txt ==="
+Write-Host "=== Generating SHA-256 CHECKSUMS.txt & integrity.manifest.json ==="
 $checksumLines = New-Object System.Collections.Generic.List[string]
+$manifestEntries = New-Object System.Collections.Generic.List[object]
 foreach ($rel in @("XONIT.RetailPOS.exe", "updater\RetailPOS.Updater.exe")) {
     $full = Join-Path $packageDir $rel
     if (Test-Path $full) {
         $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
         $checksumLines.Add("$hash  $rel")
+        $manifestEntries.Add([PSCustomObject]@{ FileName = $rel; Sha256Hex = $hash })
     }
 }
 $checksumLines | Set-Content -Path (Join-Path $packageDir "CHECKSUMS.txt") -Encoding ASCII
+$manifestEntries | ConvertTo-Json -Depth 3 | Set-Content -Path (Join-Path $packageDir "integrity.manifest.json") -Encoding UTF8
 
 Write-Host "=== Creating portable ZIP archive ==="
 Compress-Archive -Path "$packageDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
