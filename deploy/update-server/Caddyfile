@@ -1,0 +1,17 @@
+# Alternative zero-config automatic-HTTPS server using Caddy
+# Install: https://caddyserver.com/docs/install
+# Run:     caddy run --config Caddyfile
+
+updates.xonitspace.com {
+    root * /var/www/updates.xonitspace.com
+    file_server
+
+    @hidden path /.* *.pem *.key *.pfx *.snk
+    respond @hidden 403
+
+    @manifest path */manifest.json
+    header @manifest Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+
+    @packages path */releases/*.zip
+    header @packages Cache-Control "public, max-age=31536000, immutable"
+}
