@@ -70,4 +70,14 @@ public sealed class DeviceLicensingTests
         rsa.ImportFromPem(LicensePublicKey.Pem);
         Assert.Equal(2048, rsa.KeySize);
     }
+
+    [Fact]
+    public void UpdatePublicKey_IsConfiguredAndDistinctFromLicenseKey()
+    {
+        Assert.True(UpdatePublicKey.IsConfigured);
+        Assert.NotEqual(LicensePublicKey.Pem.Trim(), UpdatePublicKey.Pem.Trim());
+        using var rsa = RSA.Create();
+        rsa.ImportFromPem(UpdatePublicKey.Pem);
+        Assert.Equal(2048, rsa.KeySize);
+    }
 }

@@ -805,7 +805,7 @@ public sealed class SettingsView : UserControl
             var (manifestPath, packagePath) = await _services.Updates.DownloadAndVerifyPackageAsync(check.Manifest, _services.Paths.UpdatesDirectory);
             var pubKeyPath = Path.Combine(_services.Paths.ConfigDirectory, "update_public_key.pem");
             if (!File.Exists(pubKeyPath))
-                await File.WriteAllTextAsync(pubKeyPath, LicensePublicKey.Pem);
+                await File.WriteAllTextAsync(pubKeyPath, UpdatePublicKey.Pem);
 
             await _services.Updates.RecordUpdateHistoryAsync(new UpdateHistoryRecord
             {

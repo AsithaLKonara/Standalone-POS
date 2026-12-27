@@ -17,7 +17,7 @@ fi
 PUBLISH_DIR="$1"
 VERSION="$2"
 CHANNEL="${3:-stable}"
-PRIVATE_KEY="${4:-$HOME/Library/Application Support/XONIT/LicenseGenerator/private_key.pem}"
+PRIVATE_KEY="${4:-$HOME/Library/Application Support/XONIT/ReleaseSigning/update_private_key.pem}"
 RELEASE_NOTES="${5:-Performance improvements and bug fixes}"
 BASE_URL="${XONIT_UPDATE_BASE_URL:-https://updates.xonitspace.com}"
 
