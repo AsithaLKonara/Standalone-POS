@@ -196,12 +196,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     private let statusLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
 
-    // Palette matching XONIT design system
+    // Palette matching XONIT design system (Light-only, WCAG >= 4.5:1 contrast)
     private let primaryColor = NSColor(calibratedRed: 0.082, green: 0.369, blue: 0.937, alpha: 1.0) // #155EEF
     private let navyColor = NSColor(calibratedRed: 0.063, green: 0.165, blue: 0.337, alpha: 1.0)    // #102A56
     private let bgColor = NSColor(calibratedRed: 0.969, green: 0.976, blue: 0.988, alpha: 1.0)      // #F7F9FC
+    private let textPrimary = NSColor(calibratedRed: 0.090, green: 0.125, blue: 0.200, alpha: 1.0)  // #172033
+    private let textSecondary = NSColor(calibratedRed: 0.278, green: 0.329, blue: 0.404, alpha: 1.0)// #475467
+    private let softBg = NSColor(calibratedRed: 0.949, green: 0.957, blue: 0.969, alpha: 1.0)       // #F2F4F7
+    private let borderColor = NSColor(calibratedRed: 0.816, green: 0.835, blue: 0.867, alpha: 1.0)  // #D0D5DD
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Force Light Aqua appearance so macOS Dark Mode never turns text white-on-white or table dark
+        NSApp.appearance = NSAppearance(named: .aqua)
+
         do {
             try engine.ensureKeyPair()
         } catch {
@@ -219,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     private func buildUI() {
-        let frame = NSRect(x: 0, y: 0, width: 780, height: 640)
+        let frame = NSRect(x: 0, y: 0, width: 820, height: 660)
         window = NSWindow(
             contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable],
@@ -227,15 +234,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             defer: false
         )
         window.title = "XONIT Retail POS — Lifetime License Generator"
+        window.appearance = NSAppearance(named: .aqua)
+        window.backgroundColor = bgColor
         window.center()
 
         let root = NSView(frame: frame)
         root.wantsLayer = true
         root.layer?.backgroundColor = bgColor.cgColor
+        root.appearance = NSAppearance(named: .aqua)
         window.contentView = root
 
         // Header banner
-        let header = NSView(frame: NSRect(x: 0, y: 564, width: 780, height: 76))
+        let header = NSView(frame: NSRect(x: 0, y: 584, width: 820, height: 76))
         header.wantsLayer = true
         header.layer?.backgroundColor = navyColor.cgColor
         root.addSubview(header)
@@ -244,114 +254,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         title.frame = NSRect(x: 24, y: 36, width: 520, height: 28)
         header.addSubview(title)
 
-        let subtitle = makeLabel("Offline RSA-2048 Lifetime Licensing · Private key stored securely on this Mac", size: 11.5, bold: false, color: NSColor(white: 0.82, alpha: 1))
+        let subtitle = makeLabel("Offline RSA-2048 Lifetime Licensing · Private key stored securely on this Mac", size: 11.5, bold: false, color: NSColor(white: 0.85, alpha: 1))
         subtitle.frame = NSRect(x: 24, y: 14, width: 540, height: 18)
         header.addSubview(subtitle)
 
-        let copyPubBtn = NSButton(title: "Copy Public Key", target: self, action: #selector(copyPublicKey))
-        copyPubBtn.bezelStyle = .rounded
-        copyPubBtn.frame = NSRect(x: 616, y: 22, width: 140, height: 32)
+        let copyPubBtn = makeHeaderButton("Copy Public Key", action: #selector(copyPublicKey))
+        copyPubBtn.frame = NSRect(x: 652, y: 22, width: 144, height: 32)
         header.addSubview(copyPubBtn)
 
         // Form card
-        let card = makeCard(frame: NSRect(x: 20, y: 300, width: 740, height: 244))
+        let card = makeCard(frame: NSRect(x: 20, y: 312, width: 780, height: 252))
         root.addSubview(card)
 
-        let custLbl = makeLabel("CUSTOMER / STORE NAME", size: 10.5, bold: true, color: .secondaryLabelColor)
-        custLbl.frame = NSRect(x: 20, y: 204, width: 320, height: 16)
+        let custLbl = makeLabel("CUSTOMER / STORE NAME", size: 10.5, bold: true, color: textSecondary)
+        custLbl.frame = NSRect(x: 20, y: 212, width: 320, height: 16)
         card.addSubview(custLbl)
 
-        customerField.frame = NSRect(x: 20, y: 174, width: 420, height: 26)
-        customerField.placeholderString = "e.g. City Super Mart"
+        styleTextField(customerField, placeholder: "e.g. City Super Mart", frame: NSRect(x: 20, y: 180, width: 452, height: 28))
         card.addSubview(customerField)
 
-        let edLbl = makeLabel("EDITION", size: 10.5, bold: true, color: .secondaryLabelColor)
-        edLbl.frame = NSRect(x: 460, y: 204, width: 240, height: 16)
+        let edLbl = makeLabel("EDITION", size: 10.5, bold: true, color: textSecondary)
+        edLbl.frame = NSRect(x: 492, y: 212, width: 240, height: 16)
         card.addSubview(edLbl)
 
-        editionPopup.frame = NSRect(x: 460, y: 173, width: 260, height: 28)
+        editionPopup.frame = NSRect(x: 492, y: 180, width: 268, height: 28)
+        editionPopup.appearance = NSAppearance(named: .aqua)
         editionPopup.addItems(withTitles: ["Lifetime Standard", "Lifetime Pro", "Lifetime Multi-Counter"])
         card.addSubview(editionPopup)
 
-        let devLbl = makeLabel("CUSTOMER DEVICE CODE (FROM POS ACTIVATION SCREEN)", size: 10.5, bold: true, color: .secondaryLabelColor)
-        devLbl.frame = NSRect(x: 20, y: 142, width: 480, height: 16)
+        let devLbl = makeLabel("CUSTOMER DEVICE CODE (FROM POS ACTIVATION SCREEN)", size: 10.5, bold: true, color: textSecondary)
+        devLbl.frame = NSRect(x: 20, y: 148, width: 480, height: 16)
         card.addSubview(devLbl)
 
-        deviceField.frame = NSRect(x: 20, y: 112, width: 420, height: 26)
-        deviceField.placeholderString = "XDEV-XXXX-XXXX-XXXX-XXXX"
+        styleTextField(deviceField, placeholder: "XDEV-XXXX-XXXX-XXXX-XXXX", frame: NSRect(x: 20, y: 116, width: 452, height: 28))
         deviceField.font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .medium)
         card.addSubview(deviceField)
 
-        let genBtn = NSButton(title: "Generate Lifetime License Key", target: self, action: #selector(generateKey))
-        genBtn.bezelStyle = .rounded
-        genBtn.wantsLayer = true
-        genBtn.contentTintColor = primaryColor
-        genBtn.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
-        genBtn.frame = NSRect(x: 460, y: 109, width: 260, height: 32)
+        let genBtn = makePrimaryButton("Generate Lifetime License Key", action: #selector(generateKey))
+        genBtn.frame = NSRect(x: 492, y: 114, width: 268, height: 32)
         card.addSubview(genBtn)
 
-        let outLbl = makeLabel("GENERATED ACTIVATION CODE", size: 10.5, bold: true, color: .secondaryLabelColor)
-        outLbl.frame = NSRect(x: 20, y: 84, width: 320, height: 16)
+        let outLbl = makeLabel("GENERATED ACTIVATION CODE", size: 10.5, bold: true, color: textSecondary)
+        outLbl.frame = NSRect(x: 20, y: 86, width: 320, height: 16)
         card.addSubview(outLbl)
 
-        let outScroll = NSScrollView(frame: NSRect(x: 20, y: 38, width: 510, height: 42))
+        let outScroll = NSScrollView(frame: NSRect(x: 20, y: 38, width: 536, height: 44))
         outScroll.hasVerticalScroller = true
-        outScroll.borderType = .bezelBorder
-        outputView.frame = NSRect(x: 0, y: 0, width: 510, height: 42)
+        outScroll.borderType = .lineBorder
+        outScroll.wantsLayer = true
+        outScroll.layer?.cornerRadius = 6
+        outScroll.layer?.borderWidth = 1
+        outScroll.layer?.borderColor = borderColor.cgColor
+        outScroll.backgroundColor = softBg
+        outputView.frame = NSRect(x: 0, y: 0, width: 536, height: 44)
         outputView.isEditable = false
-        outputView.font = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
+        outputView.isSelectable = true
+        outputView.backgroundColor = softBg
+        outputView.textColor = navyColor
+        outputView.insertionPointColor = primaryColor
+        outputView.textContainerInset = NSSize(width: 6, height: 6)
+        outputView.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
         outScroll.documentView = outputView
         card.addSubview(outScroll)
 
-        let copyBtn = NSButton(title: "Copy Code", target: self, action: #selector(copyCode))
-        copyBtn.bezelStyle = .rounded
-        copyBtn.frame = NSRect(x: 540, y: 46, width: 88, height: 30)
+        let copyBtn = makeSecondaryButton("Copy Code", action: #selector(copyCode))
+        copyBtn.frame = NSRect(x: 568, y: 44, width: 94, height: 32)
         card.addSubview(copyBtn)
 
-        let saveBtn = NSButton(title: "Save .lic", target: self, action: #selector(saveLicFile))
-        saveBtn.bezelStyle = .rounded
-        saveBtn.frame = NSRect(x: 632, y: 46, width: 88, height: 30)
+        let saveBtn = makeSecondaryButton("Save .lic", action: #selector(saveLicFile))
+        saveBtn.frame = NSRect(x: 670, y: 44, width: 90, height: 32)
         card.addSubview(saveBtn)
 
-        statusLabel.frame = NSRect(x: 20, y: 10, width: 700, height: 18)
+        statusLabel.frame = NSRect(x: 20, y: 10, width: 740, height: 18)
         statusLabel.font = NSFont.systemFont(ofSize: 11)
-        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.textColor = textSecondary
         statusLabel.stringValue = "Ready. Keys stored at: \(engine.storageDir.path)"
         card.addSubview(statusLabel)
 
         // History card
-        let histCard = makeCard(frame: NSRect(x: 20, y: 20, width: 740, height: 262))
+        let histCard = makeCard(frame: NSRect(x: 20, y: 20, width: 780, height: 272))
         root.addSubview(histCard)
 
-        let histTitle = makeLabel("ISSUED LICENSES HISTORY", size: 10.5, bold: true, color: .secondaryLabelColor)
-        histTitle.frame = NSRect(x: 20, y: 230, width: 190, height: 16)
+        let histTitle = makeLabel("ISSUED LICENSES HISTORY", size: 10.5, bold: true, color: textSecondary)
+        histTitle.frame = NSRect(x: 20, y: 238, width: 190, height: 16)
         histCard.addSubview(histTitle)
 
-        searchField.frame = NSRect(x: 215, y: 225, width: 195, height: 24)
-        searchField.placeholderString = "Search store or device..."
+        styleTextField(searchField, placeholder: "Search store or device...", frame: NSRect(x: 215, y: 233, width: 225, height: 26))
         searchField.delegate = self
         histCard.addSubview(searchField)
 
-        let transferBtn = NSButton(title: "Mark Transferred", target: self, action: #selector(transferSelectedHistory))
-        transferBtn.bezelStyle = .rounded
-        transferBtn.frame = NSRect(x: 422, y: 224, width: 142, height: 28)
+        let transferBtn = makeSecondaryButton("Mark Transferred", action: #selector(transferSelectedHistory))
+        transferBtn.frame = NSRect(x: 454, y: 232, width: 146, height: 28)
         histCard.addSubview(transferBtn)
 
-        let copyHistBtn = NSButton(title: "Copy Selected Key", target: self, action: #selector(copySelectedHistory))
-        copyHistBtn.bezelStyle = .rounded
-        copyHistBtn.frame = NSRect(x: 572, y: 224, width: 148, height: 28)
+        let copyHistBtn = makeSecondaryButton("Copy Selected Key", action: #selector(copySelectedHistory))
+        copyHistBtn.frame = NSRect(x: 610, y: 232, width: 150, height: 28)
         histCard.addSubview(copyHistBtn)
 
-        let scroll = NSScrollView(frame: NSRect(x: 20, y: 16, width: 700, height: 202))
+        let scroll = NSScrollView(frame: NSRect(x: 20, y: 16, width: 740, height: 206))
         scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
+        scroll.borderType = .lineBorder
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 6
+        scroll.layer?.borderWidth = 1
+        scroll.layer?.borderColor = borderColor.cgColor
+        scroll.backgroundColor = .white
 
         let cols: [(String, String, CGFloat)] = [
-            ("customer", "Customer / Store", 170),
-            ("device", "Device Code", 180),
-            ("edition", "Edition", 125),
-            ("status", "Status", 82),
-            ("date", "Issued (UTC)", 130)
+            ("customer", "Customer / Store", 180),
+            ("device", "Device Code", 190),
+            ("edition", "Edition", 132),
+            ("status", "Status", 78),
+            ("date", "Issued (UTC)", 148)
         ]
         for (id, heading, width) in cols {
             let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
@@ -359,12 +373,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
             col.width = width
             tableView.addTableColumn(col)
         }
+        tableView.appearance = NSAppearance(named: .aqua)
+        tableView.backgroundColor = .white
+        tableView.gridColor = NSColor(calibratedRed: 0.90, green: 0.91, blue: 0.93, alpha: 1.0)
+        tableView.gridStyleMask = .solidHorizontalGridLineMask
         tableView.dataSource = self
         tableView.delegate = self
         tableView.usesAlternatingRowBackgroundColors = true
-        tableView.rowHeight = 24
+        tableView.rowHeight = 26
         scroll.documentView = tableView
         histCard.addSubview(scroll)
+    }
+
+    private func styleTextField(_ field: NSTextField, placeholder: String, frame: NSRect) {
+        field.frame = frame
+        field.placeholderString = placeholder
+        field.appearance = NSAppearance(named: .aqua)
+        field.backgroundColor = .white
+        field.textColor = textPrimary
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.drawsBackground = true
+    }
+
+    private func makePrimaryButton(_ title: String, action: Selector) -> NSButton {
+        let btn = NSButton(title: title, target: self, action: action)
+        btn.isBordered = false
+        btn.wantsLayer = true
+        btn.layer?.backgroundColor = primaryColor.cgColor
+        btn.layer?.cornerRadius = 6
+        btn.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [
+                .foregroundColor: NSColor.white,
+                .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+            ]
+        )
+        return btn
+    }
+
+    private func makeSecondaryButton(_ title: String, action: Selector) -> NSButton {
+        let btn = NSButton(title: title, target: self, action: action)
+        btn.isBordered = false
+        btn.wantsLayer = true
+        btn.layer?.backgroundColor = NSColor.white.cgColor
+        btn.layer?.cornerRadius = 6
+        btn.layer?.borderWidth = 1
+        btn.layer?.borderColor = borderColor.cgColor
+        btn.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [
+                .foregroundColor: textPrimary,
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium)
+            ]
+        )
+        return btn
+    }
+
+    private func makeHeaderButton(_ title: String, action: Selector) -> NSButton {
+        let btn = NSButton(title: title, target: self, action: action)
+        btn.isBordered = false
+        btn.wantsLayer = true
+        btn.layer?.backgroundColor = NSColor(white: 1.0, alpha: 0.14).cgColor
+        btn.layer?.cornerRadius = 6
+        btn.layer?.borderWidth = 1
+        btn.layer?.borderColor = NSColor(white: 1.0, alpha: 0.35).cgColor
+        btn.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [
+                .foregroundColor: NSColor.white,
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium)
+            ]
+        )
+        return btn
     }
 
     @objc private func generateKey() {
@@ -488,6 +569,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSource,
         lbl.font = tableColumn?.identifier.rawValue == "device"
             ? NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
             : NSFont.systemFont(ofSize: 11.5)
+        if tableColumn?.identifier.rawValue == "status" {
+            lbl.textColor = text == "Transferred"
+                ? NSColor(calibratedRed: 0.710, green: 0.278, blue: 0.031, alpha: 1.0) // #B54708
+                : NSColor(calibratedRed: 0.024, green: 0.463, blue: 0.278, alpha: 1.0) // #067647
+            lbl.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        } else {
+            lbl.textColor = textPrimary
+        }
         lbl.lineBreakMode = .byTruncatingTail
         return lbl
     }
