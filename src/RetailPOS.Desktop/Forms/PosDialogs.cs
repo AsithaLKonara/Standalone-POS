@@ -726,3 +726,109 @@ public sealed class ManagerApprovalDialog : Form
         finally { approveBtn.IsLoading = false; }
     }
 }
+
+/// <summary>
+/// Touch-friendly Recent Bills / Reprint Picker dialog (avoids manually typing receipt numbers).
+/// </summary>
+public sealed class RecentBillsDialog : Form
+{
+    private readonly AppServices _services;
+    private readonly TouchTextBox _searchBox;
+    private readonly DataGridView _grid;
+    private List<Sale> _allSales = new();
+    private List<Sale> _filtered = new();
+
+    public Sale? SelectedSale { get; private set; }
+
+    public RecentBillsDialog(AppServices services, string title = "Recent Bills — Select to Reprint")
+    {
+        _services = services;
+        Text = title;
+        ClientSize = new Size(760, 540);
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        BackColor = XonitTheme.Background;
+        Font = XonitTheme.BodyFont;
+
+        _searchBox = new TouchTextBox("Filter by receipt number or date (YYYY-MM-DD)...", showKeyboardButton: true)
+        {
+            Location = new Point(16, 16),
+            Width = 594
+        };
+        _searchBox.InnerBox.TextChanged += (_, _) => ApplyFilter();
+
+        var refreshBtn = TouchButton.Primary("Refresh", TouchMetrics.InputHeight);
+        refreshBtn.Location = new Point(620, 16);
+        refreshBtn.Width = 124;
+        refreshBtn.Click += async (_, _) => await LoadSalesAsync();
+
+        var gridCard = XonitTheme.CreateCard(new Padding(1));
+        gridCard.Location = new Point(16, 78);
+        gridCard.Size = new Size(728, 376);
+        _grid = XonitTheme.CreateStyledGrid();
+        _grid.Columns.Add("Receipt", "RECEIPT NUMBER");
+        _grid.Columns.Add("DateTime", "DATE / TIME");
+        _grid.Columns.Add("Total", "TOTAL");
+        _grid.Columns.Add("Status", "STATUS");
+        _grid.CellDoubleClick += (_, _) => ConfirmSelection();
+        gridCard.Controls.Add(_grid);
+
+        var selectBtn = TouchButton.Success("Select Bill", TouchMetrics.DialogButtonHeight);
+        selectBtn.Location = new Point(448, 468);
+        selectBtn.Width = 176;
+        selectBtn.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+        selectBtn.Click += (_, _) => ConfirmSelection();
+
+        var cancelBtn = TouchButton.Secondary("Cancel", TouchMetrics.DialogButtonHeight);
+        cancelBtn.Location = new Point(634, 468);
+        cancelBtn.Width = 110;
+        cancelBtn.DialogResult = DialogResult.Cancel;
+
+        Controls.AddRange(new Control[] { _searchBox, refreshBtn, gridCard, selectBtn, cancelBtn });
+        CancelButton = cancelBtn;
+        Load += async (_, _) => await LoadSalesAsync();
+    }
+
+    private async Task LoadSalesAsync()
+    {
+        var from = DateTime.Today.AddDays(-30).ToString("yyyy-MM-dd");
+        var to = DateTime.Today.ToString("yyyy-MM-dd");
+        _allSales = (await _services.Sales.GetByDateRangeAsync(from, to, limit: 150)).ToList();
+        ApplyFilter();
+    }
+
+    private void ApplyFilter()
+    {
+        var q = _searchBox.Text.Trim();
+        _filtered = string.IsNullOrEmpty(q)
+            ? _allSales
+            : _allSales.Where(s =>
+                s.ReceiptNumber.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || s.SaleDateLocal.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        _grid.SuspendLayout();
+        _grid.Rows.Clear();
+        foreach (var s in _filtered)
+        {
+            _grid.Rows.Add(
+                s.ReceiptNumber,
+                s.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+                Money.Format(s.TotalMinor),
+                s.Status.ToString());
+        }
+        _grid.ResumeLayout();
+        if (_grid.Rows.Count > 0) _grid.Rows[0].Selected = true;
+    }
+
+    private void ConfirmSelection()
+    {
+        if (_grid.SelectedRows.Count == 0) return;
+        var idx = _grid.SelectedRows[0].Index;
+        if (idx < 0 || idx >= _filtered.Count) return;
+        SelectedSale = _filtered[idx];
+        DialogResult = DialogResult.OK;
+        Close();
+    }
+}

@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.Drawing.Printing;
+using System.IO.Ports;
 using RetailPOS.Application.Services;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
@@ -6,6 +8,7 @@ using RetailPOS.Core.Enums;
 using RetailPOS.Desktop.Components;
 using RetailPOS.Desktop.Forms;
 using RetailPOS.Desktop.Hardware;
+using RetailPOS.Infrastructure.Hardware;
 using RetailPOS.Infrastructure.Security;
 
 namespace RetailPOS.Desktop.Controls;
@@ -33,8 +36,10 @@ public sealed class SettingsView : UserControl
 
     // System, Hardware & Licensing controls
     private readonly ComboBox _paperWidthCombo;
-    private readonly TextBox _printerBox;
-    private readonly TextBox _scalePortBox;
+    private readonly ComboBox _printerCombo;
+    private readonly ComboBox _scalePortCombo;
+    private readonly ComboBox _drawerTargetCombo;
+    private readonly CheckBox _autoOpenDisplayCheck;
     private readonly TextBox _backupDirBox;
     private readonly TextBox _dailyBackupPathBox;
     private readonly CheckBox _autoDailyBackupCheck;
@@ -166,17 +171,39 @@ public sealed class SettingsView : UserControl
         var systemTab = new TabPage("Hardware, License & Backups") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
         var topCard = XonitTheme.CreateCard(new Padding(20));
         topCard.Location = new Point(12, 12);
-        topCard.Size = new Size(960, 354);
+        topCard.Size = new Size(960, 440);
 
-        _paperWidthCombo = new ComboBox { Location = new Point(165, 26), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
+        _paperWidthCombo = new ComboBox { Location = new Point(165, 24), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
         _paperWidthCombo.Items.AddRange(new object[] { "80mm", "58mm" });
         _paperWidthCombo.SelectedIndex = 0;
-        _printerBox = new TextBox { Location = new Point(165, 66), Width = 286, PlaceholderText = @"e.g. win:XP-80C  or  \\.\USB001" };
-        _scalePortBox = new TextBox { Location = new Point(165, 106), Width = 140, Text = "COM3" };
-        _backupDirBox = new TextBox { Location = new Point(165, 146), Width = 286 };
+
+        var refreshHwBtn = XonitTheme.CreateSecondaryButton("Refresh Devices", 28);
+        refreshHwBtn.Location = new Point(316, 22);
+        refreshHwBtn.Width = 135;
+        refreshHwBtn.Click += (_, _) => PopulateHardwarePickers();
+
+        _printerCombo = new ComboBox { Location = new Point(165, 62), Width = 385, DropDownStyle = ComboBoxStyle.DropDown };
+        _scalePortCombo = new ComboBox { Location = new Point(165, 100), Width = 160, DropDownStyle = ComboBoxStyle.DropDown };
+
+        _drawerTargetCombo = new ComboBox { Location = new Point(165, 138), Width = 286, DropDownStyle = ComboBoxStyle.DropDown };
+        var testDrawerBtn = XonitTheme.CreateSecondaryButton("Test Drawer", 28);
+        testDrawerBtn.Location = new Point(460, 136);
+        testDrawerBtn.Width = 90;
+        testDrawerBtn.Click += async (_, _) => await TestCashDrawerAsync();
+
+        _autoOpenDisplayCheck = new CheckBox
+        {
+            Text = "Auto-open Customer Display window when POS opens",
+            Location = new Point(165, 174),
+            AutoSize = true,
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = XonitTheme.DarkNavy
+        };
+
+        _backupDirBox = new TextBox { Location = new Point(165, 208), Width = 286 };
 
         var browseBtn = XonitTheme.CreateSecondaryButton("Browse...", 28);
-        browseBtn.Location = new Point(460, 144);
+        browseBtn.Location = new Point(460, 206);
         browseBtn.Width = 90;
         browseBtn.Click += (_, _) =>
         {
@@ -187,7 +214,7 @@ public sealed class SettingsView : UserControl
         _autoDailyBackupCheck = new CheckBox
         {
             Text = "Auto-Backup Daily (runs on startup + every day automatically, keeps 30 days)",
-            Location = new Point(20, 186),
+            Location = new Point(20, 248),
             AutoSize = true,
             Checked = true,
             Font = XonitTheme.BodyBoldFont,
@@ -196,7 +223,7 @@ public sealed class SettingsView : UserControl
 
         _dailyBackupPathBox = new TextBox
         {
-            Location = new Point(165, 218),
+            Location = new Point(165, 282),
             Width = 576,
             ReadOnly = true,
             BackColor = XonitTheme.SurfaceMuted,
@@ -205,12 +232,12 @@ public sealed class SettingsView : UserControl
         };
 
         var openDailyDirBtn = XonitTheme.CreateSecondaryButton("Open Folder", 30);
-        openDailyDirBtn.Location = new Point(750, 215);
+        openDailyDirBtn.Location = new Point(750, 279);
         openDailyDirBtn.Width = 104;
         openDailyDirBtn.Click += (_, _) => OpenBackupFolder(_services.Paths.DailyBackupsDirectory);
 
         var runDailyNowBtn = XonitTheme.CreateSecondaryButton("Run Daily", 30);
-        runDailyNowBtn.Location = new Point(862, 215);
+        runDailyNowBtn.Location = new Point(862, 279);
         runDailyNowBtn.Width = 82;
         runDailyNowBtn.Click += async (_, _) =>
         {
@@ -229,24 +256,24 @@ public sealed class SettingsView : UserControl
         _lastBackupInfoLabel = new Label
         {
             Text = "Last backup: checking...",
-            Location = new Point(20, 254),
+            Location = new Point(20, 320),
             Size = new Size(920, 22),
             ForeColor = XonitTheme.SuccessText,
             Font = XonitTheme.SmallBoldFont
         };
 
         var saveHwBtn = XonitTheme.CreatePrimaryButton("Save Settings", 44);
-        saveHwBtn.Location = new Point(20, 286);
+        saveHwBtn.Location = new Point(20, 358);
         saveHwBtn.Width = 148;
         saveHwBtn.Click += async (_, _) => await SaveSettingsAsync();
 
         var backupBtn = XonitTheme.CreateSecondaryButton("Manual Backup Now", 44);
-        backupBtn.Location = new Point(178, 286);
+        backupBtn.Location = new Point(178, 358);
         backupBtn.Width = 166;
         backupBtn.Click += async (_, _) => await CreateBackupAsync();
 
         var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 44);
-        restoreBtn.Location = new Point(354, 286);
+        restoreBtn.Location = new Point(354, 358);
         restoreBtn.Width = 148;
         restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
 
@@ -281,18 +308,31 @@ public sealed class SettingsView : UserControl
             Size = new Size(360, 34)
         };
 
+        var hwHint = new Label
+        {
+            Text = "Tip: Select 'win:<Printer>' for logo & Sinhala/Tamil receipts.\nDrawer Target uses a raw port (e.g. COM3 or \\\\.\\USB001). Blank = share printer target.",
+            Location = new Point(580, 214),
+            Size = new Size(364, 52),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
+
+        PopulateHardwarePickers();
+
         topCard.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 30), _paperWidthCombo,
-            XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 70), _printerBox,
-            XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 110), _scalePortBox,
-            XonitTheme.CreateFieldLabel("MIRROR / MANUAL DIR", 20, 150), _backupDirBox, browseBtn,
+            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 28), _paperWidthCombo, refreshHwBtn,
+            XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 66), _printerCombo,
+            XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 104), _scalePortCombo,
+            XonitTheme.CreateFieldLabel("DRAWER TARGET", 20, 142), _drawerTargetCombo, testDrawerBtn,
+            _autoOpenDisplayCheck,
+            XonitTheme.CreateFieldLabel("MIRROR / MANUAL DIR", 20, 212), _backupDirBox, browseBtn,
             _autoDailyBackupCheck,
-            XonitTheme.CreateFieldLabel("DAILY BACKUP FOLDER", 20, 222), _dailyBackupPathBox, openDailyDirBtn, runDailyNowBtn,
+            XonitTheme.CreateFieldLabel("DAILY BACKUP FOLDER", 20, 286), _dailyBackupPathBox, openDailyDirBtn, runDailyNowBtn,
             _lastBackupInfoLabel,
             saveHwBtn, backupBtn, restoreBtn,
             XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 580, 22), _installIdLabel,
-            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, _licenseStatusLabel
+            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, _licenseStatusLabel, hwHint
         });
         systemTab.Controls.Add(topCard);
 
@@ -362,14 +402,78 @@ public sealed class SettingsView : UserControl
         RefreshLogoPreview();
 
         _paperWidthCombo.SelectedItem = profile.PaperWidth == PaperWidth.Mm58 ? "58mm" : "80mm";
-        _printerBox.Text = await _services.Settings.GetValueAsync("printer.target") ?? string.Empty;
-        _scalePortBox.Text = await _services.Settings.GetValueAsync("scale.port") ?? "COM3";
+        _printerCombo.Text = await _services.Settings.GetValueAsync("printer.target") ?? string.Empty;
+        _scalePortCombo.Text = await _services.Settings.GetValueAsync("scale.port") ?? "COM3";
+        _drawerTargetCombo.Text = await _services.Settings.GetValueAsync("drawer.target") ?? string.Empty;
+        _autoOpenDisplayCheck.Checked = string.Equals(await _services.Settings.GetValueAsync("display.auto_open"), "true", StringComparison.OrdinalIgnoreCase);
         _backupDirBox.Text = await _services.Settings.GetValueAsync("backup.directory") ?? _services.Paths.ManualBackupsDirectory;
         _autoDailyBackupCheck.Checked = await _services.IsAutoDailyBackupEnabledAsync();
         _dailyBackupPathBox.Text = _services.Paths.DailyBackupsDirectory;
         _installIdLabel.Text = await _services.GetOrCreateInstallationIdAsync();
         await RefreshLicenseStatusAsync();
         await RefreshBackupHistoryAsync();
+    }
+
+    private void PopulateHardwarePickers()
+    {
+        var curPrinter = _printerCombo.Text;
+        var curScale = _scalePortCombo.Text;
+        var curDrawer = _drawerTargetCombo.Text;
+
+        _printerCombo.Items.Clear();
+        try
+        {
+            foreach (string name in PrinterSettings.InstalledPrinters)
+                _printerCombo.Items.Add($"win:{name}");
+        }
+        catch { }
+        _printerCombo.Items.Add(@"\\.\USB001");
+        _printerCombo.Text = curPrinter;
+
+        string[] ports;
+        try { ports = SerialPort.GetPortNames().OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray(); }
+        catch { ports = Array.Empty<string>(); }
+
+        _scalePortCombo.Items.Clear();
+        foreach (var p in ports) _scalePortCombo.Items.Add(p);
+        if (_scalePortCombo.Items.Count == 0) _scalePortCombo.Items.AddRange(new object[] { "COM1", "COM2", "COM3", "COM4" });
+        _scalePortCombo.Text = curScale;
+
+        _drawerTargetCombo.Items.Clear();
+        _drawerTargetCombo.Items.Add(string.Empty);
+        foreach (var p in ports) _drawerTargetCombo.Items.Add(p);
+        _drawerTargetCombo.Items.Add(@"\\.\USB001");
+        _drawerTargetCombo.Text = curDrawer;
+    }
+
+    private async Task TestCashDrawerAsync()
+    {
+        var target = _drawerTargetCombo.Text.Trim();
+        if (string.IsNullOrWhiteSpace(target))
+            target = _printerCombo.Text.Trim();
+
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            MessageBox.Show("Select or enter a Cash Drawer Target (or Printer Target) first.", "Test Drawer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (target.StartsWith("win:", StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(
+                "Cash drawer kick sends raw ESC/POS bytes (1B 70 00 19 FA).\n\nFor 'win:' GDI printers, specify a raw port in Drawer Target (e.g. COM3 or \\\\.\\USB001), or enable 'Open drawer on print' in your Windows printer driver preferences.",
+                "Drawer Target Notice", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            await new EscPosCashDrawer(target).OpenDrawerAsync();
+            MessageBox.Show($"Kick pulse sent to '{target}'.", "Test Drawer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Drawer test failed: {ex.Message}", "Test Drawer Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void RefreshLogoPreview()
@@ -474,8 +578,10 @@ public sealed class SettingsView : UserControl
         await _services.Settings.SetValueAsync("store.footer_message", _footerMsgBox.Text.Trim());
         await _services.Settings.SetValueAsync("store.return_policy", _returnPolicyBox.Text.Trim());
         await _services.Settings.SetValueAsync("printer.width", _paperWidthCombo.SelectedItem?.ToString() ?? "80mm");
-        await _services.Settings.SetValueAsync("printer.target", _printerBox.Text.Trim());
-        await _services.Settings.SetValueAsync("scale.port", _scalePortBox.Text.Trim());
+        await _services.Settings.SetValueAsync("printer.target", _printerCombo.Text.Trim());
+        await _services.Settings.SetValueAsync("scale.port", _scalePortCombo.Text.Trim());
+        await _services.Settings.SetValueAsync("drawer.target", _drawerTargetCombo.Text.Trim());
+        await _services.Settings.SetValueAsync("display.auto_open", _autoOpenDisplayCheck.Checked ? "true" : "false");
         await _services.Settings.SetValueAsync("backup.directory", _backupDirBox.Text.Trim());
         await _services.Settings.SetValueAsync("backup.auto_daily_enabled", _autoDailyBackupCheck.Checked ? "true" : "false");
         await _services.RefreshCheckoutServiceAsync();

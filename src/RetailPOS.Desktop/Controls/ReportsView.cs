@@ -36,38 +36,62 @@ public sealed class ReportsView : UserControl
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // Date filter & touch export bar
-        var filterBar = XonitTheme.CreateCard(new Padding(10));
+        // Date filter & touch export bar (wrapping flow so zero clipping on 1366x768)
+        var filterBar = XonitTheme.CreateCard(new Padding(10, 8, 10, 8));
         filterBar.Dock = DockStyle.Top;
-        filterBar.Height = 64;
-        _fromPicker = new DateTimePicker { Location = new Point(58, 18), Width = 140, Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(-30) };
-        _toPicker = new DateTimePicker { Location = new Point(236, 18), Width = 140, Format = DateTimePickerFormat.Short, Value = DateTime.Today };
+        filterBar.AutoSize = true;
+        filterBar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+        var filterFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = XonitTheme.Surface,
+            Margin = Padding.Empty
+        };
+
+        var fromLbl = new Label { Text = "FROM", AutoSize = true, ForeColor = XonitTheme.TextSecondary, Font = XonitTheme.SmallBoldFont, Margin = new Padding(4, 13, 4, 4) };
+        _fromPicker = new DateTimePicker { Width = 128, Format = DateTimePickerFormat.Short, Value = DateTime.Today.AddDays(-30), Margin = new Padding(0, 8, 10, 4) };
+        var toLbl = new Label { Text = "TO", AutoSize = true, ForeColor = XonitTheme.TextSecondary, Font = XonitTheme.SmallBoldFont, Margin = new Padding(0, 13, 4, 4) };
+        _toPicker = new DateTimePicker { Width = 128, Format = DateTimePickerFormat.Short, Value = DateTime.Today, Margin = new Padding(0, 8, 12, 4) };
+
         var applyBtn = XonitTheme.CreatePrimaryButton("Run Reports", 42);
-        applyBtn.Location = new Point(390, 11);
-        applyBtn.Width = 128;
+        applyBtn.Width = 120;
+        applyBtn.Margin = new Padding(0, 0, 8, 4);
         applyBtn.Click += async (_, _) => await LoadReportsAsync();
 
         var exportBtn = XonitTheme.CreateSecondaryButton("CSV Export", 42);
-        exportBtn.Location = new Point(526, 11);
-        exportBtn.Width = 118;
+        exportBtn.Width = 110;
+        exportBtn.Margin = new Padding(0, 0, 8, 4);
         exportBtn.Click += (_, _) => ExportActiveTabToCsv();
 
         var htmlBtn = XonitTheme.CreateSecondaryButton("HTML / Print", 42);
-        htmlBtn.Location = new Point(652, 11);
-        htmlBtn.Width = 124;
+        htmlBtn.Width = 116;
+        htmlBtn.Margin = new Padding(0, 0, 8, 4);
         htmlBtn.Click += async (_, _) => await ExportActiveTabToHtmlAsync();
 
         var xReportBtn = XonitTheme.CreateSecondaryButton("X-Report", 42);
-        xReportBtn.Location = new Point(784, 11);
-        xReportBtn.Width = 104;
+        xReportBtn.Width = 96;
+        xReportBtn.Margin = new Padding(0, 0, 8, 4);
         xReportBtn.Click += async (_, _) => await ShowXReportAsync();
 
-        filterBar.Controls.AddRange(new Control[]
+        var zReportBtn = XonitTheme.CreateSecondaryButton("Z-Report", 42);
+        zReportBtn.Width = 96;
+        zReportBtn.Margin = new Padding(0, 0, 8, 4);
+        zReportBtn.Click += async (_, _) => await RunZReportAsync();
+
+        var ramisBtn = XonitTheme.CreateSecondaryButton("RAMIS JSON", 42);
+        ramisBtn.Width = 112;
+        ramisBtn.Margin = new Padding(0, 0, 0, 4);
+        ramisBtn.Click += async (_, _) => await ExportRamisJsonAsync();
+
+        filterFlow.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("FROM", 14, 22), _fromPicker,
-            XonitTheme.CreateFieldLabel("TO", 208, 22), _toPicker,
-            applyBtn, exportBtn, htmlBtn, xReportBtn
+            fromLbl, _fromPicker, toLbl, _toPicker,
+            applyBtn, exportBtn, htmlBtn, xReportBtn, zReportBtn, ramisBtn
         });
+        filterBar.Controls.Add(filterFlow);
 
         // 7 KPI cards (Low Stock & Expiry Alerts jump straight to filtered Inventory view)
         var kpiPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 96, BackColor = XonitTheme.Background, Padding = new Padding(0, 8, 0, 4), WrapContents = true };
@@ -207,6 +231,84 @@ public sealed class ReportsView : UserControl
             "X-Report (Mid-Day Summary)",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
+    }
+
+    private async Task RunZReportAsync()
+    {
+        var todayStr = DateTime.Today.ToString("yyyy-MM-dd");
+        var session = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
+        var expectedMinor = session is not null
+            ? await _services.CashSessionService.GetExpectedCashAsync(session.CashSessionId)
+            : (await _services.ZReports.BuildXReportAsync(todayStr)).NetSalesMinor;
+
+        using var pad = new RetailPOS.Desktop.Components.TouchNumericDialog("Blind Cash Count — Actual Drawer Cash (Rs.)", "0.00", allowDecimal: true);
+        if (pad.ShowDialog(this) != DialogResult.OK) return;
+        decimal.TryParse(pad.ValueText, out var actual);
+        var actualMinor = Money.ToMinorUnits(Math.Max(0m, actual));
+
+        var z = await _services.ZReports.CloseAndSaveZReportAsync(
+            todayStr,
+            _services.ActiveTerminalId,
+            session?.CashSessionId,
+            userId: 1,
+            actualCashMinor: actualMinor,
+            expectedCashMinor: expectedMinor);
+
+        MessageBox.Show(
+            $"Z-REPORT CLOSED & ARCHIVED ({z.ZReportNumber})\nDate: {z.BusinessDate}\n\n" +
+            $"Gross Sales: {Money.Format(z.GrossSalesMinor)}\n" +
+            $"Discounts: {Money.Format(z.DiscountsMinor)}\n" +
+            $"Returns: {Money.Format(z.ReturnsMinor)}\n" +
+            $"Net Sales: {Money.Format(z.NetSalesMinor)}\n" +
+            $"VAT Total: {Money.Format(z.VatTotalMinor)}\n" +
+            $"Voids: {z.VoidCount} ({Money.Format(z.VoidTotalMinor)})\n" +
+            $"Expected Cash: {Money.Format(z.ExpectedCashMinor)}\n" +
+            $"Actual Cash: {Money.Format(z.ActualCashMinor)}\n" +
+            $"Variance: {Money.Format(z.VarianceMinor)}\n\n" +
+            $"Committed to tamper-evident Electronic Journal.",
+            "Z-Report Saved",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
+    }
+
+    private async Task ExportRamisJsonAsync()
+    {
+        using var sfd = new SaveFileDialog
+        {
+            Filter = "IRD RAMIS JSON (*.json)|*.json",
+            FileName = $"XONIT_RAMIS_{_fromPicker.Value:yyyyMMdd}_{_toPicker.Value:yyyyMMdd}.json"
+        };
+        if (sfd.ShowDialog(this) != DialogResult.OK) return;
+
+        var profile = await _services.GetStoreProfileAsync();
+        var fromStr = _fromPicker.Value.Date.ToString("yyyy-MM-dd");
+        var toStr = _toPicker.Value.Date.ToString("yyyy-MM-dd");
+        var sales = await _services.Sales.GetByDateRangeAsync(fromStr, toStr, limit: 1000);
+        var lastEj = (await _services.ElectronicJournal.GetRecentAsync(1)).FirstOrDefault()?.EntryHash ?? "GENESIS";
+
+        var payloads = sales
+            .Where(s => s.Status != Core.Enums.SaleStatus.Voided)
+            .Select(s =>
+            {
+                var vat = TaxCalculator.Calculate(s.TotalMinor, TaxCalculator.StandardVatBasisPoints, isTaxInclusive: true);
+                return new FiscalInvoicePayload(
+                    profile.StoreName,
+                    profile.Tin ?? string.Empty,
+                    null,
+                    null,
+                    s.ReceiptNumber,
+                    s.ReceiptNumber,
+                    s.SaleDateLocal,
+                    vat.NetExclVatMinor,
+                    vat.VatMinor,
+                    vat.GrossInclVatMinor,
+                    "LKR",
+                    lastEj);
+            }).ToList();
+
+        var json = new RamisComplianceExporter().ExportJsonBundle(payloads, DateTime.UtcNow);
+        await File.WriteAllTextAsync(sfd.FileName, json);
+        MessageBox.Show($"Exported {payloads.Count} invoice(s) in IRD-RAMIS-1.0 JSON format to:\n{sfd.FileName}", "RAMIS Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private async Task LoadReportsAsync()

@@ -1,10 +1,13 @@
+using System.Diagnostics;
 using System.Drawing;
 using RetailPOS.Application.Services;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
+using RetailPOS.Core.Interfaces;
 using RetailPOS.Core.ValueObjects;
 using RetailPOS.Desktop.Components;
+using RetailPOS.Infrastructure.Hardware;
 
 namespace RetailPOS.Desktop.Controls;
 
@@ -31,6 +34,8 @@ public sealed class ProductsView : UserControl
     private int _totalPages = 1;
     private bool _initializing = true;
     private const int PageSize = 50;
+    private sealed record LastSavedProductTemplate(string ProductName, long CostPriceMinor, long SellingPriceMinor, long ReorderLevelMilli, long CategoryId, long UnitId);
+    private LastSavedProductTemplate? _lastSavedProduct;
 
     public ProductsView(AppServices services, Action? onAlertsChanged = null, long? currentUserId = null)
     {
@@ -166,9 +171,23 @@ public sealed class ProductsView : UserControl
             await LoadProductsAsync();
         };
 
+        var searchKbBtn = XonitTheme.CreateSecondaryButton("⌨", 30);
+        searchKbBtn.Width = 38;
+        searchKbBtn.Margin = new Padding(0, 4, 8, 6);
+        searchKbBtn.Click += (_, _) =>
+        {
+            using var kb = new TouchKeyboardDialog("Search Product / SKU / Barcode", _searchBox.Text);
+            if (kb.ShowDialog(this) == DialogResult.OK)
+            {
+                _searchBox.Text = kb.ValueText;
+                _currentPage = 1;
+                _ = LoadProductsAsync();
+            }
+        };
+
         filterFlow.Controls.AddRange(new Control[]
         {
-            _searchBox, _categoryFilterCombo, _stockFilterCombo, _includeInactiveCheck, searchBtn, clearBtn
+            _searchBox, searchKbBtn, _categoryFilterCombo, _stockFilterCombo, _includeInactiveCheck, searchBtn, clearBtn
         });
 
         var actionFlow = new FlowLayoutPanel
@@ -201,17 +220,32 @@ public sealed class ProductsView : UserControl
         catBtn.Margin = new Padding(0, 0, 8, 2);
         catBtn.Click += async (_, _) => await OpenCategoriesDialogAsync();
 
+        var unitsBtn = XonitTheme.CreateSecondaryButton("Units & Bundles", 44);
+        unitsBtn.Width = 132;
+        unitsBtn.Margin = new Padding(0, 0, 8, 2);
+        unitsBtn.Click += async (_, _) => { var p = GetSelected(); if (p is not null) await OpenUnitsAndBundlesDialogAsync(p); else MessageBox.Show("Select a product first.", "Units & Bundles", MessageBoxButtons.OK, MessageBoxIcon.Information); };
+
+        var printLabelBtn = XonitTheme.CreateSecondaryButton("Print Label", 44);
+        printLabelBtn.Width = 108;
+        printLabelBtn.Margin = new Padding(0, 0, 8, 2);
+        printLabelBtn.Click += (_, _) => { var p = GetSelected(); if (p is not null) OpenPrintLabelDialog(p); else MessageBox.Show("Select a product first.", "Print Label", MessageBoxButtons.OK, MessageBoxIcon.Information); };
+
+        var sampleCsvBtn = XonitTheme.CreateSecondaryButton("Sample CSV", 44);
+        sampleCsvBtn.Width = 112;
+        sampleCsvBtn.Margin = new Padding(0, 0, 8, 2);
+        sampleCsvBtn.Click += (_, _) => DownloadSampleCsvTemplate();
+
         var csvImportBtn = XonitTheme.CreateSecondaryButton("CSV Import", 44);
-        csvImportBtn.Width = 114;
+        csvImportBtn.Width = 110;
         csvImportBtn.Margin = new Padding(0, 0, 8, 2);
         csvImportBtn.Click += async (_, _) => await OpenCsvImportPreviewAsync();
 
         var deleteBtn = XonitTheme.CreateDangerButton("Deactivate", 44);
-        deleteBtn.Width = 112;
+        deleteBtn.Width = 108;
         deleteBtn.Margin = new Padding(0, 0, 8, 2);
         deleteBtn.Click += async (_, _) => await DeactivateSelectedAsync();
 
-        actionFlow.Controls.AddRange(new Control[] { addBtn, editBtn, barcodeBtn, catBtn, csvImportBtn, deleteBtn });
+        actionFlow.Controls.AddRange(new Control[] { addBtn, editBtn, barcodeBtn, unitsBtn, printLabelBtn, catBtn, sampleCsvBtn, csvImportBtn, deleteBtn });
 
         toolbar.Controls.Add(actionFlow);
         toolbar.Controls.Add(filterFlow);
@@ -420,7 +454,7 @@ public sealed class ProductsView : UserControl
         var units = await _services.ProductService.GetUnitsAsync();
         if (categories.Count == 0 || units.Count == 0) return;
 
-        using var dlg = XonitTheme.CreateModalDialog(existing is null ? "New Product — Rapid Scan & Auto-Fill" : $"Edit Product — {existing.Sku}", 560, 540);
+        using var dlg = XonitTheme.CreateModalDialog(existing is null ? "New Product — Rapid Scan & Auto-Fill" : $"Edit Product — {existing.Sku}", 568, 586);
         var barcodeBox = new TextBox { Location = new Point(155, 22), Width = 230, Text = existing?.PrimaryBarcode ?? "", PlaceholderText = "Scan EAN-13 / UPC-A / EAN-8 + Enter" };
         var lookupBtn = XonitTheme.CreateSecondaryButton("Smart Lookup", 30);
         lookupBtn.Location = new Point(392, 19);
@@ -726,6 +760,14 @@ public sealed class ProductsView : UserControl
                     }, _currentUserId);
                 }
 
+                _lastSavedProduct = new LastSavedProductTemplate(
+                    nameBox.Text.Trim(),
+                    Money.ToMinorUnits(cost),
+                    Money.ToMinorUnits(price),
+                    Quantity.ToMilliUnits(Math.Max(0m, reorder)),
+                    (long)catCombo.SelectedValue!,
+                    (long)unitCombo.SelectedValue!);
+
                 savedAny = true;
                 if (scanNext && existing is null)
                 {
@@ -813,8 +855,46 @@ public sealed class ProductsView : UserControl
             }
         };
 
+        var cloneBtn = XonitTheme.CreateSecondaryButton("Clone Last", 36);
+        cloneBtn.Location = new Point(155, 444);
+        cloneBtn.Width = 186;
+        cloneBtn.Enabled = existing is null && _lastSavedProduct is not null;
+        cloneBtn.Click += (_, _) =>
+        {
+            if (_lastSavedProduct is null) return;
+            nameBox.Text = _lastSavedProduct.ProductName;
+            costBox.Text = Money.FromMinorUnits(_lastSavedProduct.CostPriceMinor).ToString("0.00");
+            priceBox.Text = Money.FromMinorUnits(_lastSavedProduct.SellingPriceMinor).ToString("0.00");
+            reorderBox.Text = Quantity.FromMilliUnits(_lastSavedProduct.ReorderLevelMilli).ToString("0.###");
+            catCombo.SelectedValue = _lastSavedProduct.CategoryId;
+            unitCombo.SelectedValue = _lastSavedProduct.UnitId;
+            lookupStatusLabel.ForeColor = XonitTheme.Primary;
+            lookupStatusLabel.Text = "Cloned last product fields — adjust barcode, variant name, or price.";
+            barcodeBox.Focus();
+            barcodeBox.SelectAll();
+        };
+
+        var searchWebBtn = XonitTheme.CreateSecondaryButton("Search Web", 36);
+        searchWebBtn.Location = new Point(350, 444);
+        searchWebBtn.Width = 186;
+        searchWebBtn.Click += (_, _) =>
+        {
+            var q = !string.IsNullOrWhiteSpace(barcodeBox.Text) ? barcodeBox.Text.Trim() : nameBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(q))
+            {
+                MessageBox.Show("Enter or scan a barcode (or product name) first.", "Search Web", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            try
+            {
+                var url = $"https://www.google.com/search?q={Uri.EscapeDataString(q)}";
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show($"Could not open browser: {ex.Message}", "Search Web", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+
         var saveNextBtn = XonitTheme.CreatePrimaryButton("Save & Scan Next  (Enter)", 44);
-        saveNextBtn.Location = new Point(155, 450);
+        saveNextBtn.Location = new Point(155, 492);
         saveNextBtn.Width = 228;
         saveNextBtn.Visible = existing is null;
         saveNextBtn.Click += async (_, _) => await SaveProductAsync(scanNext: true);
@@ -822,7 +902,7 @@ public sealed class ProductsView : UserControl
         var saveCloseBtn = existing is null
             ? XonitTheme.CreateSecondaryButton("Save & Close", 44)
             : XonitTheme.CreatePrimaryButton("Save Changes", 44);
-        saveCloseBtn.Location = existing is null ? new Point(392, 450) : new Point(155, 450);
+        saveCloseBtn.Location = existing is null ? new Point(392, 492) : new Point(155, 492);
         saveCloseBtn.Width = existing is null ? 144 : 381;
         saveCloseBtn.Click += async (_, _) => await SaveProductAsync(scanNext: false);
 
@@ -838,6 +918,7 @@ public sealed class ProductsView : UserControl
             XonitTheme.CreateFieldLabel("Category", 24, 266), catCombo,
             XonitTheme.CreateFieldLabel("Unit", 24, 302), unitCombo,
             infoBox,
+            cloneBtn, searchWebBtn,
             saveNextBtn, saveCloseBtn
         });
         dlg.Shown += (_, _) => barcodeBox.Focus();
@@ -957,9 +1038,22 @@ public sealed class ProductsView : UserControl
         var cats = (await _services.ProductService.GetCategoriesAsync()).ToList();
         var units = (await _services.ProductService.GetUnitsAsync()).ToList();
         var imported = 0;
+        var createdCats = 0;
         foreach (var row in res.ValidRows)
         {
-            var cat = cats.FirstOrDefault(c => string.Equals(c.Name, row.CategoryName, StringComparison.OrdinalIgnoreCase)) ?? cats[0];
+            Category? cat = null;
+            if (!string.IsNullOrWhiteSpace(row.CategoryName))
+            {
+                cat = cats.FirstOrDefault(c => string.Equals(c.Name, row.CategoryName.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (cat is null)
+                {
+                    var newCatId = await _services.ProductService.CreateCategoryAsync(row.CategoryName.Trim());
+                    cat = new Category { CategoryId = newCatId, Name = row.CategoryName.Trim() };
+                    cats.Add(cat);
+                    createdCats++;
+                }
+            }
+            cat ??= cats[0];
             var unit = units.FirstOrDefault(u => string.Equals(u.Code, row.UnitCode, StringComparison.OrdinalIgnoreCase)) ?? units[0];
             await _services.ProductService.CreateProductAsync(new Product
             {
@@ -975,8 +1069,208 @@ public sealed class ProductsView : UserControl
             imported++;
         }
 
-        MessageBox.Show($"Imported {imported} product(s) successfully.", "CSV Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (createdCats > 0) await LoadCategoryDropdownAsync();
+        MessageBox.Show(
+            createdCats > 0
+                ? $"Imported {imported} product(s) and auto-created {createdCats} new category(ies)."
+                : $"Imported {imported} product(s) successfully.",
+            "CSV Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
         await LoadProductsAsync();
+    }
+
+    private void DownloadSampleCsvTemplate()
+    {
+        using var sfd = new SaveFileDialog
+        {
+            Filter = "CSV File (*.csv)|*.csv",
+            FileName = "XONIT_Product_Import_Template.csv",
+            Title = "Save Sample Product CSV Template"
+        };
+        if (sfd.ShowDialog(this) != DialogResult.OK) return;
+
+        var sample = "SKU,ProductName,Barcode,Category,Unit,CostPrice,SellingPrice,ReorderLevel\r\n" +
+                     "ELC-001,USB-C Data Cable 1m,8901234567890,Electronics,PCS,250.00,450.00,10\r\n" +
+                     "GRC-001,Red Rice 1kg,4791234567891,Groceries & Staples,KG,190.00,240.00,15\r\n";
+        File.WriteAllText(sfd.FileName, sample);
+        MessageBox.Show($"Sample CSV template saved to:\n{sfd.FileName}\n\nMissing categories are auto-created when importing.", "Sample CSV Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void OpenPrintLabelDialog(Product product)
+    {
+        var defaultBarcode = !string.IsNullOrWhiteSpace(product.PrimaryBarcode) ? product.PrimaryBarcode : product.Sku;
+        var req = new BarcodeLabelRequest(product.ProductName, product.Sku, defaultBarcode, product.SellingPriceMinor);
+
+        using var dlg = XonitTheme.CreateModalDialog($"Print Barcode Label — {product.Sku}", 480, 400);
+        var copiesBox = new NumericUpDown { Location = new Point(155, 22), Width = 100, Minimum = 1, Maximum = 500, Value = 1 };
+        var targetBox = new TextBox { Location = new Point(155, 62), Width = 296, PlaceholderText = @"e.g. \\.\USB001  or  COM4  (blank = save .tspl)" };
+        var previewBox = new TextBox
+        {
+            Location = new Point(24, 108),
+            Size = new Size(428, 180),
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            Font = XonitTheme.MonoFont,
+            BackColor = XonitTheme.SurfaceMuted,
+            Text = BarcodeLabelFormatter.BuildTsplCommand(req, 1)
+        };
+        copiesBox.ValueChanged += (_, _) => previewBox.Text = BarcodeLabelFormatter.BuildTsplCommand(req, (int)copiesBox.Value);
+
+        var printBtn = XonitTheme.CreatePrimaryButton("Send to Label Printer", 42);
+        printBtn.Location = new Point(24, 306);
+        printBtn.Width = 220;
+        printBtn.Click += async (_, _) =>
+        {
+            var target = targetBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                MessageBox.Show("Enter a raw TSPL printer target (e.g. \\\\.\\USB001 or COM4), or click 'Save .TSPL'.", "Printer Target Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            try
+            {
+                await new TsplLabelPrinter(target).PrintLabelAsync(req, (int)copiesBox.Value);
+                MessageBox.Show($"Sent {(int)copiesBox.Value} label(s) to '{target}'.", "Label Sent", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                dlg.DialogResult = DialogResult.OK;
+                dlg.Close();
+            }
+            catch (Exception ex) { MessageBox.Show($"Label print failed: {ex.Message}", "Print Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        };
+
+        var saveBtn = XonitTheme.CreateSecondaryButton("Save .TSPL", 42);
+        saveBtn.Location = new Point(256, 306);
+        saveBtn.Width = 112;
+        saveBtn.Click += (_, _) =>
+        {
+            using var sfd = new SaveFileDialog { Filter = "TSPL Label File (*.tspl)|*.tspl", FileName = $"Label_{product.Sku}.tspl" };
+            if (sfd.ShowDialog(dlg) != DialogResult.OK) return;
+            File.WriteAllText(sfd.FileName, BarcodeLabelFormatter.BuildTsplCommand(req, (int)copiesBox.Value));
+            MessageBox.Show($"TSPL label command saved to:\n{sfd.FileName}", "Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+
+        var closeBtn = XonitTheme.CreateSecondaryButton("Close", 42);
+        closeBtn.Location = new Point(376, 306);
+        closeBtn.Width = 76;
+        closeBtn.DialogResult = DialogResult.Cancel;
+
+        dlg.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("COPIES", 24, 26), copiesBox,
+            XonitTheme.CreateFieldLabel("LABEL PRINTER", 24, 66), targetBox,
+            previewBox,
+            printBtn, saveBtn, closeBtn
+        });
+        dlg.ShowDialog(this);
+    }
+
+    private async Task OpenUnitsAndBundlesDialogAsync(Product product)
+    {
+        var units = (await _services.ProductService.GetUnitsAsync()).ToList();
+        var allProducts = (await _services.ProductService.SearchAsync(new ProductSearchQuery { Page = 1, PageSize = 500 })).Items
+            .Where(p => p.ProductId != product.ProductId)
+            .ToList();
+
+        using var dlg = XonitTheme.CreateModalDialog($"Units & Bundles — {product.ProductName}", 560, 440);
+        var tabs = new TabControl { Dock = DockStyle.Fill, Font = XonitTheme.BodyFont };
+
+        // Tab 1: Multi-Unit Conversions (Case / Pack -> Base Unit)
+        var unitTab = new TabPage("Multi-Unit (Case / Pack)") { BackColor = XonitTheme.Background, Padding = new Padding(14) };
+        var unitCombo = new ComboBox { Location = new Point(160, 22), Width = 350, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = units, DisplayMember = "Code", ValueMember = "UnitId" };
+        var factorBox = new TextBox { Location = new Point(160, 62), Width = 170, Text = "12", PlaceholderText = "Base units per pack" };
+        var uPriceBox = new TextBox { Location = new Point(160, 102), Width = 170, Text = Money.FromMinorUnits(product.SellingPriceMinor).ToString("0.00") };
+        var uBarcodeBox = new TextBox { Location = new Point(160, 142), Width = 350, PlaceholderText = "Optional case/pack barcode" };
+        var isDefPurchase = new CheckBox { Text = "Default purchase unit", Location = new Point(160, 180), AutoSize = true };
+        var addUnitBtn = XonitTheme.CreatePrimaryButton("Add Unit Conversion", 40);
+        addUnitBtn.Location = new Point(160, 218);
+        addUnitBtn.Width = 220;
+        addUnitBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                if (!decimal.TryParse(factorBox.Text, out var factor) || factor <= 0)
+                {
+                    MessageBox.Show("Factor must be greater than 0 (e.g. 24 for a case of 24).", "Invalid Factor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                decimal.TryParse(uPriceBox.Text, out var price);
+                await _services.MultiUnitAndBundles.AddUnitConversionAsync(
+                    product.ProductId,
+                    (long)unitCombo.SelectedValue!,
+                    uBarcodeBox.Text,
+                    Quantity.ToMilliUnits(factor),
+                    Money.ToMinorUnits(Math.Max(0m, price)),
+                    isDefPurchase.Checked);
+                MessageBox.Show("Multi-unit conversion saved! Its barcode is immediately searchable everywhere.", "Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                uBarcodeBox.Clear();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+        var uHint = new Label
+        {
+            Text = $"Base unit: {product.UnitCode} · Example: 1 CASE = 24 {product.UnitCode} (Factor = 24).\nCase barcodes automatically match during POS scan & Product search.",
+            Location = new Point(22, 280),
+            Size = new Size(490, 46),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
+        unitTab.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("PACK / CASE UNIT", 22, 26), unitCombo,
+            XonitTheme.CreateFieldLabel($"QTY IN {product.UnitCode}", 22, 66), factorBox,
+            XonitTheme.CreateFieldLabel("PACK SELLING PRICE", 22, 106), uPriceBox,
+            XonitTheme.CreateFieldLabel("PACK BARCODE", 22, 146), uBarcodeBox,
+            isDefPurchase, addUnitBtn, uHint
+        });
+
+        // Tab 2: Bundle / Hamper Components
+        var bundleTab = new TabPage("Bundle Components") { BackColor = XonitTheme.Background, Padding = new Padding(14) };
+        var compList = new ListBox { Location = new Point(22, 22), Size = new Size(490, 150), Font = XonitTheme.BodyFont };
+        var compCombo = new ComboBox { Location = new Point(160, 190), Width = 350, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = allProducts, DisplayMember = "ProductName", ValueMember = "ProductId" };
+        var compQtyBox = new TextBox { Location = new Point(160, 230), Width = 140, Text = "1" };
+        var addCompBtn = XonitTheme.CreatePrimaryButton("Add Component", 40);
+        addCompBtn.Location = new Point(160, 276);
+        addCompBtn.Width = 180;
+
+        async Task RefreshBundleAsync()
+        {
+            var comps = await _services.MultiUnitAndBundles.GetBundleComponentsAsync(product.ProductId);
+            compList.Items.Clear();
+            foreach (var (cid, qtyMilli) in comps)
+            {
+                var found = allProducts.FirstOrDefault(p => p.ProductId == cid);
+                compList.Items.Add($"{found?.ProductName ?? $"Product #{cid}"}  ×  {Quantity.Format(qtyMilli)}");
+            }
+            if (comps.Count == 0) compList.Items.Add("(No bundle components defined yet)");
+        }
+
+        addCompBtn.Click += async (_, _) =>
+        {
+            if (compCombo.SelectedValue is not long cid) return;
+            if (!decimal.TryParse(compQtyBox.Text, out var q) || q <= 0)
+            {
+                MessageBox.Show("Component quantity must be greater than 0.", "Invalid Qty", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            try
+            {
+                await _services.MultiUnitAndBundles.AddBundleComponentAsync(product.ProductId, cid, Quantity.ToMilliUnits(q));
+                await RefreshBundleAsync();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+
+        bundleTab.Controls.AddRange(new Control[]
+        {
+            compList,
+            XonitTheme.CreateFieldLabel("COMPONENT ITEM", 22, 194), compCombo,
+            XonitTheme.CreateFieldLabel("QTY PER BUNDLE", 22, 234), compQtyBox,
+            addCompBtn
+        });
+
+        tabs.TabPages.AddRange(new[] { unitTab, bundleTab });
+        dlg.Controls.Add(tabs);
+        await RefreshBundleAsync();
+        dlg.ShowDialog(this);
     }
 
     private sealed record FilterItem<T>(string Text, T Value)

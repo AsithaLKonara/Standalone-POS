@@ -133,7 +133,7 @@ public sealed class CustomerRepository : ICustomerRepository
 
         if (!string.IsNullOrWhiteSpace(searchText))
         {
-            where.Add("(c.FullName LIKE @Term COLLATE NOCASE OR c.CustomerCode LIKE @Term COLLATE NOCASE OR COALESCE(c.Phone, '') LIKE @Term)");
+            where.Add("(c.FullName LIKE @Term COLLATE NOCASE OR c.CustomerCode LIKE @Term COLLATE NOCASE OR COALESCE(c.Phone, '') LIKE @Term OR COALESCE(c.TinNumber, '') LIKE @Term)");
             parameters.Add("Term", $"%{searchText.Trim()}%");
         }
 
@@ -183,9 +183,11 @@ public sealed class CustomerRepository : ICustomerRepository
                 """
                 INSERT INTO Customers (
                     CustomerCode, FullName, Phone, Email, Address, CustomerGroupId,
+                    TinNumber, IsVatRegistered,
                     CreditLimitMinor, StoreCreditBalanceMinor, IsActive, CreatedAtUtc, UpdatedAtUtc
                 ) VALUES (
                     @CustomerCode, @FullName, @Phone, @Email, @Address, @CustomerGroupId,
+                    @TinNumber, @IsVatRegistered,
                     @CreditLimitMinor, @StoreCreditBalanceMinor, @IsActive, @Now, @Now
                 );
                 SELECT last_insert_rowid();
@@ -198,6 +200,8 @@ public sealed class CustomerRepository : ICustomerRepository
                     customer.Email,
                     customer.Address,
                     customer.CustomerGroupId,
+                    TinNumber = string.IsNullOrWhiteSpace(customer.TinNumber) ? null : customer.TinNumber.Trim(),
+                    IsVatRegistered = customer.IsVatRegistered ? 1 : 0,
                     customer.CreditLimitMinor,
                     customer.StoreCreditBalanceMinor,
                     IsActive = customer.IsActive ? 1 : 0,
@@ -238,6 +242,8 @@ public sealed class CustomerRepository : ICustomerRepository
                 Email = @Email,
                 Address = @Address,
                 CustomerGroupId = @CustomerGroupId,
+                TinNumber = @TinNumber,
+                IsVatRegistered = @IsVatRegistered,
                 CreditLimitMinor = @CreditLimitMinor,
                 IsActive = @IsActive,
                 UpdatedAtUtc = @Now
@@ -251,6 +257,8 @@ public sealed class CustomerRepository : ICustomerRepository
                 customer.Email,
                 customer.Address,
                 customer.CustomerGroupId,
+                TinNumber = string.IsNullOrWhiteSpace(customer.TinNumber) ? null : customer.TinNumber.Trim(),
+                IsVatRegistered = customer.IsVatRegistered ? 1 : 0,
                 customer.CreditLimitMinor,
                 IsActive = customer.IsActive ? 1 : 0,
                 Now = DateTime.UtcNow.ToString("O")
@@ -401,6 +409,8 @@ public sealed class CustomerRepository : ICustomerRepository
         public string? Email { get; set; }
         public string? Address { get; set; }
         public long? CustomerGroupId { get; set; }
+        public string? TinNumber { get; set; }
+        public long IsVatRegistered { get; set; }
         public long CreditLimitMinor { get; set; }
         public long StoreCreditBalanceMinor { get; set; }
         public long IsActive { get; set; }
@@ -418,6 +428,8 @@ public sealed class CustomerRepository : ICustomerRepository
             Email = Email,
             Address = Address,
             CustomerGroupId = CustomerGroupId,
+            TinNumber = TinNumber,
+            IsVatRegistered = IsVatRegistered != 0,
             CreditLimitMinor = CreditLimitMinor,
             StoreCreditBalanceMinor = StoreCreditBalanceMinor,
             IsActive = IsActive != 0,

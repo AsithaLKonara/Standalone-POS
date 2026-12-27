@@ -25,34 +25,58 @@ public sealed class CustomersView : UserControl
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        var toolbar = XonitTheme.CreateCard(new Padding(10));
+        var toolbar = XonitTheme.CreateCard(new Padding(10, 8, 10, 8));
         toolbar.Dock = DockStyle.Top;
-        toolbar.Height = 56;
+        toolbar.AutoSize = true;
+        toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        _searchBox = new TextBox { Location = new Point(12, 16), Width = 280, PlaceholderText = "Search by name, code, or phone..." };
+        var flow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = XonitTheme.Surface,
+            Margin = Padding.Empty
+        };
+
+        _searchBox = new TextBox { Width = 256, Margin = new Padding(0, 9, 6, 4), PlaceholderText = "Search by name, code, phone, or TIN..." };
         _searchBox.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await LoadAsync(); } };
 
-        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 32);
-        searchBtn.Location = new Point(300, 12);
-        searchBtn.Width = 78;
+        var kbBtn = XonitTheme.CreateSecondaryButton("⌨", 34);
+        kbBtn.Width = 40;
+        kbBtn.Margin = new Padding(0, 4, 8, 4);
+        kbBtn.Click += (_, _) =>
+        {
+            using var kb = new TouchKeyboardDialog("Search Customer", _searchBox.Text);
+            if (kb.ShowDialog(this) == DialogResult.OK)
+            {
+                _searchBox.Text = kb.ValueText;
+                _ = LoadAsync();
+            }
+        };
+
+        var searchBtn = XonitTheme.CreateSecondaryButton("Search", 42);
+        searchBtn.Width = 90;
+        searchBtn.Margin = new Padding(0, 0, 8, 4);
         searchBtn.Click += async (_, _) => await LoadAsync();
 
-        var addBtn = XonitTheme.CreatePrimaryButton("+ New Customer", 32);
-        addBtn.Location = new Point(386, 12);
-        addBtn.Width = 126;
+        var addBtn = XonitTheme.CreatePrimaryButton("+ New Customer", 42);
+        addBtn.Width = 142;
+        addBtn.Margin = new Padding(0, 0, 8, 4);
         addBtn.Click += async (_, _) => await OpenNewCustomerDialogAsync();
 
-        var collectBtn = XonitTheme.CreateSecondaryButton("Collect Credit Payment", 32);
-        collectBtn.Location = new Point(520, 12);
-        collectBtn.Width = 166;
+        var collectBtn = XonitTheme.CreateSecondaryButton("Collect Credit Payment", 42);
+        collectBtn.Width = 178;
+        collectBtn.Margin = new Padding(0, 0, 8, 4);
         collectBtn.Click += async (_, _) => await OpenCollectPaymentDialogAsync();
 
-        var ledgerBtn = XonitTheme.CreateSecondaryButton("View Statement", 32);
-        ledgerBtn.Location = new Point(694, 12);
-        ledgerBtn.Width = 122;
+        var ledgerBtn = XonitTheme.CreateSecondaryButton("View Statement", 42);
+        ledgerBtn.Width = 136;
+        ledgerBtn.Margin = new Padding(0, 0, 0, 4);
         ledgerBtn.Click += async (_, _) => await OpenLedgerDialogAsync();
 
-        toolbar.Controls.AddRange(new Control[] { _searchBox, searchBtn, addBtn, collectBtn, ledgerBtn });
+        flow.Controls.AddRange(new Control[] { _searchBox, kbBtn, searchBtn, addBtn, collectBtn, ledgerBtn });
+        toolbar.Controls.Add(flow);
 
         var card = XonitTheme.CreateCard(new Padding(1));
         card.Dock = DockStyle.Fill;
@@ -60,6 +84,7 @@ public sealed class CustomersView : UserControl
         _grid.Columns.Add("Code", "CODE");
         _grid.Columns.Add("Name", "CUSTOMER NAME");
         _grid.Columns.Add("Phone", "PHONE");
+        _grid.Columns.Add("TIN", "TIN (VAT)");
         _grid.Columns.Add("Group", "GROUP");
         _grid.Columns.Add("Limit", "CREDIT LIMIT");
         _grid.Columns.Add("Owed", "OUTSTANDING");
@@ -91,6 +116,7 @@ public sealed class CustomersView : UserControl
                 c.CustomerCode,
                 c.FullName,
                 c.Phone ?? "-",
+                c.TinNumber ?? "-",
                 c.GroupName ?? "-",
                 Money.Format(c.CreditLimitMinor),
                 Money.Format(c.OutstandingBalanceMinor),
@@ -102,21 +128,28 @@ public sealed class CustomersView : UserControl
     private async Task OpenNewCustomerDialogAsync()
     {
         var groups = await _services.CustomerService.GetGroupsAsync();
-        using var dlg = XonitTheme.CreateModalDialog("New Customer", 440, 360);
+        using var dlg = XonitTheme.CreateModalDialog("New Customer", 440, 410);
         var nameBox = new TextBox { Location = new Point(155, 22), Width = 250 };
         var phoneBox = new TextBox { Location = new Point(155, 58), Width = 250 };
         var emailBox = new TextBox { Location = new Point(155, 94), Width = 250 };
         var addrBox = new TextBox { Location = new Point(155, 130), Width = 250 };
         var groupCombo = new ComboBox { Location = new Point(155, 166), Width = 250, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = groups.ToList(), DisplayMember = "Name", ValueMember = "CustomerGroupId" };
-        var limitBox = new TextBox { Location = new Point(155, 202), Width = 250, Text = "0.00" };
+        var tinBox = new TextBox { Location = new Point(155, 202), Width = 250, PlaceholderText = "Optional 9-digit VAT TIN" };
+        var limitBox = new TextBox { Location = new Point(155, 238), Width = 250, Text = "0.00" };
 
-        var saveBtn = XonitTheme.CreatePrimaryButton("Create Customer", 38);
-        saveBtn.Location = new Point(155, 260);
+        var saveBtn = XonitTheme.CreatePrimaryButton("Create Customer", 42);
+        saveBtn.Location = new Point(155, 294);
         saveBtn.Width = 250;
         saveBtn.Click += async (_, _) =>
         {
             try
             {
+                var tin = tinBox.Text.Trim();
+                if (!string.IsNullOrEmpty(tin) && !RetailPOS.Application.Services.TaxCalculator.IsValidSriLankaTin(tin))
+                {
+                    MessageBox.Show("Customer TIN must be exactly 9 numeric digits (or leave blank).", "Invalid TIN", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 decimal.TryParse(limitBox.Text, out var limit);
                 await _services.CustomerService.CreateCustomerAsync(new Customer
                 {
@@ -125,6 +158,8 @@ public sealed class CustomersView : UserControl
                     Email = emailBox.Text,
                     Address = addrBox.Text,
                     CustomerGroupId = groupCombo.SelectedValue is long gid ? gid : null,
+                    TinNumber = string.IsNullOrEmpty(tin) ? null : tin,
+                    IsVatRegistered = !string.IsNullOrEmpty(tin),
                     CreditLimitMinor = Money.ToMinorUnits(Math.Max(0m, limit))
                 });
                 dlg.DialogResult = DialogResult.OK;
@@ -143,7 +178,8 @@ public sealed class CustomersView : UserControl
             XonitTheme.CreateFieldLabel("Email", 24, 98), emailBox,
             XonitTheme.CreateFieldLabel("Address", 24, 134), addrBox,
             XonitTheme.CreateFieldLabel("Group", 24, 170), groupCombo,
-            XonitTheme.CreateFieldLabel("Credit Limit (Rs.)", 24, 206), limitBox,
+            XonitTheme.CreateFieldLabel("TIN (VAT)", 24, 206), tinBox,
+            XonitTheme.CreateFieldLabel("Credit Limit (Rs.)", 24, 242), limitBox,
             saveBtn
         });
         dlg.AcceptButton = saveBtn;

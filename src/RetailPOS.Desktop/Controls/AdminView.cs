@@ -30,30 +30,49 @@ public sealed class AdminView : UserControl
         var diagTab = new TabPage("System Health & Diagnostics") { BackColor = XonitTheme.Background, Padding = new Padding(10) };
         var card = XonitTheme.CreateCard(new Padding(22));
         card.Dock = DockStyle.Top;
-        card.Height = 286;
+        card.AutoSize = true;
+        card.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        _dbInfoLabel = new Label { Location = new Point(22, 38), Size = new Size(800, 24), Font = XonitTheme.MonoFont, ForeColor = XonitTheme.TextPrimary };
-        _integrityLabel = new Label { Location = new Point(22, 86), Size = new Size(500, 24), Font = XonitTheme.BodyBoldFont, ForeColor = XonitTheme.SuccessText };
-        _licenseLabel = new Label { Location = new Point(22, 134), Size = new Size(800, 24), Font = XonitTheme.BodyFont, ForeColor = XonitTheme.TextPrimary };
-        _sysInfoLabel = new Label { Location = new Point(22, 182), Size = new Size(800, 24), Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextSecondary };
+        var infoPanel = new Panel { Dock = DockStyle.Top, Height = 200, BackColor = XonitTheme.Surface };
+        _dbInfoLabel = new Label { Location = new Point(0, 22), Size = new Size(800, 24), Font = XonitTheme.MonoFont, ForeColor = XonitTheme.TextPrimary };
+        _integrityLabel = new Label { Location = new Point(0, 70), Size = new Size(600, 24), Font = XonitTheme.BodyBoldFont, ForeColor = XonitTheme.SuccessText };
+        _licenseLabel = new Label { Location = new Point(0, 118), Size = new Size(800, 24), Font = XonitTheme.BodyFont, ForeColor = XonitTheme.TextPrimary };
+        _sysInfoLabel = new Label { Location = new Point(0, 166), Size = new Size(800, 24), Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextSecondary };
+        infoPanel.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("DATABASE LOCATION & SIZE", 0, 2), _dbInfoLabel,
+            XonitTheme.CreateFieldLabel("DATABASE INTEGRITY", 0, 50), _integrityLabel,
+            XonitTheme.CreateFieldLabel("OFFLINE LICENSE STATUS", 0, 98), _licenseLabel,
+            XonitTheme.CreateFieldLabel("RUNTIME DIAGNOSTICS", 0, 146), _sysInfoLabel
+        });
 
-        var checkBtn = XonitTheme.CreatePrimaryButton("Run DB Check", 46);
-        checkBtn.Location = new Point(22, 218);
-        checkBtn.Width = 152;
+        var btnFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = XonitTheme.Surface,
+            Padding = new Padding(0, 10, 0, 2),
+            Margin = Padding.Empty
+        };
+
+        var checkBtn = XonitTheme.CreatePrimaryButton("Run DB Check", 44);
+        checkBtn.Width = 144;
+        checkBtn.Margin = new Padding(0, 0, 8, 6);
         checkBtn.Click += async (_, _) => await RefreshHealthAsync(runCheck: true);
 
-        var openLogsBtn = XonitTheme.CreateSecondaryButton("Logs Folder", 46);
-        openLogsBtn.Location = new Point(184, 218);
-        openLogsBtn.Width = 128;
+        var openLogsBtn = XonitTheme.CreateSecondaryButton("Logs Folder", 44);
+        openLogsBtn.Width = 122;
+        openLogsBtn.Margin = new Padding(0, 0, 8, 6);
         openLogsBtn.Click += (_, _) =>
         {
             try { Process.Start(new ProcessStartInfo { FileName = _services.Paths.LogsDirectory, UseShellExecute = true }); }
             catch (Exception ex) { MessageBox.Show(ex.Message, "Open Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
 
-        var backupBtn = XonitTheme.CreateSecondaryButton("Manual Backup", 46);
-        backupBtn.Location = new Point(322, 218);
-        backupBtn.Width = 148;
+        var backupBtn = XonitTheme.CreateSecondaryButton("Manual Backup", 44);
+        backupBtn.Width = 140;
+        backupBtn.Margin = new Padding(0, 0, 8, 6);
         backupBtn.Click += async (_, _) =>
         {
             try
@@ -64,9 +83,9 @@ public sealed class AdminView : UserControl
             catch (Exception ex) { MessageBox.Show(ex.Message, "Backup Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         };
 
-        var verifyEjBtn = XonitTheme.CreateSecondaryButton("Verify EJ Chain", 46);
-        verifyEjBtn.Location = new Point(480, 218);
-        verifyEjBtn.Width = 142;
+        var verifyEjBtn = XonitTheme.CreateSecondaryButton("Verify EJ Chain", 44);
+        verifyEjBtn.Width = 136;
+        verifyEjBtn.Margin = new Padding(0, 0, 8, 6);
         verifyEjBtn.Click += async (_, _) =>
         {
             var res = await _services.ElectronicJournal.VerifyChainAsync();
@@ -79,9 +98,9 @@ public sealed class AdminView : UserControl
                 res.IsValid ? MessageBoxIcon.Information : MessageBoxIcon.Error);
         };
 
-        var exportEjBtn = XonitTheme.CreateSecondaryButton("Export EJ", 46);
-        exportEjBtn.Location = new Point(632, 218);
-        exportEjBtn.Width = 120;
+        var exportEjBtn = XonitTheme.CreateSecondaryButton("Export EJ", 44);
+        exportEjBtn.Width = 112;
+        exportEjBtn.Margin = new Padding(0, 0, 8, 6);
         exportEjBtn.Click += async (_, _) =>
         {
             using var sfd = new SaveFileDialog { Filter = "JSON Lines (*.jsonl)|*.jsonl", FileName = $"XONIT_EJ_{DateTime.Now.Year}.jsonl" };
@@ -90,19 +109,19 @@ public sealed class AdminView : UserControl
             MessageBox.Show($"Exported {count} journal entries for {DateTime.Now.Year} to:\n{sfd.FileName}", "EJ Archive Exported", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
 
-        var testRestoreBtn = XonitTheme.CreateSecondaryButton("Test Enc. Restore", 46);
-        testRestoreBtn.Location = new Point(762, 218);
-        testRestoreBtn.Width = 152;
+        var testRestoreBtn = XonitTheme.CreateSecondaryButton("Test Enc. Restore", 44);
+        testRestoreBtn.Width = 144;
+        testRestoreBtn.Margin = new Padding(0, 0, 8, 6);
         testRestoreBtn.Click += async (_, _) => await TestEncryptedRestoreAsync();
 
-        card.Controls.AddRange(new Control[]
-        {
-            XonitTheme.CreateFieldLabel("DATABASE LOCATION & SIZE", 22, 18), _dbInfoLabel,
-            XonitTheme.CreateFieldLabel("DATABASE INTEGRITY", 22, 66), _integrityLabel,
-            XonitTheme.CreateFieldLabel("OFFLINE LICENSE STATUS", 22, 114), _licenseLabel,
-            XonitTheme.CreateFieldLabel("RUNTIME DIAGNOSTICS", 22, 162), _sysInfoLabel,
-            checkBtn, openLogsBtn, backupBtn, verifyEjBtn, exportEjBtn, testRestoreBtn
-        });
+        var binaryCheckBtn = XonitTheme.CreateSecondaryButton("Verify Binaries", 44);
+        binaryCheckBtn.Width = 132;
+        binaryCheckBtn.Margin = new Padding(0, 0, 0, 6);
+        binaryCheckBtn.Click += (_, _) => VerifyOrCreateBinaryManifest();
+
+        btnFlow.Controls.AddRange(new Control[] { checkBtn, openLogsBtn, backupBtn, verifyEjBtn, exportEjBtn, testRestoreBtn, binaryCheckBtn });
+        card.Controls.Add(btnFlow);
+        card.Controls.Add(infoPanel);
         diagTab.Controls.Add(card);
 
         // Tab 2: Audit Logs
@@ -161,6 +180,36 @@ public sealed class AdminView : UserControl
         {
             _integrityLabel.Text = "Click 'Run DB Integrity Check' to verify SQLite pages.";
             _integrityLabel.ForeColor = XonitTheme.TextSecondary;
+        }
+    }
+
+    private void VerifyOrCreateBinaryManifest()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var manifestPath = Path.Combine(_services.Paths.ConfigDirectory, "integrity_manifest.json");
+        var coreFiles = new[] { "XONIT.RetailPOS.exe", "XONIT.RetailPOS.dll", "RetailPOS.Core.dll", "RetailPOS.Application.dll", "RetailPOS.Infrastructure.dll" };
+
+        if (!File.Exists(manifestPath))
+        {
+            var entries = BinaryIntegrityChecker.GenerateManifest(baseDir, coreFiles);
+            BinaryIntegrityChecker.SaveManifest(manifestPath, entries);
+            MessageBox.Show($"Baseline SHA-256 manifest created ({entries.Count} files):\n{manifestPath}", "Integrity Baseline Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var check = BinaryIntegrityChecker.VerifyManifest(baseDir, manifestPath);
+        if (check.IsValid)
+        {
+            MessageBox.Show("All core POS binaries match the SHA-256 integrity manifest.", "Binaries Verified OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var details = $"Mismatched: {string.Join(", ", check.MismatchedFiles)}\nMissing: {string.Join(", ", check.MissingFiles)}";
+        if (MessageBox.Show($"Binary integrity mismatch detected!\n\n{details}\n\nRegenerate baseline (only after a legitimate update)?", "Integrity Alert", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+        {
+            var entries = BinaryIntegrityChecker.GenerateManifest(baseDir, coreFiles);
+            BinaryIntegrityChecker.SaveManifest(manifestPath, entries);
+            MessageBox.Show("Updated SHA-256 integrity manifest.", "Manifest Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 

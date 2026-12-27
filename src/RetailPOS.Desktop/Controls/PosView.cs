@@ -402,7 +402,7 @@ public sealed class PosView : UserControl
         dispBtn.Dock = DockStyle.Right;
         dispBtn.Width = 82;
         dispBtn.Font = XonitTheme.SmallBoldFont;
-        dispBtn.Click += (_, _) => { ToggleCustomerDisplay(); FocusScanBox(); };
+        dispBtn.Click += async (_, _) => { await ToggleCustomerDisplayAsync(); FocusScanBox(); };
 
         topBar.Controls.Add(scanHost);
         topBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 8 });
@@ -534,6 +534,8 @@ public sealed class PosView : UserControl
             await LoadCatalogProductsAsync();
             TryRecoverUnfinishedCart();
             RefreshCart();
+            if (string.Equals(await _services.Settings.GetValueAsync("display.auto_open"), "true", StringComparison.OrdinalIgnoreCase))
+                await ToggleCustomerDisplayAsync(openOnly: true);
             FocusScanBox();
         };
         Disposed += (_, _) =>
@@ -888,6 +890,21 @@ public sealed class PosView : UserControl
         }
 
         var qtyMilli = scan?.EmbeddedQuantityMilli ?? Quantity.ToMilliUnits(Math.Max(0.001m, _pendingScanQty));
+        var existingQty = _cart.Lines.FirstOrDefault(l => l.ProductId == product.ProductId)?.QuantityMilli ?? 0L;
+        if (existingQty + qtyMilli > availableMilli)
+        {
+            _suppressSearchTextChanged = true;
+            _scanBox.Clear();
+            _suppressSearchTextChanged = false;
+            _pendingScanQty = 1m;
+            _scanQtyBtn.Text = "×1";
+            HideSearchDropdown();
+            _statusLabel.Text = $"Only {Quantity.Format(availableMilli)} {product.UnitCode} available for '{product.ProductName}'.";
+            ShowInsufficientStockDialog(product.ProductName, product.Sku, product.UnitCode ?? "PCS", availableMilli, existingQty + qtyMilli);
+            FocusScanBox();
+            return;
+        }
+
         _productCategories[product.ProductId] = product.CategoryId;
         _cart.AddProduct(product, qtyMilli);
         if (scan?.EmbeddedPriceMinor.HasValue == true && product.SellingPriceMinor > 0)
@@ -903,6 +920,41 @@ public sealed class PosView : UserControl
         SaveRecoverySnapshot();
         RefreshCart(lastItemText: $"{product.ProductName} ({Quantity.Format(qtyMilli)} {product.UnitCode})");
         _statusLabel.Text = $"Added '{product.ProductName}' × {Quantity.Format(qtyMilli)} — {Money.Format(product.SellingPriceMinor)}";
+    }
+
+    private void ShowInsufficientStockDialog(string productName, string sku, string unitCode, long availableMilli, long requestedMilli)
+    {
+        using var dlg = TouchDialog.Create("Insufficient Stock", 440, 270);
+        var banner = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = XonitTheme.Warning };
+        banner.Controls.Add(new Label
+        {
+            Text = "INSUFFICIENT STOCK",
+            Dock = DockStyle.Fill,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleCenter
+        });
+
+        var nameLbl = new Label { Text = productName, Location = new Point(24, 72), Size = new Size(392, 30), Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = XonitTheme.DarkNavy, AutoEllipsis = true };
+        var detailLbl = new Label
+        {
+            Text = $"SKU: {sku}\nAvailable: {Quantity.Format(availableMilli)} {unitCode}   ·   Requested: {Quantity.Format(requestedMilli)} {unitCode}",
+            Location = new Point(24, 108),
+            Size = new Size(392, 48),
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = XonitTheme.Warning
+        };
+
+        var okBtn = TouchButton.Warning("OK", TouchMetrics.DialogButtonHeight);
+        okBtn.Location = new Point(24, 190);
+        okBtn.Size = new Size(392, TouchMetrics.DialogButtonHeight);
+        okBtn.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+        okBtn.DialogResult = DialogResult.OK;
+
+        dlg.Controls.AddRange(new Control[] { nameLbl, detailLbl, okBtn, banner });
+        dlg.AcceptButton = okBtn;
+        dlg.CancelButton = okBtn;
+        dlg.ShowDialog(this);
     }
 
     private void ShowZeroStockDialog(Product product)
@@ -974,11 +1026,20 @@ public sealed class PosView : UserControl
         FocusScanBox();
     }
 
-    private void AdjustLineQuantity(long productId, long deltaMilli)
+    private async void AdjustLineQuantity(long productId, long deltaMilli)
     {
         var line = _cart.Lines.FirstOrDefault(l => l.ProductId == productId);
         if (line is null) return;
         var next = Math.Max(0L, line.QuantityMilli + deltaMilli);
+        if (deltaMilli > 0)
+        {
+            var available = await _services.Inventory.GetSellableStockMilliAsync(productId, DateTime.Today);
+            if (next > available)
+            {
+                ShowInsufficientStockDialog(line.ProductName, line.Sku, line.UnitCode, available, next);
+                return;
+            }
+        }
         _cart.UpdateQuantity(productId, next);
         if (next == 0 && _selectedProductId == productId) _selectedProductId = null;
         SaveRecoverySnapshot();
@@ -997,7 +1058,7 @@ public sealed class PosView : UserControl
         }
     }
 
-    private void OpenQuantityDialog(long? specificProductId = null)
+    private async void OpenQuantityDialog(long? specificProductId = null)
     {
         var line = specificProductId.HasValue
             ? _cart.Lines.FirstOrDefault(l => l.ProductId == specificProductId.Value)
@@ -1008,7 +1069,17 @@ public sealed class PosView : UserControl
         if (pad.ShowDialog(this) != DialogResult.OK) return;
         if (decimal.TryParse(pad.ValueText, out var q) && q >= 0)
         {
-            _cart.UpdateQuantity(line.ProductId, Quantity.ToMilliUnits(q));
+            var newMilli = Quantity.ToMilliUnits(q);
+            if (newMilli > line.QuantityMilli)
+            {
+                var available = await _services.Inventory.GetSellableStockMilliAsync(line.ProductId, DateTime.Today);
+                if (newMilli > available)
+                {
+                    ShowInsufficientStockDialog(line.ProductName, line.Sku, line.UnitCode, available, newMilli);
+                    return;
+                }
+            }
+            _cart.UpdateQuantity(line.ProductId, newMilli);
             SaveRecoverySnapshot();
             RefreshCart(lastItemText: $"{line.ProductName} × {q:0.###}");
         }
@@ -1234,10 +1305,22 @@ public sealed class PosView : UserControl
             try
             {
                 decimal.TryParse(actualBox.Text, out var counted);
-                var closed = await _services.CashSessionService.CloseShiftAsync(_openSession.CashSessionId, Money.ToMinorUnits(Math.Max(0m, counted)), notesBox.Text.Trim());
+                var countedMinor = Money.ToMinorUnits(Math.Max(0m, counted));
+                var closed = await _services.CashSessionService.CloseShiftAsync(_openSession.CashSessionId, countedMinor, notesBox.Text.Trim());
+                var zSummary = await _services.ZReports.CloseAndSaveZReportAsync(
+                    DateTime.Today.ToString("yyyy-MM-dd"),
+                    _services.ActiveTerminalId,
+                    closed.CashSessionId,
+                    _cashier.UserId,
+                    countedMinor,
+                    closed.ExpectedCashMinor);
                 MessageBox.Show(
-                    $"Shift #{closed.CashSessionId} closed.\nExpected: {Money.Format(closed.ExpectedCashMinor)}\nActual: {Money.Format(closed.ActualCashMinor ?? 0)}\nVariance: {Money.Format(closed.VarianceMinor ?? 0)}",
-                    "Shift Closed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    $"Shift #{closed.CashSessionId} closed  ·  Z-Report: {zSummary.ZReportNumber}\n\n" +
+                    $"Net Sales: {Money.Format(zSummary.NetSalesMinor)}\n" +
+                    $"Expected Cash: {Money.Format(closed.ExpectedCashMinor)}\n" +
+                    $"Actual Cash: {Money.Format(countedMinor)}\n" +
+                    $"Variance: {Money.Format(closed.VarianceMinor ?? 0)}",
+                    "Shift Closed & Z-Report Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 closeDlg.DialogResult = DialogResult.OK;
                 closeDlg.Close();
             }
@@ -1363,6 +1446,21 @@ public sealed class PosView : UserControl
             {
                 result.Receipt.CustomerName = _selectedCustomer.FullName;
                 result.Receipt.CustomerPhone = _selectedCustomer.Phone;
+                result.Receipt.CustomerTin = _selectedCustomer.TinNumber;
+            }
+
+            // Auto-allocate monthly IRD Tax Invoice serial when Store TIN is configured
+            var storeTin = await _services.GetStoreTinAsync();
+            if (!string.IsNullOrWhiteSpace(storeTin))
+            {
+                try
+                {
+                    var storeCode = await _services.GetStoreCodeAsync();
+                    var serial = await _services.ZReports.AllocateMonthlyTaxInvoiceSerialAsync(DateTime.Now, storeCode);
+                    result.Receipt.IsTaxInvoice = true;
+                    result.Receipt.TaxInvoiceSerial = serial;
+                }
+                catch (Exception ex) { _services.Logger.Warning(ex, "Failed to allocate Tax Invoice serial."); }
             }
 
             if (appliedAutoPromoToCart && appliedPromoLines.Count > 0)
@@ -1403,7 +1501,16 @@ public sealed class PosView : UserControl
         if (!await EnsurePermissionAsync(RetailPOS.Application.Authorization.PermissionKeys.PosVoidSale, "Void Sale")) return;
 
         using var dlg = TouchDialog.Create("Void Completed Sale", 460, 290);
-        var recBox = new TouchTextBox("Receipt number", showKeyboardButton: true) { Location = new Point(24, 44), Width = 412 };
+        var recBox = new TouchTextBox("Receipt number", showKeyboardButton: true) { Location = new Point(24, 44), Width = 292 };
+        var pickBtn = TouchButton.Secondary("Recent", TouchMetrics.InputHeight);
+        pickBtn.Location = new Point(324, 44);
+        pickBtn.Width = 112;
+        pickBtn.Click += (_, _) =>
+        {
+            using var recent = new RecentBillsDialog(_services, "Select Bill to Void");
+            if (recent.ShowDialog(dlg) == DialogResult.OK && recent.SelectedSale is not null)
+                recBox.Text = recent.SelectedSale.ReceiptNumber;
+        };
         var reasonBox = new TouchTextBox("Reason for voiding (required)", showKeyboardButton: true) { Location = new Point(24, 126), Width = 412 };
         var voidBtn = TouchButton.Danger("Confirm Void Sale", TouchMetrics.DialogButtonHeight);
         voidBtn.Location = new Point(24, 206);
@@ -1438,7 +1545,7 @@ public sealed class PosView : UserControl
 
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("RECEIPT NUMBER", 24, 22), recBox,
+            XonitTheme.CreateFieldLabel("RECEIPT NUMBER", 24, 22), recBox, pickBtn,
             XonitTheme.CreateFieldLabel("VOID REASON", 24, 104), reasonBox,
             voidBtn, cancelBtn
         });
@@ -1462,30 +1569,18 @@ public sealed class PosView : UserControl
         return true;
     }
 
-    private void OpenReprintDialog()
+    private async void OpenReprintDialog()
     {
-        using var dlg = TouchDialog.Create("Reprint Receipt", 450, 206);
-        var recBox = new TouchTextBox("Receipt number", showKeyboardButton: true) { Location = new Point(24, 44), Width = 402 };
-        var okBtn = TouchButton.Primary("Find & Preview", TouchMetrics.DialogButtonHeight);
-        okBtn.Location = new Point(24, 122);
-        okBtn.Width = 272;
-        okBtn.Click += async (_, _) =>
-        {
-            var sale = await _services.Sales.GetByReceiptNumberAsync(recBox.Text.Trim());
-            if (sale is null) { MessageBox.Show("Receipt not found.", "Not Found", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            var originalCashier = await _services.Users.GetByIdAsync(sale.CashierUserId);
-            var receipt = _services.CheckoutService.BuildReceipt(sale, originalCashier?.DisplayName ?? _cashier.DisplayName, sale.CreatedAtUtc.ToLocalTime(), isReprint: true);
-            dlg.Hide();
-            using var preview = new ReceiptPreviewDialog(receipt, _services);
-            preview.ShowDialog(this);
-            dlg.Close();
-        };
-        var cancelBtn = TouchButton.Secondary("Cancel", TouchMetrics.DialogButtonHeight);
-        cancelBtn.Location = new Point(306, 122);
-        cancelBtn.Width = 120;
-        cancelBtn.DialogResult = DialogResult.Cancel;
-        dlg.Controls.AddRange(new Control[] { XonitTheme.CreateFieldLabel("RECEIPT NUMBER", 24, 22), recBox, okBtn, cancelBtn });
-        dlg.ShowDialog(this);
+        using var recent = new RecentBillsDialog(_services, "Recent Bills — Tap to Reprint");
+        if (recent.ShowDialog(this) != DialogResult.OK || recent.SelectedSale is null) return;
+
+        var fullSale = await _services.Sales.GetByReceiptNumberAsync(recent.SelectedSale.ReceiptNumber);
+        if (fullSale is null) { MessageBox.Show("Receipt not found.", "Not Found", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+        var originalCashier = await _services.Users.GetByIdAsync(fullSale.CashierUserId);
+        var receipt = _services.CheckoutService.BuildReceipt(fullSale, originalCashier?.DisplayName ?? _cashier.DisplayName, fullSale.CreatedAtUtc.ToLocalTime(), isReprint: true);
+        using var preview = new ReceiptPreviewDialog(receipt, _services);
+        preview.ShowDialog(this);
     }
 
     private async Task HoldCartAsync()
@@ -1566,7 +1661,9 @@ public sealed class PosView : UserControl
     {
         try
         {
-            var target = await _services.Settings.GetValueAsync("printer.target");
+            var target = await _services.Settings.GetValueAsync("drawer.target");
+            if (string.IsNullOrWhiteSpace(target))
+                target = await _services.Settings.GetValueAsync("printer.target");
             if (string.IsNullOrWhiteSpace(target)) return;
             await new EscPosCashDrawer(target.Trim()).OpenDrawerAsync();
         }
@@ -1577,16 +1674,18 @@ public sealed class PosView : UserControl
         }
     }
 
-    private void ToggleCustomerDisplay()
+    private async Task ToggleCustomerDisplayAsync(bool openOnly = false)
     {
         if (_customerDisplay is not null && !_customerDisplay.IsDisposed)
         {
+            if (openOnly) return;
             _customerDisplay.Close();
             _customerDisplay = null;
             _statusLabel.Text = "Customer display closed.";
             return;
         }
-        _customerDisplay = new CustomerDisplayForm("XONIT Supermarket");
+        var storeName = await _services.Settings.GetValueAsync("store.name") ?? "XONIT Supermarket";
+        _customerDisplay = new CustomerDisplayForm(storeName);
         _customerDisplay.MoveToSecondaryScreenIfAvailable();
         _customerDisplay.Show();
         RefreshCart();

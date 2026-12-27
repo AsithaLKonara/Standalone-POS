@@ -1,4 +1,4 @@
-﻿# XONIT Retail POS v5.0.0 — Clean Windows x64 Release Packager
+# XONIT Retail POS v5.0.0 — Clean Windows x64 Release Packager
 # Usage:
 #   Framework-dependent single-file (tiny exe, requires .NET 8 Desktop Runtime):
 #     .\scripts\publish-win-x64.ps1
@@ -38,31 +38,37 @@ New-Item -ItemType Directory -Force -Path `
 $r2rFlag = if ($SelfContained) { "true" } else { "false" }
 
 Write-Host "=== Publishing XONIT.RetailPOS.exe ($modeTag single-file, $Runtime) ==="
-dotnet publish "src/RetailPOS.Desktop/RetailPOS.Desktop.csproj" `
-    -c $Configuration `
-    -r $Runtime `
-    --self-contained $scFlag `
-    --no-restore `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=$scFlag `
-    -p:PublishReadyToRun=$r2rFlag `
-    -p:DebugType=None `
-    -p:DebugSymbols=false `
-    -o $packageDir
+$desktopArgs = @(
+    "publish", "src/RetailPOS.Desktop/RetailPOS.Desktop.csproj",
+    "-c", $Configuration,
+    "-r", $Runtime,
+    "--self-contained", $scFlag,
+    "-p:PublishSingleFile=true",
+    "-p:IncludeNativeLibrariesForSelfExtract=true",
+    "-p:EnableCompressionInSingleFile=$scFlag",
+    "-p:PublishReadyToRun=$r2rFlag",
+    "-p:DebugType=None",
+    "-p:DebugSymbols=false",
+    "-o", $packageDir
+)
+if (-not $SelfContained) { $desktopArgs += "--no-restore" }
+& dotnet @desktopArgs
 if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed with exit code $LASTEXITCODE" }
 
 Write-Host "=== Publishing RetailPOS.Updater.exe ($modeTag single-file, $Runtime) ==="
-dotnet publish "src/RetailPOS.Updater/RetailPOS.Updater.csproj" `
-    -c $Configuration `
-    -r $Runtime `
-    --self-contained $scFlag `
-    --no-restore `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:DebugType=None `
-    -p:DebugSymbols=false `
-    -o (Join-Path $packageDir "updater")
+$updaterArgs = @(
+    "publish", "src/RetailPOS.Updater/RetailPOS.Updater.csproj",
+    "-c", $Configuration,
+    "-r", $Runtime,
+    "--self-contained", $scFlag,
+    "-p:PublishSingleFile=true",
+    "-p:IncludeNativeLibrariesForSelfExtract=true",
+    "-p:DebugType=None",
+    "-p:DebugSymbols=false",
+    "-o", (Join-Path $packageDir "updater")
+)
+if (-not $SelfContained) { $updaterArgs += "--no-restore" }
+& dotnet @updaterArgs
 if ($LASTEXITCODE -ne 0) { throw "Updater publish failed with exit code $LASTEXITCODE" }
 
 Write-Host "=== Copying branding assets, docs, installer & launcher helpers ==="

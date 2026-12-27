@@ -79,6 +79,8 @@ public sealed class Customer
     public string? Email { get; set; }
     public string? Address { get; set; }
     public long? CustomerGroupId { get; set; }
+    public string? TinNumber { get; set; }
+    public bool IsVatRegistered { get; set; }
     public long CreditLimitMinor { get; set; }
     public long StoreCreditBalanceMinor { get; set; }
     public bool IsActive { get; set; } = true;
