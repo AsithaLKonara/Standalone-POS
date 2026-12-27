@@ -513,6 +513,15 @@ public sealed class ProductsView : UserControl
             PlaceholderText = "Detected brand, package size, provenance, origin, ingredients & attribution will appear here..."
         };
 
+        var lockMetaCheck = new CheckBox
+        {
+            Text = "Lock metadata",
+            Location = new Point(24, 502),
+            Width = 124,
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallBoldFont
+        };
+
         Product? activeExisting = existing;
         RetailPOS.Core.Interfaces.ExternalProductInfo? lastExternal = null;
         var addedCount = 0;
@@ -745,6 +754,9 @@ public sealed class ProductsView : UserControl
                     });
                 }
 
+                // Persist manual lock state for external metadata protection
+                await _services.BarcodeIntelligence.SetManualLockAsync(savedProductId, lockMetaCheck.Checked);
+
                 // Optional opening / top-up stock batch so item is immediately sellable at POS
                 var stockMilli = Quantity.ToMilliUnits(stockQty);
                 if (stockMilli > 0)
@@ -855,6 +867,52 @@ public sealed class ProductsView : UserControl
             }
         };
 
+        var loadImageBtn = XonitTheme.CreateSecondaryButton("Load Image", 36);
+        loadImageBtn.Location = new Point(24, 444);
+        loadImageBtn.Width = 122;
+        loadImageBtn.Click += async (_, _) =>
+        {
+            var code = barcodeBox.Text.Trim();
+            var url = lastExternal?.ImageUrl;
+            if (string.IsNullOrWhiteSpace(url) && existing is not null)
+            {
+                var metas = await _services.BarcodeIntelligence.GetExternalMetadataForProductAsync(existing.ProductId);
+                url = metas.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.ImageUrl))?.ImageUrl;
+            }
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                MessageBox.Show("No remote image URL found for this product. Run Smart Lookup first.", "Product Image", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            loadImageBtn.Enabled = false;
+            try
+            {
+                var path = await _services.ImageCache.DownloadOnDemandAsync(code, url);
+                if (path is null || !File.Exists(path))
+                {
+                    MessageBox.Show("Could not download image (offline or exceeds 2 MB limit).", "Product Image", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                using var imgDlg = XonitTheme.CreateModalDialog($"Product Image — {nameBox.Text}", 360, 360);
+                var pic = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
+                using var fs = File.OpenRead(path);
+                pic.Image = Image.FromStream(fs);
+                imgDlg.Controls.Add(pic);
+                imgDlg.ShowDialog(dlg);
+            }
+            finally
+            {
+                loadImageBtn.Enabled = true;
+            }
+        };
+
+        if (existing is not null)
+        {
+            var existingMetas = await _services.BarcodeIntelligence.GetExternalMetadataForProductAsync(existing.ProductId);
+            lockMetaCheck.Checked = existingMetas.Any(m => m.IsManuallyLocked);
+        }
+
         var cloneBtn = XonitTheme.CreateSecondaryButton("Clone Last", 36);
         cloneBtn.Location = new Point(155, 444);
         cloneBtn.Width = 186;
@@ -918,8 +976,8 @@ public sealed class ProductsView : UserControl
             XonitTheme.CreateFieldLabel("Category", 24, 266), catCombo,
             XonitTheme.CreateFieldLabel("Unit", 24, 302), unitCombo,
             infoBox,
-            cloneBtn, searchWebBtn,
-            saveNextBtn, saveCloseBtn
+            loadImageBtn, cloneBtn, searchWebBtn,
+            lockMetaCheck, saveNextBtn, saveCloseBtn
         });
         dlg.Shown += (_, _) => barcodeBox.Focus();
 
