@@ -28,7 +28,6 @@ bld/
 *.userosscache
 *.sln.docstates
 .vs/
-.vscode/
 .idea/
 *.DotSettings.user
 TestResults/
@@ -60,3 +59,5 @@ appsettings.Local.json
 project.lock.json
 project.fragment.lock.json
 artifacts/
+config.bat
+node_modules
