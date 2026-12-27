@@ -4,6 +4,7 @@ using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Backup;
+using RetailPOS.Infrastructure.Compliance;
 using RetailPOS.Infrastructure.Database;
 using RetailPOS.Infrastructure.External;
 using RetailPOS.Infrastructure.Hardware;
@@ -64,6 +65,7 @@ public sealed class AppServices : IDisposable
     public BarcodeLookupOrchestrator BarcodeOrchestrator { get; private set; }
     public IExternalBarcodeLookupService BarcodeLookup { get; private set; }
     public ProductImageCache ImageCache { get; }
+    public OfflineFiscalSubmissionQueue FiscalQueue { get; }
     public UpdateClientService Updates { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
@@ -111,6 +113,7 @@ public sealed class AppServices : IDisposable
         BarcodeOrchestrator = BarcodeLookupOrchestrator.CreateDefault(BarcodeIntelligence);
         BarcodeLookup = BarcodeOrchestrator;
         ImageCache = new ProductImageCache(Path.Combine(Paths.RootDirectory, "ImageCache"));
+        FiscalQueue = new OfflineFiscalSubmissionQueue(Path.Combine(Paths.RootDirectory, "FiscalQueue"));
         Updates = new UpdateClientService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);

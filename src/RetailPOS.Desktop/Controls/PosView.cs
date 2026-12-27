@@ -1459,8 +1459,23 @@ public sealed class PosView : UserControl
                     var serial = await _services.ZReports.AllocateMonthlyTaxInvoiceSerialAsync(DateTime.Now, storeCode);
                     result.Receipt.IsTaxInvoice = true;
                     result.Receipt.TaxInvoiceSerial = serial;
+
+                    var fiscalPayload = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        TaxInvoiceSerial = serial,
+                        ReceiptNumber = result.Sale.ReceiptNumber,
+                        SupplierTin = storeTin,
+                        BuyerTin = _selectedCustomer?.TinNumber,
+                        BuyerName = _selectedCustomer?.FullName,
+                        SaleDate = result.Sale.SaleDateLocal,
+                        TotalMinor = result.Sale.TotalMinor,
+                        SubtotalMinor = result.Sale.SubtotalMinor,
+                        DiscountMinor = result.Sale.ItemDiscountTotalMinor + result.Sale.BillDiscountMinor,
+                        Currency = "LKR"
+                    });
+                    await _services.FiscalQueue.EnqueueAsync("TAX_INVOICE", serial, fiscalPayload);
                 }
-                catch (Exception ex) { _services.Logger.Warning(ex, "Failed to allocate Tax Invoice serial."); }
+                catch (Exception ex) { _services.Logger.Warning(ex, "Failed to allocate or queue Tax Invoice serial."); }
             }
 
             if (appliedAutoPromoToCart && appliedPromoLines.Count > 0)
