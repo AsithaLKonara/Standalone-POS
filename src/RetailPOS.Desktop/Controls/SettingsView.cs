@@ -301,10 +301,33 @@ public sealed class SettingsView : UserControl
 
         var checkUpdateBtn = XonitTheme.CreatePrimaryButton("Check for Updates", 36);
         checkUpdateBtn.Location = new Point(580, 276);
-        checkUpdateBtn.Width = 175;
+        checkUpdateBtn.Width = 152;
         checkUpdateBtn.Click += async (_, _) => await CheckForUpdatesAsync();
 
-        var updateChannelLabel = XonitTheme.CreateFieldLabel("CHANNEL: STABLE", 768, 286);
+        var channelCombo = new ComboBox
+        {
+            Location = new Point(738, 282),
+            Width = 78,
+            DropDownStyle = ComboBoxStyle.DropDownList
+        };
+        channelCombo.Items.AddRange(new object[] { "stable", "beta" });
+        channelCombo.SelectedIndex = 0;
+        channelCombo.SelectedIndexChanged += async (_, _) =>
+        {
+            if (channelCombo.SelectedItem is string ch)
+                await _services.Settings.SetValueAsync("update.channel", ch);
+        };
+        _ = Task.Run(async () =>
+        {
+            var saved = await _services.Settings.GetValueAsync("update.channel") ?? "stable";
+            if (!IsDisposed && IsHandleCreated)
+                BeginInvoke(() => channelCombo.SelectedItem = saved == "beta" ? "beta" : "stable");
+        });
+
+        var updateHistBtn = XonitTheme.CreateSecondaryButton("History", 36);
+        updateHistBtn.Location = new Point(822, 276);
+        updateHistBtn.Width = 72;
+        updateHistBtn.Click += async (_, _) => await OpenUpdateHistoryDialogAsync();
 
         _licenseStatusLabel = new Label
         {
@@ -339,7 +362,7 @@ public sealed class SettingsView : UserControl
             _lastBackupInfoLabel,
             saveHwBtn, backupBtn, restoreBtn,
             XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 580, 22), _installIdLabel,
-            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, checkUpdateBtn, updateChannelLabel, _licenseStatusLabel, hwHint
+            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, checkUpdateBtn, channelCombo, updateHistBtn, _licenseStatusLabel, hwHint
         });
         systemTab.Controls.Add(topCard);
 
@@ -781,6 +804,22 @@ public sealed class SettingsView : UserControl
         {
             MessageBox.Show($"Could not open folder:\n{ex.Message}", "Open Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    private async Task OpenUpdateHistoryDialogAsync()
+    {
+        var history = await _services.Updates.GetUpdateHistoryAsync(50);
+        using var dlg = XonitTheme.CreateModalDialog("Software Update History", 680, 380);
+        var grid = XonitTheme.CreateStyledGrid();
+        grid.Columns.Add("From", "FROM");
+        grid.Columns.Add("To", "TO");
+        grid.Columns.Add("Status", "STATUS");
+        grid.Columns.Add("Date", "DATE (UTC)");
+        grid.Columns.Add("Message", "MESSAGE");
+        foreach (var h in history)
+            grid.Rows.Add(h.FromVersion, h.ToVersion, h.Status, h.ExecutedAtUtc.ToString("yyyy-MM-dd HH:mm"), h.Message ?? "-");
+        dlg.Controls.Add(grid);
+        dlg.ShowDialog(this);
     }
 
     private async Task CheckForUpdatesAsync()

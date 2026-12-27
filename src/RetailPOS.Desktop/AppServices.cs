@@ -134,6 +134,40 @@ public sealed class AppServices : IDisposable
         await RefreshBarcodeOrchestratorAsync(cancellationToken).ConfigureAwait(false);
         await EnsureDailyBackupAsync(cancellationToken).ConfigureAwait(false);
         await RunStartupIntegrityCheckAsync(cancellationToken).ConfigureAwait(false);
+        await IngestLastUpdateResultAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task IngestLastUpdateResultAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var resultPath = Path.Combine(Paths.UpdatesDirectory, "last_update_result.json");
+            if (!File.Exists(resultPath))
+                return;
+
+            var json = await File.ReadAllTextAsync(resultPath, cancellationToken).ConfigureAwait(false);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var toVer = root.TryGetProperty("ToVersion", out var tv) ? tv.GetString() ?? "unknown" : "unknown";
+            var status = root.TryGetProperty("Status", out var st) ? st.GetString() ?? "unknown" : "unknown";
+            var msg = root.TryGetProperty("Message", out var m) ? m.GetString() : null;
+            var currentVer = typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "5.1.0";
+
+            await Updates.RecordUpdateHistoryAsync(new RetailPOS.Core.Entities.UpdateHistoryRecord
+            {
+                FromVersion = currentVer,
+                ToVersion = toVer,
+                Status = status,
+                Message = msg,
+                ExecutedAtUtc = DateTime.UtcNow
+            }, cancellationToken).ConfigureAwait(false);
+
+            File.Delete(resultPath);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Could not ingest last_update_result.json.");
+        }
     }
 
     public async Task RunStartupIntegrityCheckAsync(CancellationToken cancellationToken = default)
