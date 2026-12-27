@@ -237,7 +237,7 @@ public sealed class MainForm : Form, IMessageFilter
         {
             "dashboard" => new DashboardView(_services, OpenInventoryWithMode),
             "pos" => _activePosView = new PosView(_services, _currentUser),
-            "products" => new ProductsView(_services),
+            "products" => new ProductsView(_services, currentUserId: _currentUser.UserId),
             "inventory" => new InventoryView(_services, _currentUser),
             "purchasing" => new RestockingView(_services, _currentUser),
             "suppliers" => new RestockingView(_services, _currentUser),

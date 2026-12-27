@@ -171,15 +171,23 @@ public sealed class ProductRepository : IProductRepository
 
     public async Task<Product?> GetByBarcodeAsync(string barcode, CancellationToken cancellationToken = default)
     {
+        var clean = barcode.Trim();
+        var compact = new string(clean.Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray());
+        var gtin14 = (compact.Length is >= 8 and <= 14 && compact.All(char.IsAsciiDigit))
+            ? compact.PadLeft(14, '0')
+            : null;
+
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var row = await conn.QuerySingleOrDefaultAsync<ProductRow>(
             $"""
             {ProductSelectSql}
-            INNER JOIN Barcodes bc ON bc.ProductId = p.ProductId
-            WHERE bc.Barcode = @Barcode COLLATE NOCASE AND p.IsActive = 1
+            WHERE p.IsActive = 1 AND (
+                EXISTS (SELECT 1 FROM Barcodes bc WHERE bc.ProductId = p.ProductId AND (bc.Barcode = @Barcode COLLATE NOCASE OR bc.Barcode = @Compact COLLATE NOCASE OR (@Gtin14 IS NOT NULL AND bc.NormalizedGtin14 = @Gtin14)))
+                OR EXISTS (SELECT 1 FROM ProductUnitConversions uc WHERE uc.ProductId = p.ProductId AND uc.IsActive = 1 AND (uc.Barcode = @Barcode COLLATE NOCASE OR uc.Barcode = @Compact COLLATE NOCASE))
+            )
             LIMIT 1;
             """,
-            new { Barcode = barcode.Trim(), TodayLocal = TodayLocalString() }).ConfigureAwait(false);
+            new { Barcode = clean, Compact = compact, Gtin14 = gtin14, TodayLocal = TodayLocalString() }).ConfigureAwait(false);
         return row?.ToEntity();
     }
 
@@ -206,14 +214,32 @@ public sealed class ProductRepository : IProductRepository
 
         if (!string.IsNullOrWhiteSpace(query.SearchText))
         {
-            var term = $"%{query.SearchText.Trim()}%";
-            parameters.Add("Term", term);
-            parameters.Add("ExactTerm", query.SearchText.Trim());
+            var rawTerm = query.SearchText.Trim();
+            var compact = new string(rawTerm.Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray());
+            var gtin14 = (compact.Length is >= 8 and <= 14 && compact.All(char.IsAsciiDigit))
+                ? compact.PadLeft(14, '0')
+                : null;
+            parameters.Add("Term", $"%{rawTerm}%");
+            parameters.Add("CompactTerm", $"%{compact}%");
+            parameters.Add("Gtin14", gtin14);
             where.Add("""
                 (p.ProductName LIKE @Term COLLATE NOCASE
                  OR p.Sku LIKE @Term COLLATE NOCASE
-                 OR p.PrimaryBarcode = @ExactTerm COLLATE NOCASE
-                 OR EXISTS (SELECT 1 FROM Barcodes bc WHERE bc.ProductId = p.ProductId AND bc.Barcode = @ExactTerm COLLATE NOCASE))
+                 OR p.PrimaryBarcode LIKE @Term COLLATE NOCASE
+                 OR p.PrimaryBarcode LIKE @CompactTerm COLLATE NOCASE
+                 OR EXISTS (
+                     SELECT 1 FROM Barcodes bc
+                     WHERE bc.ProductId = p.ProductId
+                       AND (bc.Barcode LIKE @Term COLLATE NOCASE
+                            OR bc.Barcode LIKE @CompactTerm COLLATE NOCASE
+                            OR (@Gtin14 IS NOT NULL AND bc.NormalizedGtin14 = @Gtin14))
+                 )
+                 OR EXISTS (
+                     SELECT 1 FROM ProductUnitConversions uc
+                     WHERE uc.ProductId = p.ProductId
+                       AND uc.IsActive = 1
+                       AND (uc.Barcode LIKE @Term COLLATE NOCASE OR uc.Barcode LIKE @CompactTerm COLLATE NOCASE)
+                 ))
                 """);
         }
 

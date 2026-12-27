@@ -749,10 +749,15 @@ public sealed class PosView : UserControl
         var query = _scanBox.Text.Trim();
         if (query.Length == 0) { HideSearchDropdown(); return; }
 
+        var effectiveQuery = query;
+        var analysis = BarcodeIntelligenceEngine.Analyze(query);
+        if (!string.IsNullOrEmpty(analysis.LookupBarcode) && analysis.Format is BarcodeFormat.Gs1128 or BarcodeFormat.Gtin14)
+            effectiveQuery = analysis.LookupBarcode;
+
         var version = ++_searchRequestVersion;
         try
         {
-            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = query, Page = 1, PageSize = 10 });
+            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = effectiveQuery, Page = 1, PageSize = 10 });
             if (version != _searchRequestVersion || IsDisposed) return;
 
             _searchResults = page.Items;

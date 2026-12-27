@@ -12,6 +12,7 @@ public sealed class ProductsView : UserControl
 {
     private readonly AppServices _services;
     private readonly Action? _onAlertsChanged;
+    private readonly long? _currentUserId;
 
     private readonly Label _totalCountLabel = new();
     private readonly Label _lowStockCountLabel = new();
@@ -31,10 +32,11 @@ public sealed class ProductsView : UserControl
     private bool _initializing = true;
     private const int PageSize = 50;
 
-    public ProductsView(AppServices services, Action? onAlertsChanged = null)
+    public ProductsView(AppServices services, Action? onAlertsChanged = null, long? currentUserId = null)
     {
         _services = services;
         _onAlertsChanged = onAlertsChanged;
+        _currentUserId = currentUserId;
         Dock = DockStyle.Fill;
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
@@ -331,9 +333,18 @@ public sealed class ProductsView : UserControl
         var catId = _categoryFilterCombo.SelectedItem is FilterItem<long?> c ? c.Value : null;
         var stockFilter = _stockFilterCombo.SelectedItem is FilterItem<StockStatusFilter> sf ? sf.Value : StockStatusFilter.All;
 
+        var rawSearch = _searchBox.Text.Trim();
+        var effectiveSearch = rawSearch;
+        if (!string.IsNullOrEmpty(rawSearch))
+        {
+            var analysis = BarcodeIntelligenceEngine.Analyze(rawSearch);
+            if (!string.IsNullOrEmpty(analysis.LookupBarcode) && analysis.Format is Core.Enums.BarcodeFormat.Gs1128 or Core.Enums.BarcodeFormat.Gtin14)
+                effectiveSearch = analysis.LookupBarcode;
+        }
+
         var page = await _services.ProductService.SearchAsync(new ProductSearchQuery
         {
-            SearchText = _searchBox.Text,
+            SearchText = effectiveSearch,
             CategoryId = catId,
             StockFilter = stockFilter,
             IncludeInactive = _includeInactiveCheck.Checked,
@@ -409,34 +420,56 @@ public sealed class ProductsView : UserControl
         var units = await _services.ProductService.GetUnitsAsync();
         if (categories.Count == 0 || units.Count == 0) return;
 
-        using var dlg = XonitTheme.CreateModalDialog(existing is null ? "New Product — Smart Barcode Lookup" : $"Edit Product — {existing.Sku}", 500, 500);
-        var barcodeBox = new TextBox { Location = new Point(155, 22), Width = 206, Text = existing?.PrimaryBarcode ?? "", PlaceholderText = "Scan EAN-13 / UPC-A / EAN-8" };
-        var lookupBtn = XonitTheme.CreateSecondaryButton("Smart Lookup", 26);
-        lookupBtn.Location = new Point(368, 20);
-        lookupBtn.Width = 108;
+        using var dlg = XonitTheme.CreateModalDialog(existing is null ? "New Product — Rapid Scan & Auto-Fill" : $"Edit Product — {existing.Sku}", 560, 540);
+        var barcodeBox = new TextBox { Location = new Point(155, 22), Width = 230, Text = existing?.PrimaryBarcode ?? "", PlaceholderText = "Scan EAN-13 / UPC-A / EAN-8 + Enter" };
+        var lookupBtn = XonitTheme.CreateSecondaryButton("Smart Lookup", 30);
+        lookupBtn.Location = new Point(392, 19);
+        lookupBtn.Width = 104;
+        var retryBtn = XonitTheme.CreateSecondaryButton("↻", 30);
+        retryBtn.Location = new Point(500, 19);
+        retryBtn.Width = 36;
+        new ToolTip().SetToolTip(retryBtn, "Force online refresh (bypass local cache)");
 
         var lookupStatusLabel = new Label
         {
-            Text = existing is null ? "Scan barcode & click Smart Lookup (local DB first, then Open Food Facts)." : "",
-            Location = new Point(24, 52),
-            Size = new Size(452, 20),
+            Text = existing is null ? "Scan barcode → auto-fills via GTIN/Open Facts → enter Cost & Price → Enter to save & scan next." : "",
+            Location = new Point(24, 54),
+            Size = new Size(512, 20),
             ForeColor = XonitTheme.TextSecondary,
             Font = XonitTheme.SmallFont
         };
 
-        var nameBox = new TextBox { Location = new Point(155, 80), Width = 321, Text = existing?.ProductName ?? "" };
-        var skuBox = new TextBox { Location = new Point(155, 116), Width = 321, Text = existing?.Sku ?? "" };
-        var costBox = new TextBox { Location = new Point(155, 152), Width = 321, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.CostPriceMinor).ToString("0.00") };
-        var priceBox = new TextBox { Location = new Point(155, 188), Width = 321, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.SellingPriceMinor).ToString("0.00") };
-        var reorderBox = new TextBox { Location = new Point(155, 224), Width = 321, Text = existing is null ? "5" : Quantity.FromMilliUnits(existing.ReorderLevelMilli).ToString("0.###") };
-        var catCombo = new ComboBox { Location = new Point(155, 260), Width = 321, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = categories.ToList(), DisplayMember = "Name", ValueMember = "CategoryId" };
-        var unitCombo = new ComboBox { Location = new Point(155, 296), Width = 321, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = units.ToList(), DisplayMember = "Code", ValueMember = "UnitId" };
+        var nameBox = new TextBox { Location = new Point(155, 82), Width = 381, Text = existing?.ProductName ?? "" };
+        var skuBox = new TextBox { Location = new Point(155, 118), Width = 381, Text = existing?.Sku ?? "" };
+        var costBox = new TextBox { Location = new Point(155, 154), Width = 175, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.CostPriceMinor).ToString("0.00") };
+        var priceBox = new TextBox { Location = new Point(155, 190), Width = 175, Text = existing is null ? "0.00" : Money.FromMinorUnits(existing.SellingPriceMinor).ToString("0.00") };
+        var marginLabel = new Label
+        {
+            Text = "Margin: —",
+            Location = new Point(342, 158),
+            Size = new Size(194, 20),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallBoldFont
+        };
+        var reorderBox = new TextBox { Location = new Point(155, 226), Width = 175, Text = existing is null ? "5" : Quantity.FromMilliUnits(existing.ReorderLevelMilli).ToString("0.###") };
+        var qtyLabel = XonitTheme.CreateFieldLabel(existing is null ? "OPENING STOCK" : "ADD STOCK QTY", 342, 206);
+        var qtyBox = new TextBox { Location = new Point(342, 226), Width = 194, Text = "0", PlaceholderText = "e.g. 25 or 12.5" };
+        var sessionCountLabel = new Label
+        {
+            Text = existing is null ? "Added this session: 0" : $"Current stock: {Quantity.Format(existing.AvailableStockMilli)} {existing.UnitCode}",
+            Location = new Point(342, 194),
+            Size = new Size(194, 16),
+            ForeColor = XonitTheme.Primary,
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold)
+        };
+        var catCombo = new ComboBox { Location = new Point(155, 262), Width = 381, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = categories.ToList(), DisplayMember = "Name", ValueMember = "CategoryId" };
+        var unitCombo = new ComboBox { Location = new Point(155, 298), Width = 381, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = units.ToList(), DisplayMember = "Code", ValueMember = "UnitId" };
         if (existing is not null) { catCombo.SelectedValue = existing.CategoryId; unitCombo.SelectedValue = existing.UnitId; }
 
         var infoBox = new TextBox
         {
-            Location = new Point(24, 336),
-            Size = new Size(452, 82),
+            Location = new Point(24, 340),
+            Size = new Size(512, 92),
             Multiline = true,
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
@@ -446,16 +479,41 @@ public sealed class ProductsView : UserControl
             PlaceholderText = "Detected brand, package size, provenance, origin, ingredients & attribution will appear here..."
         };
 
+        Product? activeExisting = existing;
         RetailPOS.Core.Interfaces.ExternalProductInfo? lastExternal = null;
+        var addedCount = 0;
+        var savedAny = false;
 
-        async Task RunSmartLookupAsync()
+        void UpdateMarginPreview()
+        {
+            if (decimal.TryParse(costBox.Text, out var c) && decimal.TryParse(priceBox.Text, out var s) && s > 0)
+            {
+                var diff = s - c;
+                var pct = c > 0 ? (diff / c) * 100m : 100m;
+                marginLabel.ForeColor = diff < 0 ? XonitTheme.Danger : XonitTheme.SuccessText;
+                marginLabel.Text = diff < 0
+                    ? $"LOSS: {diff:0.00} ({pct:0.0}%)"
+                    : $"Margin: +{diff:0.00} ({pct:0.0}%)";
+            }
+            else
+            {
+                marginLabel.ForeColor = XonitTheme.TextSecondary;
+                marginLabel.Text = "Margin: —";
+            }
+        }
+        costBox.TextChanged += (_, _) => UpdateMarginPreview();
+        priceBox.TextChanged += (_, _) => UpdateMarginPreview();
+        UpdateMarginPreview();
+
+        async Task RunSmartLookupAsync(bool forceRefresh = false)
         {
             var rawCode = barcodeBox.Text.Trim();
             if (string.IsNullOrEmpty(rawCode)) return;
 
             lookupBtn.Enabled = false;
+            retryBtn.Enabled = false;
             lookupStatusLabel.ForeColor = XonitTheme.TextSecondary;
-            lookupStatusLabel.Text = "Analyzing barcode & checking local database...";
+            lookupStatusLabel.Text = forceRefresh ? "Refreshing online providers..." : "Analyzing barcode & checking local database...";
             try
             {
                 var analysis = RetailPOS.Application.Services.BarcodeIntelligenceEngine.Analyze(rawCode);
@@ -463,39 +521,78 @@ public sealed class ProductsView : UserControl
 
                 // 1. Offline-first: check local SQLite first
                 var local = await _services.ProductService.LookupByBarcodeAsync(lookupCode);
-                if (local is not null && (existing is null || local.ProductId != existing.ProductId))
+                if (local is not null && (activeExisting is null || local.ProductId != activeExisting.ProductId))
                 {
                     lookupStatusLabel.ForeColor = XonitTheme.Warning;
-                    lookupStatusLabel.Text = $"{analysis.Summary} · Already registered: {local.ProductName} ({local.Sku})";
+                    lookupStatusLabel.Text = $"Item already added: {local.ProductName} ({local.Sku})";
+
+                    if (existing is null)
+                    {
+                        var editNow = MessageBox.Show(
+                            $"Item already added!\n\n" +
+                            $"Name: {local.ProductName}\n" +
+                            $"SKU: {local.Sku}\n" +
+                            $"Price: {Money.Format(local.SellingPriceMinor)}\n" +
+                            $"Stock: {Quantity.Format(local.AvailableStockMilli)} {local.UnitCode}\n\n" +
+                            $"Load it here to update Cost / Selling Price / Add Stock?",
+                            "Item Already Added",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Information);
+                        if (editNow == DialogResult.Yes)
+                        {
+                            activeExisting = local;
+                            nameBox.Text = local.ProductName;
+                            skuBox.Text = local.Sku;
+                            barcodeBox.Text = local.PrimaryBarcode ?? lookupCode;
+                            costBox.Text = Money.FromMinorUnits(local.CostPriceMinor).ToString("0.00");
+                            priceBox.Text = Money.FromMinorUnits(local.SellingPriceMinor).ToString("0.00");
+                            reorderBox.Text = Quantity.FromMilliUnits(local.ReorderLevelMilli).ToString("0.###");
+                            qtyLabel.Text = "ADD STOCK QTY";
+                            qtyBox.Text = "0";
+                            sessionCountLabel.Text = $"Current stock: {Quantity.Format(local.AvailableStockMilli)} {local.UnitCode}";
+                            catCombo.SelectedValue = local.CategoryId;
+                            unitCombo.SelectedValue = local.UnitId;
+                            lookupStatusLabel.ForeColor = XonitTheme.Primary;
+                            lookupStatusLabel.Text = $"Loaded existing product '{local.ProductName}'. Update Cost/Price/Add Stock and press Enter.";
+                            costBox.Focus();
+                            costBox.SelectAll();
+                            return;
+                        }
+                    }
+
+                    barcodeBox.Focus();
+                    barcodeBox.SelectAll();
                     return;
                 }
 
                 // 2. Multi-provider orchestrator with negative caching, retry & provenance
-                lookupStatusLabel.Text = $"{analysis.Summary} · Searching providers...";
-                var detailed = await _services.BarcodeOrchestrator.LookupDetailedAsync(rawCode);
+                lookupStatusLabel.Text = $"{analysis.Summary} · Searching GTIN / Open Facts APIs...";
+                var detailed = await _services.BarcodeOrchestrator.LookupDetailedAsync(rawCode, forceRefresh: forceRefresh);
                 lastExternal = detailed.Product;
+
+                if (string.IsNullOrWhiteSpace(skuBox.Text))
+                    skuBox.Text = $"BAR-{lookupCode[^Math.Min(8, lookupCode.Length)..]}";
 
                 if (detailed.Product is null)
                 {
                     lookupStatusLabel.ForeColor = XonitTheme.Warning;
-                    lookupStatusLabel.Text = detailed.StatusMessage ?? analysis.Summary;
+                    lookupStatusLabel.Text = $"{detailed.StatusMessage ?? analysis.Summary} — enter name, cost & price.";
                     if (analysis.BatchOrLot is not null || analysis.ExpiryDate.HasValue)
                     {
                         infoBox.Text = $"Barcode Intelligence: {analysis.Summary}\r\n"
                             + $"GTIN-14: {analysis.NormalizedGtin14 ?? "-"}\r\n"
                             + $"Lot/Batch: {analysis.BatchOrLot ?? "-"}  |  Expiry: {analysis.ExpiryDate?.ToString("yyyy-MM-dd") ?? "-"}";
                     }
+                    nameBox.Focus();
+                    nameBox.SelectAll();
                     return;
                 }
 
                 var external = detailed.Product;
                 barcodeBox.Text = lookupCode;
                 var suggested = external.GetSuggestedDisplayName();
-                if (!string.IsNullOrWhiteSpace(suggested) && (existing is null || string.IsNullOrWhiteSpace(nameBox.Text)))
+                if (!string.IsNullOrWhiteSpace(suggested) && (activeExisting is null || string.IsNullOrWhiteSpace(nameBox.Text)))
                     nameBox.Text = suggested;
-
-                if (string.IsNullOrWhiteSpace(skuBox.Text))
-                    skuBox.Text = $"BAR-{lookupCode[^Math.Min(8, lookupCode.Length)..]}";
 
                 // Auto-match category if an existing local category matches
                 if (!string.IsNullOrWhiteSpace(external.Category))
@@ -506,13 +603,15 @@ public sealed class ProductsView : UserControl
                     if (matchCat is not null) catCombo.SelectedValue = matchCat.CategoryId;
                 }
 
-                // Auto-match unit from package size (e.g. 500ml -> ML, 1.5l -> L, 250g -> G, 1kg -> KG)
+                // Strict regex unit matching from package size (prevents "10 bags" -> G or "salt" -> L)
                 if (!string.IsNullOrWhiteSpace(external.PackageSize))
                 {
-                    var sz = external.PackageSize.ToLowerInvariant();
-                    string? unitCode = sz.Contains("ml") ? "ML" : sz.Contains("kg") ? "KG" : sz.Contains("g") ? "G" : sz.Contains("l") ? "L" : null;
-                    if (unitCode is not null)
+                    var unitMatch = System.Text.RegularExpressions.Regex.Match(
+                        external.PackageSize.ToLowerInvariant(),
+                        @"\b\d+(?:[.,]\d+)?\s*(ml|kg|g|l)\b");
+                    if (unitMatch.Success)
                     {
+                        var unitCode = unitMatch.Groups[1].Value.ToUpperInvariant();
                         var matchUnit = units.FirstOrDefault(u => string.Equals(u.Code, unitCode, StringComparison.OrdinalIgnoreCase));
                         if (matchUnit is not null) unitCombo.SelectedValue = matchUnit.UnitId;
                     }
@@ -527,38 +626,34 @@ public sealed class ProductsView : UserControl
                     + $"Origin/Mfg: {external.CountryOfOrigin ?? external.Manufacturer ?? "-"}  |  Ingredients: {external.Ingredients ?? "-"}\r\n"
                     + $"{attribution}";
 
-                lookupStatusLabel.ForeColor = XonitTheme.Success;
-                lookupStatusLabel.Text = $"Found ({external.Source})! Enter cost & selling price, then save offline.";
+                lookupStatusLabel.ForeColor = XonitTheme.SuccessText;
+                lookupStatusLabel.Text = $"Auto-filled from {external.Source}! Type Cost → Enter → Price → Enter.";
                 costBox.Focus();
+                costBox.SelectAll();
             }
             finally
             {
                 lookupBtn.Enabled = true;
+                retryBtn.Enabled = true;
             }
         }
 
-        lookupBtn.Click += async (_, _) => await RunSmartLookupAsync();
-        barcodeBox.KeyDown += async (_, e) =>
-        {
-            if (e.KeyCode == Keys.Enter)
-            {
-                e.SuppressKeyPress = true;
-                await RunSmartLookupAsync();
-            }
-        };
-
-        var saveBtn = XonitTheme.CreatePrimaryButton(existing is null ? "Save Product (Offline Cache)" : "Save Changes", 40);
-        saveBtn.Location = new Point(155, 434);
-        saveBtn.Width = 321;
-        saveBtn.Click += async (_, _) =>
+        async Task SaveProductAsync(bool scanNext)
         {
             try
             {
                 decimal.TryParse(costBox.Text, out var cost);
                 decimal.TryParse(priceBox.Text, out var price);
                 decimal.TryParse(reorderBox.Text, out var reorder);
+                if (!decimal.TryParse(qtyBox.Text, out var stockQty) || stockQty < 0m)
+                {
+                    MessageBox.Show("Opening / Add Stock quantity must be 0 or greater.", "Invalid Quantity", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    qtyBox.Focus();
+                    qtyBox.SelectAll();
+                    return;
+                }
                 long savedProductId;
-                if (existing is null)
+                if (activeExisting is null)
                 {
                     savedProductId = await _services.ProductService.CreateProductAsync(new Product
                     {
@@ -574,16 +669,16 @@ public sealed class ProductsView : UserControl
                 }
                 else
                 {
-                    existing.ProductName = nameBox.Text;
-                    existing.Sku = skuBox.Text;
-                    existing.PrimaryBarcode = barcodeBox.Text;
-                    existing.CostPriceMinor = Money.ToMinorUnits(cost);
-                    existing.SellingPriceMinor = Money.ToMinorUnits(price);
-                    existing.ReorderLevelMilli = Quantity.ToMilliUnits(Math.Max(0m, reorder));
-                    existing.CategoryId = (long)catCombo.SelectedValue!;
-                    existing.UnitId = (long)unitCombo.SelectedValue!;
-                    await _services.ProductService.UpdateProductAsync(existing);
-                    savedProductId = existing.ProductId;
+                    activeExisting.ProductName = nameBox.Text;
+                    activeExisting.Sku = skuBox.Text;
+                    activeExisting.PrimaryBarcode = barcodeBox.Text;
+                    activeExisting.CostPriceMinor = Money.ToMinorUnits(cost);
+                    activeExisting.SellingPriceMinor = Money.ToMinorUnits(price);
+                    activeExisting.ReorderLevelMilli = Quantity.ToMilliUnits(Math.Max(0m, reorder));
+                    activeExisting.CategoryId = (long)catCombo.SelectedValue!;
+                    activeExisting.UnitId = (long)unitCombo.SelectedValue!;
+                    await _services.ProductService.UpdateProductAsync(activeExisting);
+                    savedProductId = activeExisting.ProductId;
                 }
 
                 // Persist enriched external metadata & field provenance to SQLite
@@ -615,32 +710,140 @@ public sealed class ProductsView : UserControl
                         RetrievedAtUtc = DateTime.UtcNow
                     });
                 }
+
+                // Optional opening / top-up stock batch so item is immediately sellable at POS
+                var stockMilli = Quantity.ToMilliUnits(stockQty);
+                if (stockMilli > 0)
+                {
+                    var batchPrefix = activeExisting is null ? "OPEN" : "TOPUP";
+                    await _services.InventoryService.ReceiveBatchAsync(new StockBatch
+                    {
+                        BatchNumber = $"{batchPrefix}-{DateTime.Now:yyyyMMdd-HHmmss}-{savedProductId}",
+                        ProductId = savedProductId,
+                        ReceivedQuantityMilli = stockMilli,
+                        UnitCostMinor = Money.ToMinorUnits(Math.Max(0m, cost)),
+                        ReceivedAtUtc = DateTime.UtcNow
+                    }, _currentUserId);
+                }
+
+                savedAny = true;
+                if (scanNext && existing is null)
+                {
+                    addedCount++;
+                    var savedName = nameBox.Text.Trim();
+                    activeExisting = null;
+                    lastExternal = null;
+                    barcodeBox.Clear();
+                    nameBox.Clear();
+                    skuBox.Clear();
+                    costBox.Text = "0.00";
+                    priceBox.Text = "0.00";
+                    qtyBox.Text = "0";
+                    qtyLabel.Text = "OPENING STOCK";
+                    infoBox.Clear();
+                    sessionCountLabel.Text = $"Added this session: {addedCount}";
+                    lookupStatusLabel.ForeColor = XonitTheme.SuccessText;
+                    lookupStatusLabel.Text = stockMilli > 0
+                        ? $"Saved '{savedName}' (+{Quantity.Format(stockMilli)} stock)! Scan next barcode."
+                        : $"Saved '{savedName}'! Ready — scan next barcode.";
+                    barcodeBox.Focus();
+                    return;
+                }
+
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
+            }
+            catch (RetailPOS.Core.Exceptions.DuplicateKeyException ex)
+            {
+                lookupStatusLabel.ForeColor = XonitTheme.Warning;
+                lookupStatusLabel.Text = $"Item already added: {ex.Message}";
+                MessageBox.Show($"Item already added!\n\n{ex.Message}", "Item Already Added", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                barcodeBox.Focus();
+                barcodeBox.SelectAll();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(ex.Message, "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        lookupBtn.Click += async (_, _) => await RunSmartLookupAsync(forceRefresh: false);
+        retryBtn.Click += async (_, _) => await RunSmartLookupAsync(forceRefresh: true);
+        barcodeBox.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await RunSmartLookupAsync(forceRefresh: false);
+            }
         };
+        nameBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                costBox.Focus();
+                costBox.SelectAll();
+            }
+        };
+        costBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                priceBox.Focus();
+                priceBox.SelectAll();
+            }
+        };
+        priceBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                qtyBox.Focus();
+                qtyBox.SelectAll();
+            }
+        };
+        qtyBox.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await SaveProductAsync(scanNext: existing is null);
+            }
+        };
+
+        var saveNextBtn = XonitTheme.CreatePrimaryButton("Save & Scan Next  (Enter)", 44);
+        saveNextBtn.Location = new Point(155, 450);
+        saveNextBtn.Width = 228;
+        saveNextBtn.Visible = existing is null;
+        saveNextBtn.Click += async (_, _) => await SaveProductAsync(scanNext: true);
+
+        var saveCloseBtn = existing is null
+            ? XonitTheme.CreateSecondaryButton("Save & Close", 44)
+            : XonitTheme.CreatePrimaryButton("Save Changes", 44);
+        saveCloseBtn.Location = existing is null ? new Point(392, 450) : new Point(155, 450);
+        saveCloseBtn.Width = existing is null ? 144 : 381;
+        saveCloseBtn.Click += async (_, _) => await SaveProductAsync(scanNext: false);
 
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("Primary Barcode", 24, 26), barcodeBox, lookupBtn,
+            XonitTheme.CreateFieldLabel("Primary Barcode", 24, 26), barcodeBox, lookupBtn, retryBtn,
             lookupStatusLabel,
-            XonitTheme.CreateFieldLabel("Product Name", 24, 84), nameBox,
-            XonitTheme.CreateFieldLabel("SKU", 24, 120), skuBox,
-            XonitTheme.CreateFieldLabel("Cost Price", 24, 156), costBox,
-            XonitTheme.CreateFieldLabel("Selling Price", 24, 192), priceBox,
-            XonitTheme.CreateFieldLabel("Reorder Level", 24, 228), reorderBox,
-            XonitTheme.CreateFieldLabel("Category", 24, 264), catCombo,
-            XonitTheme.CreateFieldLabel("Unit", 24, 300), unitCombo,
+            XonitTheme.CreateFieldLabel("Product Name", 24, 86), nameBox,
+            XonitTheme.CreateFieldLabel("SKU", 24, 122), skuBox,
+            XonitTheme.CreateFieldLabel("Cost Price", 24, 158), costBox, marginLabel,
+            XonitTheme.CreateFieldLabel("Selling Price", 24, 194), priceBox, sessionCountLabel,
+            XonitTheme.CreateFieldLabel("Reorder Level", 24, 230), reorderBox, qtyLabel, qtyBox,
+            XonitTheme.CreateFieldLabel("Category", 24, 266), catCombo,
+            XonitTheme.CreateFieldLabel("Unit", 24, 302), unitCombo,
             infoBox,
-            saveBtn
+            saveNextBtn, saveCloseBtn
         });
-        dlg.AcceptButton = saveBtn;
+        dlg.Shown += (_, _) => barcodeBox.Focus();
 
-        if (dlg.ShowDialog(this) == DialogResult.OK)
+        dlg.ShowDialog(this);
+        if (savedAny)
             await LoadProductsAsync();
     }
 

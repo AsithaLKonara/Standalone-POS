@@ -492,13 +492,24 @@ public sealed class ProductPickerDialog : Form
 
     private async Task LoadAsync()
     {
-        var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = _searchBox.Text.Trim(), Page = 1, PageSize = 100 });
+        var raw = _searchBox.Text.Trim();
+        var effective = raw;
+        if (!string.IsNullOrEmpty(raw))
+        {
+            var analysis = BarcodeIntelligenceEngine.Analyze(raw);
+            if (!string.IsNullOrEmpty(analysis.LookupBarcode) && analysis.Format is BarcodeFormat.Gs1128 or BarcodeFormat.Gtin14)
+                effective = analysis.LookupBarcode;
+        }
+
+        var page = await _services.ProductService.SearchAsync(new ProductSearchQuery { SearchText = effective, Page = 1, PageSize = 100 });
         _results = page.Items;
         _grid.SuspendLayout();
         _grid.Rows.Clear();
         foreach (var p in _results)
             _grid.Rows.Add(p.Sku, p.ProductName, p.PrimaryBarcode ?? "-", $"{Quantity.Format(p.AvailableStockMilli)} {p.UnitCode}");
         _grid.ResumeLayout();
+        if (_results.Count > 0)
+            _grid.Rows[0].Selected = true;
     }
 
     private void ConfirmSelection()

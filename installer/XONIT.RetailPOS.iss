@@ -22,11 +22,12 @@ Name: "{commonappdata}\XONIT\RetailPOS\Config"
 Name: "{commonappdata}\XONIT\RetailPOS\Updates"
 
 [Files]
-Source: "..\publish\win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\release\XONIT-RetailPOS-v5.0.0-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\XONIT Retail POS"; Filename: "{app}\XONIT.RetailPOS.exe"
-Name: "{commondesktop}\XONIT Retail POS"; Filename: "{app}\XONIT.RetailPOS.exe"
+Name: "{group}\XONIT Retail POS"; Filename: "{app}\XONIT.RetailPOS.exe"; IconFilename: "{app}\app\xonit_icon.ico"
+Name: "{group}\XONIT Retail POS (Kiosk)"; Filename: "{app}\XONIT.RetailPOS.exe"; Parameters: "--kiosk"; IconFilename: "{app}\app\xonit_icon.ico"
+Name: "{commondesktop}\XONIT Retail POS"; Filename: "{app}\XONIT.RetailPOS.exe"; IconFilename: "{app}\app\xonit_icon.ico"
 
 [Run]
 Filename: "{app}\XONIT.RetailPOS.exe"; Description: "Launch XONIT Retail POS"; Flags: nowait postinstall skipifsilent
