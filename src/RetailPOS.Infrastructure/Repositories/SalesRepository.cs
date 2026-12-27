@@ -228,6 +228,9 @@ public sealed class SalesRepository : ISalesRepository
                     },
                     transaction: tx).ConfigureAwait(false);
 
+                item.SaleItemId = saleItemId;
+                item.SaleId = saleId;
+
                 foreach (var alloc in allocations)
                 {
                     await conn.ExecuteAsync(

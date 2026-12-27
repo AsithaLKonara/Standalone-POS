@@ -149,6 +149,15 @@ public sealed class ProductRepository : IProductRepository
 
     public ProductRepository(ISqliteConnectionFactory connectionFactory) => _connectionFactory = connectionFactory;
 
+    private static string? NormalizeGtin14(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var compact = new string(raw.Trim().Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray());
+        return (compact.Length is >= 8 and <= 14 && compact.All(char.IsAsciiDigit))
+            ? compact.PadLeft(14, '0')
+            : null;
+    }
+
     private static string TodayLocalString() => DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     public async Task<Product?> GetByIdAsync(long productId, CancellationToken cancellationToken = default)
@@ -335,8 +344,8 @@ public sealed class ProductRepository : IProductRepository
                 var primary = product.PrimaryBarcode.Trim();
                 allBarcodes.Add(primary);
                 await conn.ExecuteAsync(
-                    "INSERT INTO Barcodes (ProductId, Barcode, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, 1, @Now);",
-                    new { ProductId = productId, Barcode = primary, Now = now },
+                    "INSERT INTO Barcodes (ProductId, Barcode, NormalizedGtin14, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, @Gtin14, 1, @Now);",
+                    new { ProductId = productId, Barcode = primary, Gtin14 = NormalizeGtin14(primary), Now = now },
                     transaction: tx).ConfigureAwait(false);
             }
 
@@ -346,8 +355,8 @@ public sealed class ProductRepository : IProductRepository
                 var code = raw.Trim();
                 if (!allBarcodes.Add(code)) continue;
                 await conn.ExecuteAsync(
-                    "INSERT INTO Barcodes (ProductId, Barcode, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, 0, @Now);",
-                    new { ProductId = productId, Barcode = code, Now = now },
+                    "INSERT INTO Barcodes (ProductId, Barcode, NormalizedGtin14, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, @Gtin14, 0, @Now);",
+                    new { ProductId = productId, Barcode = code, Gtin14 = NormalizeGtin14(code), Now = now },
                     transaction: tx).ConfigureAwait(false);
             }
 
@@ -419,15 +428,15 @@ public sealed class ProductRepository : IProductRepository
                 if (exists > 0)
                 {
                     await conn.ExecuteAsync(
-                        "UPDATE Barcodes SET IsPrimary = 1 WHERE ProductId = @ProductId AND Barcode = @Barcode COLLATE NOCASE;",
-                        new { product.ProductId, Barcode = product.PrimaryBarcode.Trim() },
+                        "UPDATE Barcodes SET IsPrimary = 1, NormalizedGtin14 = @Gtin14 WHERE ProductId = @ProductId AND Barcode = @Barcode COLLATE NOCASE;",
+                        new { product.ProductId, Barcode = product.PrimaryBarcode.Trim(), Gtin14 = NormalizeGtin14(product.PrimaryBarcode.Trim()) },
                         transaction: tx).ConfigureAwait(false);
                 }
                 else
                 {
                     await conn.ExecuteAsync(
-                        "INSERT INTO Barcodes (ProductId, Barcode, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, 1, @Now);",
-                        new { product.ProductId, Barcode = product.PrimaryBarcode.Trim(), Now = now },
+                        "INSERT INTO Barcodes (ProductId, Barcode, NormalizedGtin14, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, @Gtin14, 1, @Now);",
+                        new { product.ProductId, Barcode = product.PrimaryBarcode.Trim(), Gtin14 = NormalizeGtin14(product.PrimaryBarcode.Trim()), Now = now },
                         transaction: tx).ConfigureAwait(false);
                 }
             }
@@ -466,8 +475,8 @@ public sealed class ProductRepository : IProductRepository
             }
 
             await conn.ExecuteAsync(
-                "INSERT INTO Barcodes (ProductId, Barcode, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, @IsPrimary, @Now);",
-                new { ProductId = productId, Barcode = code, IsPrimary = isPrimary ? 1 : 0, Now = DateTime.UtcNow.ToString("O") },
+                "INSERT INTO Barcodes (ProductId, Barcode, NormalizedGtin14, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, @Gtin14, @IsPrimary, @Now);",
+                new { ProductId = productId, Barcode = code, Gtin14 = NormalizeGtin14(code), IsPrimary = isPrimary ? 1 : 0, Now = DateTime.UtcNow.ToString("O") },
                 transaction: tx).ConfigureAwait(false);
 
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);

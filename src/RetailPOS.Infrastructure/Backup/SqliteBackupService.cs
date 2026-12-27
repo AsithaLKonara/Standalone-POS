@@ -23,7 +23,7 @@ public sealed class SqliteBackupService : IBackupRepository
         var destinationPath = Path.Combine(targetDirectory, $"retailpos_{backupType}_{timestamp}.db");
 
         await using var source = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var destConnStr = new SqliteConnectionStringBuilder { DataSource = destinationPath, Mode = SqliteOpenMode.ReadWriteCreate }.ToString();
+        var destConnStr = new SqliteConnectionStringBuilder { DataSource = destinationPath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString();
         await using (var destination = new SqliteConnection(destConnStr))
         {
             await destination.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -47,7 +47,7 @@ public sealed class SqliteBackupService : IBackupRepository
 
     public async Task<string> VerifyIntegrityAsync(string databasePath, CancellationToken cancellationToken = default)
     {
-        var connStr = new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly }.ToString();
+        var connStr = new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString();
         await using var conn = new SqliteConnection(connStr);
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
         var result = await conn.ExecuteScalarAsync<string>("PRAGMA integrity_check;").ConfigureAwait(false);

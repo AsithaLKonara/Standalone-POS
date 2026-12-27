@@ -55,9 +55,10 @@ public sealed class DeviceLicensingTests
         Assert.False(wrongDevice.IsValid);
         Assert.Contains("another device", wrongDevice.Error, StringComparison.OrdinalIgnoreCase);
 
-        // Rejected when tampered
-        var lastChar = code[^1] == 'A' ? 'B' : 'A';
-        var tampered = verifier.Verify(code[..^1] + lastChar, pcA);
+        // Rejected when tampered (mutate a middle signature character so real bytes change, not base64 padding bits)
+        var mid = code.Length / 2 + 10;
+        var flipped = code[mid] == 'A' ? 'B' : 'A';
+        var tampered = verifier.Verify(code[..mid] + flipped + code[(mid + 1)..], pcA);
         Assert.False(tampered.IsValid);
     }
 
