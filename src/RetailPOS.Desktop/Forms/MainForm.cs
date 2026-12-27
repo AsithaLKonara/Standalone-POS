@@ -15,6 +15,7 @@ public sealed class MainForm : Form, IMessageFilter
     private readonly Label _userLabel;
     private readonly ToastNotification _toast;
     private readonly System.Windows.Forms.Timer _inactivityTimer;
+    private readonly System.Windows.Forms.Timer _dailyBackupTimer;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private PosView? _activePosView;
     private string _activeKey = "dashboard";
@@ -159,9 +160,20 @@ public sealed class MainForm : Form, IMessageFilter
         };
         _inactivityTimer.Start();
 
+        // Check every hour so 24/7 terminals always create a daily auto-backup across midnight
+        _dailyBackupTimer = new System.Windows.Forms.Timer { Interval = 3_600_000 };
+        _dailyBackupTimer.Tick += async (_, _) =>
+        {
+            var rec = await _services.EnsureDailyBackupAsync();
+            if (rec is not null)
+                Notify($"Daily auto-backup saved: {rec.FilePath}", isSuccess: true);
+        };
+        _dailyBackupTimer.Start();
+
         FormClosed += (_, _) =>
         {
             _inactivityTimer.Stop();
+            _dailyBackupTimer.Stop();
             System.Windows.Forms.Application.RemoveMessageFilter(this);
         };
 

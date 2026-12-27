@@ -1,6 +1,7 @@
 using RetailPOS.Application.Authorization;
 using RetailPOS.Application.Services;
 using RetailPOS.Core.DTOs;
+using RetailPOS.Core.Entities;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Backup;
 using RetailPOS.Infrastructure.Database;
@@ -348,22 +349,51 @@ public sealed class AppServices : IDisposable
         return LicensePublicKey.IsConfigured ? LicensePublicKey.Pem : null;
     }
 
-    private async Task EnsureDailyBackupAsync(CancellationToken cancellationToken)
+    public async Task<bool> IsAutoDailyBackupEnabledAsync(CancellationToken cancellationToken = default)
+    {
+        var val = await Settings.GetValueAsync("backup.auto_daily_enabled", cancellationToken).ConfigureAwait(false);
+        return !string.Equals(val, "false", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<BackupRecord?> EnsureDailyBackupAsync(CancellationToken cancellationToken = default, bool force = false)
     {
         try
         {
-            if (Backups.HasBackupForDate(Paths.DailyBackupsDirectory, "daily", DateTime.UtcNow))
-                return;
+            if (!force && !await IsAutoDailyBackupEnabledAsync(cancellationToken).ConfigureAwait(false))
+                return null;
+
+            if (!force && Backups.HasBackupForDate(Paths.DailyBackupsDirectory, "daily", DateTime.UtcNow))
+                return null;
 
             var record = await Backups.CreateBackupAsync(Paths.DailyBackupsDirectory, "daily", cancellationToken).ConfigureAwait(false);
             var pruned = Backups.PruneOldBackups(Paths.DailyBackupsDirectory, "daily", DefaultDailyBackupRetention);
+
+            // Also mirror to custom backup folder if configured (e.g. external USB / secondary drive)
+            var customDir = await Settings.GetValueAsync("backup.directory", cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(customDir)
+                && !string.Equals(Path.GetFullPath(customDir.Trim()), Path.GetFullPath(Paths.DailyBackupsDirectory), StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(Path.GetFullPath(customDir.Trim()), Path.GetFullPath(Paths.ManualBackupsDirectory), StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    Directory.CreateDirectory(customDir.Trim());
+                    File.Copy(record.FilePath, Path.Combine(customDir.Trim(), Path.GetFileName(record.FilePath)), overwrite: true);
+                }
+                catch (Exception copyEx)
+                {
+                    Logger.Warning(copyEx, "Failed to mirror daily backup to custom folder {Dir}.", customDir);
+                }
+            }
+
             Logger.Information("Daily auto-backup completed ({Integrity}): {Path}. Pruned {Pruned} old backup(s).",
                 record.IntegrityStatus, record.FilePath, pruned);
+            return record;
         }
         catch (Exception ex)
         {
             // Never block POS startup on a failed auto-backup.
-            Logger.Warning(ex, "Daily auto-backup failed on startup.");
+            Logger.Warning(ex, "Daily auto-backup failed.");
+            return null;
         }
     }
 

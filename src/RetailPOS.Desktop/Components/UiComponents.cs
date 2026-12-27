@@ -17,6 +17,7 @@ public sealed class AppSidebar : Panel
     private readonly Label _brandSub;
     private readonly Button _toggleBtn;
     private readonly Button _lockBtn;
+    private readonly FlowLayoutPanel _navPanel;
     private readonly Dictionary<string, (Button Button, NavItem Item)> _buttons = new();
     private bool _isCompact;
     private string _activeKey = "dashboard";
@@ -30,6 +31,14 @@ public sealed class AppSidebar : Panel
         Width = ExpandedWidth;
         BackColor = XonitTheme.DarkNavy;
         XonitTheme.EnableDoubleBuffering(this);
+
+        // Fixed top brand header
+        var brandHeader = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 72,
+            BackColor = XonitTheme.DarkNavy
+        };
 
         _brandLogo = new PictureBox
         {
@@ -71,23 +80,24 @@ public sealed class AppSidebar : Panel
         _toggleBtn.FlatAppearance.BorderSize = 0;
         _toggleBtn.Click += (_, _) => ToggleCompact();
 
-        Controls.Add(_brandLogo);
-        Controls.Add(_brandTitle);
-        Controls.Add(_brandSub);
-        Controls.Add(_toggleBtn);
+        brandHeader.Controls.Add(_brandLogo);
+        brandHeader.Controls.Add(_brandTitle);
+        brandHeader.Controls.Add(_brandSub);
+        brandHeader.Controls.Add(_toggleBtn);
 
-        var navPanel = new FlowLayoutPanel
+        // Dock-Fill vertically scrollable nav container (never overlaps Lock button!)
+        _navPanel = new FlowLayoutPanel
         {
+            Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             AutoScroll = true,
-            Location = new Point(0, 74),
-            Width = ExpandedWidth,
-            Height = 580,
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-            Padding = new Padding(8, 4, 8, 4),
+            Padding = new Padding(8, 4, 8, 8),
             BackColor = XonitTheme.DarkNavy
         };
+        XonitTheme.EnableDoubleBuffering(_navPanel);
+        _navPanel.SizeChanged += (_, _) => UpdateNavButtonWidths();
+        _navPanel.MouseEnter += (_, _) => { if (!_navPanel.Focused) _navPanel.Focus(); };
 
         var toolTip = new ToolTip();
         foreach (var item in items)
@@ -129,7 +139,7 @@ public sealed class AppSidebar : Panel
             };
             btn.Click += (_, _) => NavigationRequested?.Invoke(item.Key, item.Label);
             toolTip.SetToolTip(btn, item.Label);
-            navPanel.Controls.Add(btn);
+            _navPanel.Controls.Add(btn);
             _buttons[item.Key] = (btn, item);
         }
 
@@ -147,8 +157,20 @@ public sealed class AppSidebar : Panel
         _lockBtn.FlatAppearance.BorderSize = 0;
         _lockBtn.Click += (_, _) => LockRequested?.Invoke();
 
-        Controls.Add(navPanel);
+        // WinForms dock order: last added docks FIRST
+        Controls.Add(_navPanel);
+        Controls.Add(brandHeader);
         Controls.Add(_lockBtn);
+    }
+
+    private void UpdateNavButtonWidths()
+    {
+        var btnWidth = Math.Max(48, _navPanel.ClientSize.Width - _navPanel.Padding.Horizontal);
+        foreach (var (_, entry) in _buttons)
+        {
+            if (entry.Button.Width != btnWidth)
+                entry.Button.Width = btnWidth;
+        }
     }
 
     public void SetActive(string key)
@@ -174,9 +196,9 @@ public sealed class AppSidebar : Panel
         _toggleBtn.Location = new Point(_isCompact ? 16 : ExpandedWidth - 52, 14);
         _lockBtn.Text = _isCompact ? "⊗" : "⊗  Lock Terminal";
 
+        UpdateNavButtonWidths();
         foreach (var (_, entry) in _buttons)
         {
-            entry.Button.Width = _isCompact ? CompactWidth - 16 : ExpandedWidth - 16;
             entry.Button.Height = TouchMetrics.NavItemHeight;
             entry.Button.Invalidate();
         }

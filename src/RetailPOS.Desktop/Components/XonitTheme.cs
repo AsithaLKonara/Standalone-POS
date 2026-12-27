@@ -205,8 +205,9 @@ public static class XonitTheme
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
             RowHeadersVisible = false,
             EnableHeadersVisualStyles = false,
-            ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None,
-            ColumnHeadersHeight = 46,
+            ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+            ColumnHeadersHeight = 52,
             RowTemplate = { Height = 48 },
             Font = new Font("Segoe UI", 10f, FontStyle.Regular)
         };
@@ -214,13 +215,14 @@ public static class XonitTheme
 
         grid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
         {
-            BackColor = SurfaceMuted,
-            ForeColor = TextSecondary,
-            Font = SmallBoldFont,
+            BackColor = ColorTranslator.FromHtml("#E5EAF0"),
+            ForeColor = DarkNavy,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             Alignment = DataGridViewContentAlignment.MiddleLeft,
-            Padding = new Padding(8, 0, 8, 0),
-            SelectionBackColor = SurfaceMuted,
-            SelectionForeColor = TextSecondary
+            WrapMode = DataGridViewTriState.True,
+            Padding = new Padding(6, 4, 6, 4),
+            SelectionBackColor = ColorTranslator.FromHtml("#E5EAF0"),
+            SelectionForeColor = DarkNavy
         };
 
         grid.DefaultCellStyle = new DataGridViewCellStyle

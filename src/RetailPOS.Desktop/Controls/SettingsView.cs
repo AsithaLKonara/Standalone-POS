@@ -36,6 +36,9 @@ public sealed class SettingsView : UserControl
     private readonly TextBox _printerBox;
     private readonly TextBox _scalePortBox;
     private readonly TextBox _backupDirBox;
+    private readonly TextBox _dailyBackupPathBox;
+    private readonly CheckBox _autoDailyBackupCheck;
+    private readonly Label _lastBackupInfoLabel;
     private readonly Label _installIdLabel;
     private readonly Label _licenseStatusLabel;
     private readonly DataGridView _backupGrid;
@@ -163,7 +166,7 @@ public sealed class SettingsView : UserControl
         var systemTab = new TabPage("Hardware, License & Backups") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
         var topCard = XonitTheme.CreateCard(new Padding(20));
         topCard.Location = new Point(12, 12);
-        topCard.Size = new Size(960, 268);
+        topCard.Size = new Size(960, 354);
 
         _paperWidthCombo = new ComboBox { Location = new Point(165, 26), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
         _paperWidthCombo.Items.AddRange(new object[] { "80mm", "58mm" });
@@ -181,19 +184,70 @@ public sealed class SettingsView : UserControl
             if (folder.ShowDialog(this) == DialogResult.OK) _backupDirBox.Text = folder.SelectedPath;
         };
 
+        _autoDailyBackupCheck = new CheckBox
+        {
+            Text = "Auto-Backup Daily (runs on startup + every day automatically, keeps 30 days)",
+            Location = new Point(20, 186),
+            AutoSize = true,
+            Checked = true,
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = XonitTheme.DarkNavy
+        };
+
+        _dailyBackupPathBox = new TextBox
+        {
+            Location = new Point(165, 218),
+            Width = 576,
+            ReadOnly = true,
+            BackColor = XonitTheme.SurfaceMuted,
+            Font = XonitTheme.MonoFont,
+            Text = _services.Paths.DailyBackupsDirectory
+        };
+
+        var openDailyDirBtn = XonitTheme.CreateSecondaryButton("Open Folder", 30);
+        openDailyDirBtn.Location = new Point(750, 215);
+        openDailyDirBtn.Width = 104;
+        openDailyDirBtn.Click += (_, _) => OpenBackupFolder(_services.Paths.DailyBackupsDirectory);
+
+        var runDailyNowBtn = XonitTheme.CreateSecondaryButton("Run Daily", 30);
+        runDailyNowBtn.Location = new Point(862, 215);
+        runDailyNowBtn.Width = 82;
+        runDailyNowBtn.Click += async (_, _) =>
+        {
+            var rec = await _services.EnsureDailyBackupAsync(force: true);
+            if (rec is not null)
+            {
+                MessageBox.Show($"Daily backup created ({rec.IntegrityStatus}):\n{rec.FilePath}", "Daily Backup Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await RefreshBackupHistoryAsync();
+            }
+            else
+            {
+                MessageBox.Show("Daily backup failed. Check Logs folder for details.", "Backup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+
+        _lastBackupInfoLabel = new Label
+        {
+            Text = "Last backup: checking...",
+            Location = new Point(20, 254),
+            Size = new Size(920, 22),
+            ForeColor = XonitTheme.SuccessText,
+            Font = XonitTheme.SmallBoldFont
+        };
+
         var saveHwBtn = XonitTheme.CreatePrimaryButton("Save Settings", 44);
-        saveHwBtn.Location = new Point(165, 198);
-        saveHwBtn.Width = 128;
+        saveHwBtn.Location = new Point(20, 286);
+        saveHwBtn.Width = 148;
         saveHwBtn.Click += async (_, _) => await SaveSettingsAsync();
 
-        var backupBtn = XonitTheme.CreateSecondaryButton("Backup Now", 44);
-        backupBtn.Location = new Point(301, 198);
-        backupBtn.Width = 114;
+        var backupBtn = XonitTheme.CreateSecondaryButton("Manual Backup Now", 44);
+        backupBtn.Location = new Point(178, 286);
+        backupBtn.Width = 166;
         backupBtn.Click += async (_, _) => await CreateBackupAsync();
 
         var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 44);
-        restoreBtn.Location = new Point(423, 198);
-        restoreBtn.Width = 128;
+        restoreBtn.Location = new Point(354, 286);
+        restoreBtn.Width = 148;
         restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
 
         // Right column: Account, Licensing, Barcode APIs & Encrypted Backup
@@ -223,8 +277,8 @@ public sealed class SettingsView : UserControl
             Text = "Checking license...",
             Font = XonitTheme.SmallFont,
             ForeColor = XonitTheme.TextSecondary,
-            Location = new Point(580, 182),
-            Size = new Size(360, 44)
+            Location = new Point(580, 174),
+            Size = new Size(360, 34)
         };
 
         topCard.Controls.AddRange(new Control[]
@@ -232,7 +286,10 @@ public sealed class SettingsView : UserControl
             XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 30), _paperWidthCombo,
             XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 70), _printerBox,
             XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 110), _scalePortBox,
-            XonitTheme.CreateFieldLabel("BACKUP FOLDER", 20, 150), _backupDirBox, browseBtn,
+            XonitTheme.CreateFieldLabel("MIRROR / MANUAL DIR", 20, 150), _backupDirBox, browseBtn,
+            _autoDailyBackupCheck,
+            XonitTheme.CreateFieldLabel("DAILY BACKUP FOLDER", 20, 222), _dailyBackupPathBox, openDailyDirBtn, runDailyNowBtn,
+            _lastBackupInfoLabel,
             saveHwBtn, backupBtn, restoreBtn,
             XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 580, 22), _installIdLabel,
             changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, _licenseStatusLabel
@@ -243,6 +300,31 @@ public sealed class SettingsView : UserControl
         // TAB 3: BACKUP HISTORY
         // ============================================================
         var historyTab = new TabPage("Backup History") { BackColor = XonitTheme.Background, Padding = new Padding(8) };
+        var historyHeader = XonitTheme.CreateCard(new Padding(12));
+        historyHeader.Dock = DockStyle.Top;
+        historyHeader.Height = 56;
+        var locLbl = new Label
+        {
+            Text = $"Daily Auto-Backup Folder:  {_services.Paths.DailyBackupsDirectory}",
+            Dock = DockStyle.Fill,
+            Font = XonitTheme.MonoFont,
+            ForeColor = XonitTheme.DarkNavy,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        var openHistBtn = XonitTheme.CreateSecondaryButton("Open Daily Folder", 34);
+        openHistBtn.Dock = DockStyle.Right;
+        openHistBtn.Width = 152;
+        openHistBtn.Click += (_, _) => OpenBackupFolder(_services.Paths.DailyBackupsDirectory);
+        var openManualBtn = XonitTheme.CreateSecondaryButton("Open Manual Folder", 34);
+        openManualBtn.Dock = DockStyle.Right;
+        openManualBtn.Width = 160;
+        openManualBtn.Click += (_, _) => OpenBackupFolder(_services.Paths.ManualBackupsDirectory);
+        historyHeader.Controls.Add(locLbl);
+        historyHeader.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
+        historyHeader.Controls.Add(openManualBtn);
+        historyHeader.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
+        historyHeader.Controls.Add(openHistBtn);
+
         var gridCard = XonitTheme.CreateCard(new Padding(1));
         gridCard.Dock = DockStyle.Fill;
         _backupGrid = XonitTheme.CreateStyledGrid();
@@ -250,9 +332,11 @@ public sealed class SettingsView : UserControl
         _backupGrid.Columns.Add("File", "BACKUP FILE");
         _backupGrid.Columns.Add("Size", "SIZE (BYTES)");
         _backupGrid.Columns.Add("Integrity", "INTEGRITY");
-        _backupGrid.Columns.Add("Created", "CREATED (UTC)");
+        _backupGrid.Columns.Add("Created", "CREATED (LOCAL)");
         gridCard.Controls.Add(_backupGrid);
         historyTab.Controls.Add(gridCard);
+        historyTab.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
+        historyTab.Controls.Add(historyHeader);
 
         tabs.TabPages.AddRange(new[] { businessTab, systemTab, historyTab });
         Controls.Add(tabs);
@@ -281,6 +365,8 @@ public sealed class SettingsView : UserControl
         _printerBox.Text = await _services.Settings.GetValueAsync("printer.target") ?? string.Empty;
         _scalePortBox.Text = await _services.Settings.GetValueAsync("scale.port") ?? "COM3";
         _backupDirBox.Text = await _services.Settings.GetValueAsync("backup.directory") ?? _services.Paths.ManualBackupsDirectory;
+        _autoDailyBackupCheck.Checked = await _services.IsAutoDailyBackupEnabledAsync();
+        _dailyBackupPathBox.Text = _services.Paths.DailyBackupsDirectory;
         _installIdLabel.Text = await _services.GetOrCreateInstallationIdAsync();
         await RefreshLicenseStatusAsync();
         await RefreshBackupHistoryAsync();
@@ -391,6 +477,7 @@ public sealed class SettingsView : UserControl
         await _services.Settings.SetValueAsync("printer.target", _printerBox.Text.Trim());
         await _services.Settings.SetValueAsync("scale.port", _scalePortBox.Text.Trim());
         await _services.Settings.SetValueAsync("backup.directory", _backupDirBox.Text.Trim());
+        await _services.Settings.SetValueAsync("backup.auto_daily_enabled", _autoDailyBackupCheck.Checked ? "true" : "false");
         await _services.RefreshCheckoutServiceAsync();
         if (showConfirm)
             MessageBox.Show("Business details, bill template, and settings saved.", "Settings Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -570,11 +657,38 @@ public sealed class SettingsView : UserControl
             await RefreshLicenseStatusAsync();
     }
 
+    private static void OpenBackupFolder(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not open folder:\n{ex.Message}", "Open Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
     private async Task RefreshBackupHistoryAsync()
     {
         var history = await _services.Backups.GetHistoryAsync(50);
         _backupGrid.Rows.Clear();
         foreach (var h in history)
-            _backupGrid.Rows.Add(h.BackupType, h.FilePath, h.SizeBytes, h.IntegrityStatus, h.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm"));
+            _backupGrid.Rows.Add(h.BackupType, h.FilePath, h.SizeBytes, h.IntegrityStatus, h.CreatedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));
+
+        var latest = history.FirstOrDefault();
+        if (latest is not null)
+        {
+            _lastBackupInfoLabel.ForeColor = string.Equals(latest.IntegrityStatus, "ok", StringComparison.OrdinalIgnoreCase)
+                ? XonitTheme.SuccessText
+                : XonitTheme.Warning;
+            _lastBackupInfoLabel.Text = $"Last backup ({latest.BackupType}, {latest.IntegrityStatus}): {latest.FilePath}  [{latest.CreatedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}]";
+        }
+        else
+        {
+            _lastBackupInfoLabel.ForeColor = XonitTheme.Warning;
+            _lastBackupInfoLabel.Text = $"No backups recorded yet. Daily folder: {_services.Paths.DailyBackupsDirectory}";
+        }
     }
 }
