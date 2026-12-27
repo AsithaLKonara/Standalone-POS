@@ -130,6 +130,36 @@ public sealed class AppServices : IDisposable
         await RefreshCheckoutServiceAsync(cancellationToken).ConfigureAwait(false);
         await RefreshBarcodeOrchestratorAsync(cancellationToken).ConfigureAwait(false);
         await EnsureDailyBackupAsync(cancellationToken).ConfigureAwait(false);
+        await RunStartupIntegrityCheckAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RunStartupIntegrityCheckAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var manifestPath = Path.Combine(AppContext.BaseDirectory, "integrity.manifest.json");
+            if (!File.Exists(manifestPath))
+                return;
+
+            var result = BinaryIntegrityChecker.VerifyManifest(AppContext.BaseDirectory, manifestPath);
+            if (!result.IsValid)
+            {
+                var detail = $"Binary integrity warning: mismatched=[{string.Join(", ", result.MismatchedFiles)}], missing=[{string.Join(", ", result.MissingFiles)}]";
+                Logger.Warning(detail);
+                await AuditLogs.AddAsync(new RetailPOS.Core.Entities.AuditLog
+                {
+                    Action = "security.integrity_mismatch",
+                    EntityType = "Application",
+                    EntityId = "XONIT.RetailPOS",
+                    Details = detail,
+                    CreatedAtUtc = DateTime.UtcNow
+                }, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Startup binary integrity check skipped due to error.");
+        }
     }
 
     public async Task RefreshBarcodeOrchestratorAsync(CancellationToken cancellationToken = default)
