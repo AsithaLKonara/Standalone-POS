@@ -299,15 +299,15 @@ public sealed class SettingsView : UserControl
         encBackupBtn.Width = 175;
         encBackupBtn.Click += async (_, _) => await CreateEncryptedBackupAsync();
 
-        var checkUpdateBtn = XonitTheme.CreatePrimaryButton("Check for Updates", 36);
-        checkUpdateBtn.Location = new Point(580, 276);
-        checkUpdateBtn.Width = 152;
+        var checkUpdateBtn = XonitTheme.CreatePrimaryButton("Check for Updates", 44);
+        checkUpdateBtn.Location = new Point(580, 358);
+        checkUpdateBtn.Width = 172;
         checkUpdateBtn.Click += async (_, _) => await CheckForUpdatesAsync();
 
         var channelCombo = new ComboBox
         {
-            Location = new Point(738, 282),
-            Width = 78,
+            Location = new Point(760, 368),
+            Width = 86,
             DropDownStyle = ComboBoxStyle.DropDownList
         };
         channelCombo.Items.AddRange(new object[] { "stable", "beta" });
@@ -324,9 +324,9 @@ public sealed class SettingsView : UserControl
                 BeginInvoke(() => channelCombo.SelectedItem = saved == "beta" ? "beta" : "stable");
         });
 
-        var updateHistBtn = XonitTheme.CreateSecondaryButton("History", 36);
-        updateHistBtn.Location = new Point(822, 276);
-        updateHistBtn.Width = 72;
+        var updateHistBtn = XonitTheme.CreateSecondaryButton("History", 44);
+        updateHistBtn.Location = new Point(854, 358);
+        updateHistBtn.Width = 90;
         updateHistBtn.Click += async (_, _) => await OpenUpdateHistoryDialogAsync();
 
         _licenseStatusLabel = new Label
