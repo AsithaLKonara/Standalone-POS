@@ -83,6 +83,8 @@ public static class XonitTheme
 
     public static Icon? AppIcon => CachedAppIcon.Value;
     public static Image? AppLogo => CachedAppLogo.Value;
+    public static string AppVersion =>
+        typeof(XonitTheme).Assembly.GetName().Version?.ToString(3) ?? "5.1.1";
 
     public static void ApplyAppIcon(Form form)
     {

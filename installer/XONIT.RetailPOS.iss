@@ -4,13 +4,18 @@ AppName=XONIT Retail POS
 AppVersion=5.1.1
 AppPublisher=XONIT
 SetupIconFile=..\src\RetailPOS.Desktop\Assets\xonit_icon.ico
+UninstallDisplayIcon={app}\XONIT.RetailPOS.exe
+WizardStyle=modern
+DisableProgramGroupPage=auto
 DefaultDirName={autopf}\XONIT\RetailPOS
 DefaultGroupName=XONIT Retail POS
 OutputBaseFilename=XONIT-RetailPOS-Setup-5.1.1
-Compression=lzma2
+Compression=lzma2/ultra64
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
+CloseApplications=yes
+RestartApplications=no
 
 [Dirs]
 ; Production data lives in ProgramData, never Program Files

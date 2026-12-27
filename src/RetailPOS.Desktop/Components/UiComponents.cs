@@ -59,7 +59,7 @@ public sealed class AppSidebar : Panel
         };
         _brandSub = new Label
         {
-            Text = "Touch POS · v5.0",
+            Text = $"Touch POS · v{XonitTheme.AppVersion}",
             ForeColor = Color.FromArgb(161, 161, 170),
             Font = XonitTheme.SmallFont,
             Location = new Point(56, 40),

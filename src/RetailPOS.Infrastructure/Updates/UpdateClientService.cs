@@ -113,6 +113,13 @@ public sealed class UpdateClientService : IDisposable
         UpdateManifestDto manifest,
         string updatesDirectory,
         CancellationToken cancellationToken = default)
+        => await DownloadAndVerifyPackageAsync(manifest, updatesDirectory, progress: null, cancellationToken).ConfigureAwait(false);
+
+    public async Task<(string ManifestPath, string PackagePath)> DownloadAndVerifyPackageAsync(
+        UpdateManifestDto manifest,
+        string updatesDirectory,
+        IProgress<(long BytesRead, long? TotalBytes, string Stage)>? progress,
+        CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(updatesDirectory);
         var versionFolder = Path.Combine(updatesDirectory, SanitizeFileName(manifest.LatestVersion));
@@ -123,15 +130,33 @@ public sealed class UpdateClientService : IDisposable
 
         try
         {
+            progress?.Report((0, null, "Connecting to update server..."));
             using var response = await _http.GetAsync(manifest.PackageUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
+
+            var totalBytes = response.Content.Headers.ContentLength;
+            long bytesRead = 0;
+            var buffer = new byte[81920];
+            var lastReportTick = Environment.TickCount64;
 
             await using (var remoteStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
             await using (var localStream = File.Create(packagePath))
             {
-                await remoteStream.CopyToAsync(localStream, cancellationToken).ConfigureAwait(false);
+                int read;
+                while ((read = await remoteStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    await localStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    bytesRead += read;
+                    var now = Environment.TickCount64;
+                    if (now - lastReportTick >= 80 || (totalBytes.HasValue && bytesRead >= totalBytes.Value))
+                    {
+                        lastReportTick = now;
+                        progress?.Report((bytesRead, totalBytes, "Downloading update package..."));
+                    }
+                }
             }
 
+            progress?.Report((bytesRead, totalBytes, "Verifying SHA-256 integrity..."));
             // Verify SHA-256 hash immediately after download
             var actualSha = await ComputeFileSha256HexAsync(packagePath, cancellationToken).ConfigureAwait(false);
             if (!CryptographicOperations.FixedTimeEquals(
@@ -142,6 +167,7 @@ public sealed class UpdateClientService : IDisposable
                 throw new InvalidOperationException("Downloaded package failed SHA-256 integrity verification.");
             }
 
+            progress?.Report((bytesRead, totalBytes, "Preparing installer..."));
             var manifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
             await File.WriteAllTextAsync(manifestPath, manifestJson, cancellationToken).ConfigureAwait(false);
             return (manifestPath, packagePath);

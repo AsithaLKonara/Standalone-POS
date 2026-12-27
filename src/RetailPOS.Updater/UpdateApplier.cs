@@ -21,6 +21,18 @@ public static class UpdateApplier
         }
     }
 
+    public static bool WaitForTargetProcessExit(string processName = "XONIT.RetailPOS", int timeoutMs = 15000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (IsTargetProcessRunning(processName))
+        {
+            if (Environment.TickCount64 >= deadline)
+                return false;
+            Thread.Sleep(300);
+        }
+        return true;
+    }
+
     public static UpdateApplyResult ApplyUpdate(
         string manifestPath,
         string packagePath,
@@ -31,6 +43,8 @@ public static class UpdateApplier
     {
         if (!skipProcessCheck && IsTargetProcessRunning())
             return new UpdateApplyResult(4, "ABORTED: XONIT.RetailPOS is currently running. Please close it before updating.");
+
+        Console.WriteLine("[1/3] Verifying SHA-256 hash and RSA digital signature...");
 
         var manifest = JsonSerializer.Deserialize<UpdateManifest>(File.ReadAllText(manifestPath))
             ?? throw new InvalidOperationException("Invalid update manifest JSON.");
@@ -50,11 +64,13 @@ public static class UpdateApplier
         Directory.CreateDirectory(dbBackupDir);
         Directory.CreateDirectory(appBackupDir);
 
+        Console.WriteLine("[2/3] Backing up database and current application files...");
         var backedUpDbFiles = BackupDatabaseWithWalSidecars(dbPath, dbBackupDir);
         BackupDirectoryRecursive(installDir, appBackupDir);
 
         try
         {
+            Console.WriteLine($"[3/3] Installing XONIT Retail POS v{manifest.LatestVersion}...");
             ExtractZipSafely(packagePath, installDir);
             return new UpdateApplyResult(0, $"SUCCESS: Updated to version {manifest.LatestVersion}.", rollbackDir);
         }
@@ -92,6 +108,14 @@ public static class UpdateApplier
             var targetParent = Path.GetDirectoryName(targetPath);
             if (!string.IsNullOrWhiteSpace(targetParent))
                 Directory.CreateDirectory(targetParent);
+
+            // Never fail trying to overwrite the currently running updater binary itself on Windows.
+            var currentExe = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(currentExe) &&
+                string.Equals(Path.GetFullPath(targetPath), Path.GetFullPath(currentExe), StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
 
             entry.ExtractToFile(targetPath, overwrite: true);
         }

@@ -12,9 +12,21 @@ if (args.Length < 5)
 var flags = args.Skip(5).ToHashSet(StringComparer.OrdinalIgnoreCase);
 var skipProcessCheck = flags.Contains("--skip-process-check");
 var shouldRestart = flags.Contains("--restart");
+var shouldWaitForExit = flags.Contains("--wait-for-exit") || shouldRestart;
+
+Console.Title = "XONIT Retail POS — Software Updater";
+Console.WriteLine("============================================");
+Console.WriteLine("   XONIT Retail POS — Software Updater");
+Console.WriteLine("============================================");
 
 try
 {
+    if (!skipProcessCheck && shouldWaitForExit && UpdateApplier.IsTargetProcessRunning())
+    {
+        Console.WriteLine("Waiting for XONIT Retail POS to close...");
+        UpdateApplier.WaitForTargetProcessExit("XONIT.RetailPOS", timeoutMs: 15000);
+    }
+
     var result = UpdateApplier.ApplyUpdate(args[0], args[1], args[2], args[3], args[4], skipProcessCheck);
     WriteLastUpdateResult(args[4], args[0], result);
     if (result.ExitCode == 0)
@@ -25,12 +37,14 @@ try
             var exePath = Path.Combine(args[3], "XONIT.RetailPOS.exe");
             if (File.Exists(exePath))
             {
+                Console.WriteLine("Restarting XONIT Retail POS...");
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = exePath,
                     WorkingDirectory = args[3],
                     UseShellExecute = true
                 });
+                Thread.Sleep(500);
             }
         }
     }

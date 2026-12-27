@@ -26,7 +26,7 @@ public sealed class MainForm : Form, IMessageFilter
         _services = services;
         _currentUser = currentUser;
 
-        Text = "XONIT 5.0 — Enterprise Supermarket Management";
+        Text = $"XONIT {XonitTheme.AppVersion} — Enterprise Supermarket Management";
         XonitTheme.ApplyAppIcon(this);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1080, 720);
@@ -112,7 +112,7 @@ public sealed class MainForm : Form, IMessageFilter
             Margin = new Padding(8, 14, 8, 0)
         };
 
-        var versionBadge = XonitTheme.CreateStatusBadge("v5.0 TOUCH", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
+        var versionBadge = XonitTheme.CreateStatusBadge($"v{XonitTheme.AppVersion} TOUCH", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
         versionBadge.Margin = new Padding(0, 12, 6, 0);
 
         rightBar.Controls.Add(quickSaleBtn);

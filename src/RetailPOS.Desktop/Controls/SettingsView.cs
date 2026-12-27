@@ -824,7 +824,7 @@ public sealed class SettingsView : UserControl
 
     private async Task CheckForUpdatesAsync()
     {
-        var currentVersion = typeof(SettingsView).Assembly.GetName().Version?.ToString(3) ?? "5.1.0";
+        var currentVersion = XonitTheme.AppVersion;
         var channel = await _services.Settings.GetValueAsync("update.channel") ?? "stable";
         var baseUrl = await _services.Settings.GetValueAsync("update.base_url") ?? RetailPOS.Infrastructure.Updates.UpdateClientService.DefaultBaseUrl;
 
@@ -835,13 +835,117 @@ public sealed class SettingsView : UserControl
             return;
         }
 
-        var prompt = $"{check.Message}\n\nRelease notes:\n{check.Manifest.ReleaseNotes}\n\nDownload and install now? (Your database will be backed up first.)";
+        var prompt = $"{check.Message}\n\nRelease notes:\n{check.Manifest.ReleaseNotes}\n\nDownload and install now? (Your database will be backed up first and the app will restart automatically.)";
         if (MessageBox.Show(prompt, "Update Available", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
 
+        using var cts = new CancellationTokenSource();
+        using var progressDlg = XonitTheme.CreateModalDialog($"Updating to v{check.Manifest.LatestVersion}", 460, 198);
+        progressDlg.ControlBox = false;
+
+        var titleLbl = new Label
+        {
+            Text = $"Updating XONIT Retail POS  (v{currentVersion} → v{check.Manifest.LatestVersion})",
+            Location = new Point(20, 18),
+            Size = new Size(420, 24),
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = XonitTheme.DarkNavy
+        };
+        var stageLbl = new Label
+        {
+            Text = "Connecting to update server...",
+            Location = new Point(20, 48),
+            Size = new Size(420, 20),
+            Font = XonitTheme.SmallFont,
+            ForeColor = XonitTheme.TextSecondary
+        };
+        var bar = new ProgressBar
+        {
+            Location = new Point(20, 74),
+            Size = new Size(420, 24),
+            Style = ProgressBarStyle.Marquee,
+            Minimum = 0,
+            Maximum = 100
+        };
+        var sizeLbl = new Label
+        {
+            Text = "Preparing download...",
+            Location = new Point(20, 104),
+            Size = new Size(280, 20),
+            Font = XonitTheme.SmallFont,
+            ForeColor = XonitTheme.TextSecondary
+        };
+        var cancelBtn = TouchButton.Secondary("Cancel", 38);
+        cancelBtn.MinimumSize = new Size(96, 38);
+        cancelBtn.Size = new Size(104, 38);
+        cancelBtn.Location = new Point(336, 134);
+        cancelBtn.Click += (_, _) =>
+        {
+            cancelBtn.Enabled = false;
+            stageLbl.Text = "Cancelling...";
+            cts.Cancel();
+        };
+        progressDlg.Controls.AddRange(new Control[] { titleLbl, stageLbl, bar, sizeLbl, cancelBtn });
+
+        string? manifestPath = null;
+        string? packagePath = null;
+        Exception? downloadError = null;
+        var cancelled = false;
+
+        var progress = new Progress<(long BytesRead, long? TotalBytes, string Stage)>(p =>
+        {
+            if (progressDlg.IsDisposed) return;
+            stageLbl.Text = p.Stage;
+            if (p.TotalBytes is > 0)
+            {
+                var pct = (int)Math.Clamp(p.BytesRead * 100L / p.TotalBytes.Value, 0, 100);
+                if (bar.Style != ProgressBarStyle.Continuous) bar.Style = ProgressBarStyle.Continuous;
+                bar.Value = pct;
+                sizeLbl.Text = $"{p.BytesRead / 1048576.0:0.0} MB / {p.TotalBytes.Value / 1048576.0:0.0} MB ({pct}%)";
+            }
+            else if (p.BytesRead > 0)
+            {
+                sizeLbl.Text = $"{p.BytesRead / 1048576.0:0.0} MB downloaded";
+            }
+        });
+
+        progressDlg.Shown += async (_, _) =>
+        {
+            try
+            {
+                (manifestPath, packagePath) = await _services.Updates.DownloadAndVerifyPackageAsync(
+                    check.Manifest, _services.Paths.UpdatesDirectory, progress, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                downloadError = ex;
+            }
+            finally
+            {
+                if (!progressDlg.IsDisposed)
+                    progressDlg.Close();
+            }
+        };
+
+        progressDlg.ShowDialog(this);
+
+        if (cancelled)
+        {
+            MessageBox.Show("Update download cancelled.", "Software Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (downloadError is not null || manifestPath is null || packagePath is null)
+        {
+            MessageBox.Show($"Update failed: {downloadError?.Message ?? "Unknown error"}", "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
         try
         {
-            var (manifestPath, packagePath) = await _services.Updates.DownloadAndVerifyPackageAsync(check.Manifest, _services.Paths.UpdatesDirectory);
             var pubKeyPath = Path.Combine(_services.Paths.ConfigDirectory, "update_public_key.pem");
             if (!File.Exists(pubKeyPath))
                 await File.WriteAllTextAsync(pubKeyPath, UpdatePublicKey.Pem);
@@ -865,7 +969,7 @@ public sealed class SettingsView : UserControl
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = updaterExe,
-                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{AppContext.BaseDirectory}\" \"{_services.Paths.DatabasePath}\" --restart",
+                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{AppContext.BaseDirectory}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart",
                 UseShellExecute = true
             });
             System.Windows.Forms.Application.Exit();
