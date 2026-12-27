@@ -299,6 +299,13 @@ public sealed class SettingsView : UserControl
         encBackupBtn.Width = 175;
         encBackupBtn.Click += async (_, _) => await CreateEncryptedBackupAsync();
 
+        var checkUpdateBtn = XonitTheme.CreatePrimaryButton("Check for Updates", 36);
+        checkUpdateBtn.Location = new Point(580, 276);
+        checkUpdateBtn.Width = 175;
+        checkUpdateBtn.Click += async (_, _) => await CheckForUpdatesAsync();
+
+        var updateChannelLabel = XonitTheme.CreateFieldLabel("CHANNEL: STABLE", 768, 286);
+
         _licenseStatusLabel = new Label
         {
             Text = "Checking license...",
@@ -332,7 +339,7 @@ public sealed class SettingsView : UserControl
             _lastBackupInfoLabel,
             saveHwBtn, backupBtn, restoreBtn,
             XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 580, 22), _installIdLabel,
-            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, _licenseStatusLabel, hwHint
+            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, checkUpdateBtn, updateChannelLabel, _licenseStatusLabel, hwHint
         });
         systemTab.Controls.Add(topCard);
 
@@ -431,7 +438,7 @@ public sealed class SettingsView : UserControl
         _printerCombo.Text = curPrinter;
 
         string[] ports;
-        try { ports = SerialPort.GetPortNames().OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray(); }
+        try { ports = RetailPOS.Infrastructure.Hardware.SerialWeighingScale.GetAvailablePorts().OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray(); }
         catch { ports = Array.Empty<string>(); }
 
         _scalePortCombo.Items.Clear();
@@ -773,6 +780,60 @@ public sealed class SettingsView : UserControl
         catch (Exception ex)
         {
             MessageBox.Show($"Could not open folder:\n{ex.Message}", "Open Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        var currentVersion = typeof(SettingsView).Assembly.GetName().Version?.ToString(3) ?? "5.1.0";
+        var channel = await _services.Settings.GetValueAsync("update.channel") ?? "stable";
+        var baseUrl = await _services.Settings.GetValueAsync("update.base_url") ?? RetailPOS.Infrastructure.Updates.UpdateClientService.DefaultBaseUrl;
+
+        var check = await _services.Updates.CheckForUpdatesAsync(currentVersion, channel, baseUrl);
+        if (!check.UpdateAvailable || check.Manifest is null)
+        {
+            MessageBox.Show(check.Message, "Software Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        var prompt = $"{check.Message}\n\nRelease notes:\n{check.Manifest.ReleaseNotes}\n\nDownload and install now? (Your database will be backed up first.)";
+        if (MessageBox.Show(prompt, "Update Available", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        try
+        {
+            var (manifestPath, packagePath) = await _services.Updates.DownloadAndVerifyPackageAsync(check.Manifest, _services.Paths.UpdatesDirectory);
+            var pubKeyPath = Path.Combine(_services.Paths.ConfigDirectory, "update_public_key.pem");
+            if (!File.Exists(pubKeyPath))
+                await File.WriteAllTextAsync(pubKeyPath, LicensePublicKey.Pem);
+
+            await _services.Updates.RecordUpdateHistoryAsync(new UpdateHistoryRecord
+            {
+                FromVersion = currentVersion,
+                ToVersion = check.Manifest.LatestVersion,
+                Status = "downloaded",
+                Message = "Verified package ready for updater.",
+                ExecutedAtUtc = DateTime.UtcNow
+            });
+
+            var updaterExe = Path.Combine(AppContext.BaseDirectory, "updater", "RetailPOS.Updater.exe");
+            if (!File.Exists(updaterExe))
+            {
+                MessageBox.Show($"Update downloaded and verified at:\n{packagePath}\n\nRun RetailPOS.Updater.exe to apply it.", "Update Ready", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = updaterExe,
+                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{AppContext.BaseDirectory}\" \"{_services.Paths.DatabasePath}\" --restart",
+                UseShellExecute = true
+            });
+            System.Windows.Forms.Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Update failed: {ex.Message}", "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

@@ -10,6 +10,7 @@ using RetailPOS.Infrastructure.Hardware;
 using RetailPOS.Infrastructure.Logging;
 using RetailPOS.Infrastructure.Repositories;
 using RetailPOS.Infrastructure.Security;
+using RetailPOS.Infrastructure.Updates;
 using Serilog;
 
 namespace RetailPOS.Desktop;
@@ -63,6 +64,7 @@ public sealed class AppServices : IDisposable
     public BarcodeLookupOrchestrator BarcodeOrchestrator { get; private set; }
     public IExternalBarcodeLookupService BarcodeLookup { get; private set; }
     public ProductImageCache ImageCache { get; }
+    public UpdateClientService Updates { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
     public InventoryService InventoryService { get; }
@@ -109,6 +111,7 @@ public sealed class AppServices : IDisposable
         BarcodeOrchestrator = BarcodeLookupOrchestrator.CreateDefault(BarcodeIntelligence);
         BarcodeLookup = BarcodeOrchestrator;
         ImageCache = new ProductImageCache(Path.Combine(Paths.RootDirectory, "ImageCache"));
+        Updates = new UpdateClientService(ConnectionFactory);
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
         EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs);
