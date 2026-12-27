@@ -1275,21 +1275,22 @@ public sealed class PosView : UserControl
             return;
         }
 
+        var isBlindCount = await _services.IsBlindCashCountEnabledAsync();
         var expected = await _services.CashSessionService.GetExpectedCashAsync(_openSession.CashSessionId);
         using var closeDlg = TouchDialog.Create($"Manage Shift #{_openSession.CashSessionId}", 460, 340);
         var expLabel = new Label
         {
-            Text = $"Expected Cash: {Money.Format(expected)}",
+            Text = isBlindCount ? "Blind Count Mode: Count drawer cash" : $"Expected Cash: {Money.Format(expected)}",
             Location = new Point(24, 18),
             AutoSize = true,
-            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
-            ForeColor = XonitTheme.Primary
+            Font = new Font("Segoe UI", isBlindCount ? 11.5f : 14f, FontStyle.Bold),
+            ForeColor = isBlindCount ? XonitTheme.TextSecondary : XonitTheme.Primary
         };
         var actualBox = new TouchTextBox("Counted actual cash", showKeyboardButton: true, isNumericKeyboard: true)
         {
             Location = new Point(24, 82),
             Width = 412,
-            Text = Money.FromMinorUnits(expected).ToString("0.00")
+            Text = isBlindCount ? string.Empty : Money.FromMinorUnits(expected).ToString("0.00")
         };
         var notesBox = new TouchTextBox("Optional shift close notes", showKeyboardButton: true)
         {
@@ -1309,8 +1310,11 @@ public sealed class PosView : UserControl
             var isIn = MessageBox.Show($"Record {Money.Format(Money.ToMinorUnits(amt))} as CASH IN?\n(Choose No for CASH OUT)", "Cash Movement", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             await _services.CashSessionService.RecordCashInOutAsync(_openSession.CashSessionId, isIn, Money.ToMinorUnits(amt), isIn ? "Touch cash in" : "Touch cash out", _cashier.UserId);
             expected = await _services.CashSessionService.GetExpectedCashAsync(_openSession.CashSessionId);
-            expLabel.Text = $"Expected Cash: {Money.Format(expected)}";
-            actualBox.Text = Money.FromMinorUnits(expected).ToString("0.00");
+            if (!isBlindCount)
+            {
+                expLabel.Text = $"Expected Cash: {Money.Format(expected)}";
+                actualBox.Text = Money.FromMinorUnits(expected).ToString("0.00");
+            }
         };
 
         var closeBtn = TouchButton.Danger("Close Shift & Reconcile", TouchMetrics.DialogButtonHeight);
@@ -1426,6 +1430,22 @@ public sealed class PosView : UserControl
     private async Task OpenPaymentCheckoutAsync()
     {
         if (_cart.Lines.Count == 0) { _statusLabel.Text = "Cart is empty. Tap a product or scan a barcode."; return; }
+
+        if (_openSession is null && await _services.IsOpenShiftRequiredForSaleAsync())
+        {
+            var openNow = MessageBox.Show(
+                "No active shift is open for this terminal.\n\nOpen a shift with your starting cash float before completing this sale?",
+                "Shift Required",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+            if (openNow != DialogResult.Yes)
+                return;
+
+            await OpenShiftDialogAsync();
+            if (_openSession is null)
+                return;
+        }
+
         if (_selectedCustomer is not null)
             _selectedCustomer = await _services.CustomerService.GetByIdAsync(_selectedCustomer.CustomerId);
 

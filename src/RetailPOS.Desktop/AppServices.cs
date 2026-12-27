@@ -484,6 +484,18 @@ public sealed class AppServices : IDisposable
         }
     }
 
+    public async Task<bool> IsBlindCashCountEnabledAsync(CancellationToken cancellationToken = default)
+    {
+        var raw = await Settings.GetValueAsync("shift.blind_count", cancellationToken).ConfigureAwait(false);
+        return !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<bool> IsOpenShiftRequiredForSaleAsync(CancellationToken cancellationToken = default)
+    {
+        var raw = await Settings.GetValueAsync("shift.require_open_for_sale", cancellationToken).ConfigureAwait(false);
+        return !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<string?> GetStoreTinAsync(CancellationToken cancellationToken = default) =>
         await Settings.GetValueAsync("store.tin", cancellationToken).ConfigureAwait(false);
 
