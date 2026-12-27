@@ -867,8 +867,26 @@ public sealed class PosView : UserControl
         HideSearchDropdown();
     }
 
-    private Task AddProductToCartAsync(Product product, BarcodeScanResult? scan = null)
+    private async Task AddProductToCartAsync(Product product, BarcodeScanResult? scan = null)
     {
+        // Always check live sellable stock so 0-stock (or all-expired) items can never be added to cart
+        var availableMilli = await _services.Inventory.GetSellableStockMilliAsync(product.ProductId, DateTime.Today);
+        product.AvailableStockMilli = availableMilli;
+
+        if (availableMilli <= 0)
+        {
+            _suppressSearchTextChanged = true;
+            _scanBox.Clear();
+            _suppressSearchTextChanged = false;
+            _pendingScanQty = 1m;
+            _scanQtyBtn.Text = "×1";
+            HideSearchDropdown();
+            _statusLabel.Text = $"Cannot add '{product.ProductName}' — Out of stock (0 {product.UnitCode}).";
+            ShowZeroStockDialog(product);
+            FocusScanBox();
+            return;
+        }
+
         var qtyMilli = scan?.EmbeddedQuantityMilli ?? Quantity.ToMilliUnits(Math.Max(0.001m, _pendingScanQty));
         _productCategories[product.ProductId] = product.CategoryId;
         _cart.AddProduct(product, qtyMilli);
@@ -885,7 +903,57 @@ public sealed class PosView : UserControl
         SaveRecoverySnapshot();
         RefreshCart(lastItemText: $"{product.ProductName} ({Quantity.Format(qtyMilli)} {product.UnitCode})");
         _statusLabel.Text = $"Added '{product.ProductName}' × {Quantity.Format(qtyMilli)} — {Money.Format(product.SellingPriceMinor)}";
-        return Task.CompletedTask;
+    }
+
+    private void ShowZeroStockDialog(Product product)
+    {
+        using var dlg = TouchDialog.Create("Out of Stock (0 Stock)", 440, 290);
+        var banner = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = XonitTheme.Danger };
+        banner.Controls.Add(new Label
+        {
+            Text = "OUT OF STOCK — CANNOT ADD",
+            Dock = DockStyle.Fill,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleCenter
+        });
+
+        var nameLbl = new Label
+        {
+            Text = product.ProductName,
+            Location = new Point(24, 76),
+            Size = new Size(392, 34),
+            Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
+            ForeColor = XonitTheme.DarkNavy,
+            AutoEllipsis = true
+        };
+        var detailLbl = new Label
+        {
+            Text = $"SKU: {product.Sku}   ·   Barcode: {product.PrimaryBarcode ?? "-"}\nAvailable Stock: 0 {product.UnitCode}",
+            Location = new Point(24, 114),
+            Size = new Size(392, 46),
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = XonitTheme.Danger
+        };
+        var hintLbl = new Label
+        {
+            Text = "Receive stock in Inventory or add stock via Products before selling.",
+            Location = new Point(24, 164),
+            Size = new Size(392, 32),
+            Font = XonitTheme.SmallFont,
+            ForeColor = XonitTheme.TextSecondary
+        };
+
+        var okBtn = TouchButton.Danger("OK", TouchMetrics.DialogButtonHeight);
+        okBtn.Location = new Point(24, 210);
+        okBtn.Size = new Size(392, TouchMetrics.DialogButtonHeight);
+        okBtn.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+        okBtn.DialogResult = DialogResult.OK;
+
+        dlg.Controls.AddRange(new Control[] { nameLbl, detailLbl, hintLbl, okBtn, banner });
+        dlg.AcceptButton = okBtn;
+        dlg.CancelButton = okBtn;
+        dlg.ShowDialog(this);
     }
 
     private CartLine? GetSelectedLine()
