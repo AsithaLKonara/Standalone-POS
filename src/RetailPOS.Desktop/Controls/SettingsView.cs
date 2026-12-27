@@ -5,6 +5,7 @@ using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Desktop.Components;
 using RetailPOS.Desktop.Forms;
+using RetailPOS.Desktop.Hardware;
 using RetailPOS.Infrastructure.Security;
 
 namespace RetailPOS.Desktop.Controls;
@@ -13,9 +14,24 @@ public sealed class SettingsView : UserControl
 {
     private readonly AppServices _services;
     private readonly User _currentUser;
+
+    // Business & Bill Template controls
+    private readonly PictureBox _logoPreview;
+    private readonly Label _logoPathLabel;
     private readonly TextBox _storeNameBox;
+    private readonly TextBox _storeTaglineBox;
     private readonly TextBox _storeTinBox;
     private readonly TextBox _storeCodeBox;
+    private readonly TextBox _storeBrnBox;
+    private readonly TextBox _storePhoneBox;
+    private readonly TextBox _storeEmailBox;
+    private readonly TextBox _storeWebsiteBox;
+    private readonly TextBox _storeAddressBox;
+    private readonly TextBox _footerMsgBox;
+    private readonly TextBox _returnPolicyBox;
+    private string? _uploadedLogoPath;
+
+    // System, Hardware & Licensing controls
     private readonly ComboBox _paperWidthCombo;
     private readonly TextBox _printerBox;
     private readonly TextBox _scalePortBox;
@@ -32,22 +48,132 @@ public sealed class SettingsView : UserControl
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        var topCard = XonitTheme.CreateCard(new Padding(18));
-        topCard.Dock = DockStyle.Top;
-        topCard.Height = 312;
+        var tabs = new TabControl { Dock = DockStyle.Fill, Font = XonitTheme.BodyBoldFont };
 
-        _storeNameBox = new TextBox { Location = new Point(165, 22), Width = 280 };
-        _storeTinBox = new TextBox { Location = new Point(165, 58), Width = 140, PlaceholderText = "9-digit TIN" };
-        _storeCodeBox = new TextBox { Location = new Point(365, 58), Width = 80, PlaceholderText = "SMRT" };
-        _paperWidthCombo = new ComboBox { Location = new Point(165, 94), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
+        // ============================================================
+        // TAB 1: BUSINESS DETAILS & BILL TEMPLATE
+        // ============================================================
+        var businessTab = new TabPage("Business & Bill Template") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
+        var businessCard = XonitTheme.CreateCard(new Padding(20));
+        businessCard.Location = new Point(12, 12);
+        businessCard.Size = new Size(960, 560);
+
+        // Left: Logo Upload Panel
+        var logoCard = XonitTheme.CreateCard(new Padding(14));
+        logoCard.Location = new Point(20, 20);
+        logoCard.Size = new Size(236, 360);
+
+        _logoPreview = new PictureBox
+        {
+            Location = new Point(28, 38),
+            Size = new Size(180, 140),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = XonitTheme.Background
+        };
+
+        var uploadLogoBtn = XonitTheme.CreatePrimaryButton("Upload Logo...", 42);
+        uploadLogoBtn.Location = new Point(20, 194);
+        uploadLogoBtn.Size = new Size(196, 42);
+        uploadLogoBtn.Click += async (_, _) => await UploadLogoAsync();
+
+        var removeLogoBtn = XonitTheme.CreateSecondaryButton("Remove Logo", 38);
+        removeLogoBtn.Location = new Point(20, 244);
+        removeLogoBtn.Size = new Size(196, 38);
+        removeLogoBtn.Click += async (_, _) => await RemoveLogoAsync();
+
+        _logoPathLabel = new Label
+        {
+            Text = "PNG / JPG / BMP recommended\nShown at top of every bill",
+            Location = new Point(20, 294),
+            Size = new Size(196, 48),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont,
+            TextAlign = ContentAlignment.TopCenter
+        };
+
+        logoCard.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("BUSINESS LOGO", 20, 14),
+            _logoPreview, uploadLogoBtn, removeLogoBtn, _logoPathLabel
+        });
+
+        // Right: Business Details Form
+        const int lx = 282;
+        const int ix = 442;
+        const int fw = 480;
+
+        _storeNameBox = new TextBox { Location = new Point(ix, 24), Width = fw, PlaceholderText = "Official business / supermarket name" };
+        _storeTaglineBox = new TextBox { Location = new Point(ix, 62), Width = fw, PlaceholderText = "e.g. Freshness You Can Trust Every Day" };
+        _storeTinBox = new TextBox { Location = new Point(ix, 100), Width = 148, PlaceholderText = "9-digit TIN" };
+        _storeCodeBox = new TextBox { Location = new Point(ix + 216, 100), Width = 92, PlaceholderText = "SMRT" };
+        _storeBrnBox = new TextBox { Location = new Point(ix + 362, 100), Width = 118, PlaceholderText = "BRN / Reg." };
+        _storePhoneBox = new TextBox { Location = new Point(ix, 138), Width = fw, PlaceholderText = "e.g. 011-2345678 / 077-1234567" };
+        _storeEmailBox = new TextBox { Location = new Point(ix, 176), Width = 232, PlaceholderText = "info@yourstore.lk" };
+        _storeWebsiteBox = new TextBox { Location = new Point(ix + 248, 176), Width = 232, PlaceholderText = "www.yourstore.lk" };
+        _storeAddressBox = new TextBox { Location = new Point(ix, 214), Size = new Size(fw, 66), Multiline = true, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Street address, City, Postal Code (multi-line supported)" };
+        _footerMsgBox = new TextBox { Location = new Point(ix, 294), Size = new Size(fw, 54), Multiline = true, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Thank you for shopping with us!" };
+        _returnPolicyBox = new TextBox { Location = new Point(ix, 362), Size = new Size(fw, 54), Multiline = true, ScrollBars = ScrollBars.Vertical, PlaceholderText = "Exchange within 7 days with original receipt." };
+
+        var saveBizBtn = XonitTheme.CreatePrimaryButton("Save Business Details", 48);
+        saveBizBtn.Location = new Point(ix, 438);
+        saveBizBtn.Size = new Size(216, 48);
+        saveBizBtn.Click += async (_, _) => await SaveSettingsAsync();
+
+        var previewBillBtn = XonitTheme.CreateSecondaryButton("Preview Sample Bill", 48);
+        previewBillBtn.Location = new Point(ix + 228, 438);
+        previewBillBtn.Size = new Size(160, 48);
+        previewBillBtn.Click += async (_, _) => await PreviewSampleBillAsync();
+
+        var testPrintTopBtn = XonitTheme.CreateSecondaryButton("Test Print", 48);
+        testPrintTopBtn.Location = new Point(ix + 398, 438);
+        testPrintTopBtn.Size = new Size(82, 48);
+        testPrintTopBtn.Click += async (_, _) => await TestPrintAsync();
+
+        var tipLbl = new Label
+        {
+            Text = "Tip: For thermal printers to print your uploaded logo & Sinhala/Tamil Unicode names, set Printer Target to:  win:Your Printer Name",
+            Location = new Point(20, 502),
+            Size = new Size(902, 28),
+            ForeColor = XonitTheme.Primary,
+            Font = XonitTheme.SmallBoldFont
+        };
+
+        businessCard.Controls.AddRange(new Control[]
+        {
+            logoCard,
+            XonitTheme.CreateFieldLabel("BUSINESS NAME", lx, 28), _storeNameBox,
+            XonitTheme.CreateFieldLabel("TAGLINE / SUBTITLE", lx, 66), _storeTaglineBox,
+            XonitTheme.CreateFieldLabel("9-DIGIT TIN", lx, 104), _storeTinBox,
+            XonitTheme.CreateFieldLabel("CODE", ix + 162, 104), _storeCodeBox,
+            XonitTheme.CreateFieldLabel("BRN", ix + 320, 104), _storeBrnBox,
+            XonitTheme.CreateFieldLabel("PHONE NUMBER(S)", lx, 142), _storePhoneBox,
+            XonitTheme.CreateFieldLabel("EMAIL / WEBSITE", lx, 180), _storeEmailBox, _storeWebsiteBox,
+            XonitTheme.CreateFieldLabel("BUSINESS ADDRESS", lx, 218), _storeAddressBox,
+            XonitTheme.CreateFieldLabel("BILL FOOTER NOTE", lx, 298), _footerMsgBox,
+            XonitTheme.CreateFieldLabel("RETURN POLICY", lx, 366), _returnPolicyBox,
+            saveBizBtn, previewBillBtn, testPrintTopBtn,
+            tipLbl
+        });
+        businessTab.Controls.Add(businessCard);
+
+        // ============================================================
+        // TAB 2: HARDWARE, LICENSE & BACKUPS
+        // ============================================================
+        var systemTab = new TabPage("Hardware, License & Backups") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
+        var topCard = XonitTheme.CreateCard(new Padding(20));
+        topCard.Location = new Point(12, 12);
+        topCard.Size = new Size(960, 268);
+
+        _paperWidthCombo = new ComboBox { Location = new Point(165, 26), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
         _paperWidthCombo.Items.AddRange(new object[] { "80mm", "58mm" });
         _paperWidthCombo.SelectedIndex = 0;
-        _printerBox = new TextBox { Location = new Point(165, 130), Width = 280, PlaceholderText = @"e.g. \\.\USB001 or C:\temp\receipt.bin" };
-        _scalePortBox = new TextBox { Location = new Point(165, 166), Width = 140, Text = "COM3" };
-        _backupDirBox = new TextBox { Location = new Point(165, 202), Width = 280 };
+        _printerBox = new TextBox { Location = new Point(165, 66), Width = 286, PlaceholderText = @"e.g. win:XP-80C  or  \\.\USB001" };
+        _scalePortBox = new TextBox { Location = new Point(165, 106), Width = 140, Text = "COM3" };
+        _backupDirBox = new TextBox { Location = new Point(165, 146), Width = 286 };
 
-        var browseBtn = XonitTheme.CreateSecondaryButton("Browse...", 26);
-        browseBtn.Location = new Point(454, 200);
+        var browseBtn = XonitTheme.CreateSecondaryButton("Browse...", 28);
+        browseBtn.Location = new Point(460, 144);
         browseBtn.Width = 90;
         browseBtn.Click += (_, _) =>
         {
@@ -55,41 +181,41 @@ public sealed class SettingsView : UserControl
             if (folder.ShowDialog(this) == DialogResult.OK) _backupDirBox.Text = folder.SelectedPath;
         };
 
-        var saveBtn = XonitTheme.CreatePrimaryButton("Save Settings", 44);
-        saveBtn.Location = new Point(165, 248);
-        saveBtn.Width = 128;
-        saveBtn.Click += async (_, _) => await SaveSettingsAsync();
-
-        var testPrintBtn = XonitTheme.CreateSecondaryButton("Test Print", 44);
-        testPrintBtn.Location = new Point(301, 248);
-        testPrintBtn.Width = 104;
-        testPrintBtn.Click += async (_, _) => await TestPrintAsync();
+        var saveHwBtn = XonitTheme.CreatePrimaryButton("Save Settings", 44);
+        saveHwBtn.Location = new Point(165, 198);
+        saveHwBtn.Width = 128;
+        saveHwBtn.Click += async (_, _) => await SaveSettingsAsync();
 
         var backupBtn = XonitTheme.CreateSecondaryButton("Backup Now", 44);
-        backupBtn.Location = new Point(413, 248);
-        backupBtn.Width = 110;
+        backupBtn.Location = new Point(301, 198);
+        backupBtn.Width = 114;
         backupBtn.Click += async (_, _) => await CreateBackupAsync();
 
         var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 44);
-        restoreBtn.Location = new Point(531, 248);
+        restoreBtn.Location = new Point(423, 198);
         restoreBtn.Width = 128;
         restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
 
-        // Right column: Account, Licensing & Encrypted Backup
-        _installIdLabel = new Label { Text = "Loading...", Font = XonitTheme.MonoFont, ForeColor = XonitTheme.DarkNavy, Location = new Point(575, 42), AutoSize = true };
-        var changePwdBtn = XonitTheme.CreateSecondaryButton("Change Password", 34);
-        changePwdBtn.Location = new Point(575, 86);
-        changePwdBtn.Width = 180;
+        // Right column: Account, Licensing, Barcode APIs & Encrypted Backup
+        _installIdLabel = new Label { Text = "Loading...", Font = XonitTheme.MonoFont, ForeColor = XonitTheme.DarkNavy, Location = new Point(580, 44), AutoSize = true };
+        var changePwdBtn = XonitTheme.CreateSecondaryButton("Change Password", 36);
+        changePwdBtn.Location = new Point(580, 86);
+        changePwdBtn.Width = 175;
         changePwdBtn.Click += async (_, _) => await OpenChangePasswordDialogAsync();
 
-        var licenseBtn = XonitTheme.CreateSecondaryButton("Activate / Enter License Code", 34);
-        licenseBtn.Location = new Point(575, 130);
-        licenseBtn.Width = 180;
+        var barcodeApiBtn = XonitTheme.CreateSecondaryButton("Barcode Lookup APIs", 36);
+        barcodeApiBtn.Location = new Point(765, 86);
+        barcodeApiBtn.Width = 175;
+        barcodeApiBtn.Click += async (_, _) => await OpenBarcodeApiSettingsDialogAsync();
+
+        var licenseBtn = XonitTheme.CreateSecondaryButton("Activate / Enter License", 36);
+        licenseBtn.Location = new Point(580, 132);
+        licenseBtn.Width = 175;
         licenseBtn.Click += async (_, _) => await ActivateLicenseAsync();
 
-        var encBackupBtn = XonitTheme.CreateSecondaryButton("Encrypted Backup (AES-256)", 34);
-        encBackupBtn.Location = new Point(575, 174);
-        encBackupBtn.Width = 220;
+        var encBackupBtn = XonitTheme.CreateSecondaryButton("Encrypted Backup", 36);
+        encBackupBtn.Location = new Point(765, 132);
+        encBackupBtn.Width = 175;
         encBackupBtn.Click += async (_, _) => await CreateEncryptedBackupAsync();
 
         _licenseStatusLabel = new Label
@@ -97,25 +223,26 @@ public sealed class SettingsView : UserControl
             Text = "Checking license...",
             Font = XonitTheme.SmallFont,
             ForeColor = XonitTheme.TextSecondary,
-            Location = new Point(575, 214),
-            Size = new Size(340, 34)
+            Location = new Point(580, 182),
+            Size = new Size(360, 44)
         };
 
         topCard.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("STORE NAME", 20, 26), _storeNameBox,
-            XonitTheme.CreateFieldLabel("STORE 9-DIGIT TIN", 20, 62), _storeTinBox,
-            XonitTheme.CreateFieldLabel("CODE", 318, 62), _storeCodeBox,
-            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 98), _paperWidthCombo,
-            XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 134), _printerBox,
-            XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 170), _scalePortBox,
-            XonitTheme.CreateFieldLabel("BACKUP FOLDER", 20, 206), _backupDirBox, browseBtn,
-            saveBtn, testPrintBtn, backupBtn, restoreBtn,
-            XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 575, 22),
-            _installIdLabel,
-            changePwdBtn, licenseBtn, encBackupBtn, _licenseStatusLabel
+            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 30), _paperWidthCombo,
+            XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 70), _printerBox,
+            XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 110), _scalePortBox,
+            XonitTheme.CreateFieldLabel("BACKUP FOLDER", 20, 150), _backupDirBox, browseBtn,
+            saveHwBtn, backupBtn, restoreBtn,
+            XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 580, 22), _installIdLabel,
+            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, _licenseStatusLabel
         });
+        systemTab.Controls.Add(topCard);
 
+        // ============================================================
+        // TAB 3: BACKUP HISTORY
+        // ============================================================
+        var historyTab = new TabPage("Backup History") { BackColor = XonitTheme.Background, Padding = new Padding(8) };
         var gridCard = XonitTheme.CreateCard(new Padding(1));
         gridCard.Dock = DockStyle.Fill;
         _backupGrid = XonitTheme.CreateStyledGrid();
@@ -125,26 +252,111 @@ public sealed class SettingsView : UserControl
         _backupGrid.Columns.Add("Integrity", "INTEGRITY");
         _backupGrid.Columns.Add("Created", "CREATED (UTC)");
         gridCard.Controls.Add(_backupGrid);
+        historyTab.Controls.Add(gridCard);
 
-        Controls.Add(gridCard);
-        Controls.Add(new Panel { Dock = DockStyle.Top, Height = 12 });
-        Controls.Add(topCard);
+        tabs.TabPages.AddRange(new[] { businessTab, systemTab, historyTab });
+        Controls.Add(tabs);
 
         Load += async (_, _) => await LoadAsync();
     }
 
     private async Task LoadAsync()
     {
-        _storeNameBox.Text = await _services.Settings.GetValueAsync("store.name") ?? "XONIT Retail Store";
-        _storeTinBox.Text = await _services.Settings.GetValueAsync("store.tin") ?? string.Empty;
+        var profile = await _services.GetStoreProfileAsync();
+        _storeNameBox.Text = profile.StoreName;
+        _storeTaglineBox.Text = profile.Tagline ?? string.Empty;
+        _storeTinBox.Text = profile.Tin ?? string.Empty;
         _storeCodeBox.Text = await _services.Settings.GetValueAsync("store.code") ?? "XONT";
-        _paperWidthCombo.SelectedItem = await _services.Settings.GetValueAsync("printer.width") ?? "80mm";
+        _storeBrnBox.Text = profile.RegistrationNo ?? string.Empty;
+        _storePhoneBox.Text = profile.Phone ?? string.Empty;
+        _storeEmailBox.Text = profile.Email ?? string.Empty;
+        _storeWebsiteBox.Text = profile.Website ?? string.Empty;
+        _storeAddressBox.Text = profile.Address ?? string.Empty;
+        _footerMsgBox.Text = profile.FooterMessage;
+        _returnPolicyBox.Text = profile.ReturnPolicy ?? string.Empty;
+        _uploadedLogoPath = profile.LogoPath;
+        RefreshLogoPreview();
+
+        _paperWidthCombo.SelectedItem = profile.PaperWidth == PaperWidth.Mm58 ? "58mm" : "80mm";
         _printerBox.Text = await _services.Settings.GetValueAsync("printer.target") ?? string.Empty;
         _scalePortBox.Text = await _services.Settings.GetValueAsync("scale.port") ?? "COM3";
         _backupDirBox.Text = await _services.Settings.GetValueAsync("backup.directory") ?? _services.Paths.ManualBackupsDirectory;
         _installIdLabel.Text = await _services.GetOrCreateInstallationIdAsync();
         await RefreshLicenseStatusAsync();
         await RefreshBackupHistoryAsync();
+    }
+
+    private void RefreshLogoPreview()
+    {
+        _logoPreview.Image?.Dispose();
+        _logoPreview.Image = null;
+
+        if (!string.IsNullOrWhiteSpace(_uploadedLogoPath) && File.Exists(_uploadedLogoPath))
+        {
+            try
+            {
+                _logoPreview.Image = RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter.LoadImageWithoutLock(_uploadedLogoPath);
+                _logoPathLabel.Text = $"Uploaded:\n{Path.GetFileName(_uploadedLogoPath)}";
+                return;
+            }
+            catch { }
+        }
+
+        _logoPreview.Image = XonitTheme.AppLogo is null ? null : new Bitmap(XonitTheme.AppLogo);
+        _logoPathLabel.Text = "Using default XONIT logo\nClick Upload Logo to customize";
+    }
+
+    private async Task UploadLogoAsync()
+    {
+        using var ofd = new OpenFileDialog
+        {
+            Title = "Select Business Logo Image",
+            Filter = "Image Files (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp"
+        };
+        if (ofd.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            Directory.CreateDirectory(_services.Paths.ConfigDirectory);
+            var ext = Path.GetExtension(ofd.FileName).ToLowerInvariant();
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".bmp")) ext = ".png";
+            var dest = Path.Combine(_services.Paths.ConfigDirectory, $"store_logo{ext}");
+
+            // Remove any prior store_logo.* files with other extensions
+            foreach (var old in Directory.EnumerateFiles(_services.Paths.ConfigDirectory, "store_logo.*"))
+            {
+                if (!string.Equals(old, dest, StringComparison.OrdinalIgnoreCase))
+                    try { File.Delete(old); } catch { }
+            }
+
+            File.Copy(ofd.FileName, dest, overwrite: true);
+            _uploadedLogoPath = dest;
+            await _services.Settings.SetValueAsync("store.logo_path", dest);
+            await _services.RefreshCheckoutServiceAsync();
+            RefreshLogoPreview();
+            MessageBox.Show("Business logo uploaded and saved for all printed & previewed bills.", "Logo Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Failed to upload logo: {ex.Message}", "Logo Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task RemoveLogoAsync()
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_uploadedLogoPath) && File.Exists(_uploadedLogoPath))
+                File.Delete(_uploadedLogoPath);
+            _uploadedLogoPath = null;
+            await _services.Settings.SetValueAsync("store.logo_path", string.Empty);
+            await _services.RefreshCheckoutServiceAsync();
+            RefreshLogoPreview();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Could not remove logo: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task RefreshLicenseStatusAsync()
@@ -156,7 +368,7 @@ public sealed class SettingsView : UserControl
             : (status.IsActivated ? XonitTheme.Warning : XonitTheme.TextSecondary);
     }
 
-    private async Task SaveSettingsAsync()
+    private async Task SaveSettingsAsync(bool showConfirm = true)
     {
         var tin = _storeTinBox.Text.Trim();
         if (!string.IsNullOrEmpty(tin) && !TaxCalculator.IsValidSriLankaTin(tin))
@@ -165,34 +377,47 @@ public sealed class SettingsView : UserControl
             return;
         }
         await _services.Settings.SetValueAsync("store.name", _storeNameBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.tagline", _storeTaglineBox.Text.Trim());
         await _services.Settings.SetValueAsync("store.tin", tin);
         await _services.Settings.SetValueAsync("store.code", string.IsNullOrWhiteSpace(_storeCodeBox.Text) ? "XONT" : _storeCodeBox.Text.Trim().ToUpperInvariant());
+        await _services.Settings.SetValueAsync("store.brn", _storeBrnBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.phone", _storePhoneBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.email", _storeEmailBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.website", _storeWebsiteBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.address", _storeAddressBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.footer_message", _footerMsgBox.Text.Trim());
+        await _services.Settings.SetValueAsync("store.return_policy", _returnPolicyBox.Text.Trim());
         await _services.Settings.SetValueAsync("printer.width", _paperWidthCombo.SelectedItem?.ToString() ?? "80mm");
         await _services.Settings.SetValueAsync("printer.target", _printerBox.Text.Trim());
         await _services.Settings.SetValueAsync("scale.port", _scalePortBox.Text.Trim());
         await _services.Settings.SetValueAsync("backup.directory", _backupDirBox.Text.Trim());
         await _services.RefreshCheckoutServiceAsync();
-        MessageBox.Show("Settings saved.", "Settings", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (showConfirm)
+            MessageBox.Show("Business details, bill template, and settings saved.", "Settings Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private async Task PreviewSampleBillAsync()
+    {
+        await SaveSettingsAsync(showConfirm: false);
+        var sample = await _services.BuildSampleReceiptAsync(_currentUser.DisplayName);
+        using var dlg = new ReceiptPreviewDialog(sample, _services);
+        dlg.ShowDialog(this);
     }
 
     private async Task TestPrintAsync()
     {
         try
         {
-            await SaveSettingsAsync();
+            await SaveSettingsAsync(showConfirm: false);
             var printer = await _services.CreateReceiptPrinterAsync();
-            if (printer is null) { MessageBox.Show("Enter a Printer Target first.", "Test Print", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-
-            await printer.PrintReceiptAsync(new Receipt
+            if (printer is null)
             {
-                StoreName = _storeNameBox.Text.Trim(),
-                ReceiptNumber = "TEST-PRINT",
-                CashierName = _currentUser.DisplayName,
-                SaleTimeLocal = DateTime.Now,
-                PaperWidth = _paperWidthCombo.SelectedItem?.ToString() == "58mm" ? PaperWidth.Mm58 : PaperWidth.Mm80,
-                FooterMessage = "Printer test successful!"
-            });
-            MessageBox.Show("Test print sent successfully.", "Test Print", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Enter a Printer Target in the Hardware tab first (use 'win:Printer Name' for logo & Unicode printing).", "Test Print", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            var sample = await _services.BuildSampleReceiptAsync(_currentUser.DisplayName);
+            await printer.PrintReceiptAsync(sample);
+            MessageBox.Show("Comprehensive sample bill sent to printer.", "Test Print", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) { MessageBox.Show($"Test print failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
@@ -252,6 +477,63 @@ public sealed class SettingsView : UserControl
         catch (Exception ex) { MessageBox.Show(ex.Message, "Restore Failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
+    private async Task OpenBarcodeApiSettingsDialogAsync()
+    {
+        var gs1Url = await _services.Settings.GetValueAsync("barcode.gs1_endpoint") ?? string.Empty;
+        var gs1Key = await _services.Settings.GetValueAsync("barcode.gs1_api_key") ?? string.Empty;
+        var upcEnabled = !string.Equals(await _services.Settings.GetValueAsync("barcode.upcitemdb_enabled"), "false", StringComparison.OrdinalIgnoreCase);
+        var upcKey = await _services.Settings.GetValueAsync("barcode.upcitemdb_api_key") ?? string.Empty;
+        var isbnEnabled = !string.Equals(await _services.Settings.GetValueAsync("barcode.openlibrary_enabled"), "false", StringComparison.OrdinalIgnoreCase);
+
+        using var dlg = XonitTheme.CreateModalDialog("Barcode Lookup APIs (Non-Food & Books)", 500, 390);
+        var upcCheck = new CheckBox { Text = "Enable UPCitemdb (non-food general retail; free ~100/day w/o key)", Location = new Point(22, 20), AutoSize = true, Checked = upcEnabled, Font = XonitTheme.BodyBoldFont };
+        var upcKeyBox = new TextBox { Location = new Point(22, 68), Width = 452, Text = upcKey, PlaceholderText = "Optional paid user_key (leave blank for free trial tier)", UseSystemPasswordChar = true };
+        var isbnCheck = new CheckBox { Text = "Enable Open Library ISBN-13 (books 978 / 979 — free unlimited)", Location = new Point(22, 112), AutoSize = true, Checked = isbnEnabled, Font = XonitTheme.BodyBoldFont };
+        var gs1UrlBox = new TextBox { Location = new Point(22, 174), Width = 452, Text = gs1Url, PlaceholderText = "e.g. https://grp.gs1.org/grp/v3.2/gtins (optional)" };
+        var gs1KeyBox = new TextBox { Location = new Point(22, 232), Width = 452, Text = gs1Key, PlaceholderText = "Optional Verified by GS1 API Key", UseSystemPasswordChar = true };
+
+        var noteLbl = new Label
+        {
+            Text = "Open Food / Products / Beauty / Pet Food Facts always run automatically.\nAll successful lookups are cached locally in SQLite for offline reuse.",
+            Location = new Point(22, 268),
+            Size = new Size(452, 36),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
+
+        var saveBtn = XonitTheme.CreatePrimaryButton("Save API Settings", 40);
+        saveBtn.Location = new Point(22, 316);
+        saveBtn.Width = 280;
+        saveBtn.Click += async (_, _) =>
+        {
+            await _services.Settings.SetValueAsync("barcode.upcitemdb_enabled", upcCheck.Checked ? "true" : "false");
+            await _services.Settings.SetValueAsync("barcode.upcitemdb_api_key", upcKeyBox.Text.Trim());
+            await _services.Settings.SetValueAsync("barcode.openlibrary_enabled", isbnCheck.Checked ? "true" : "false");
+            await _services.Settings.SetValueAsync("barcode.gs1_endpoint", gs1UrlBox.Text.Trim());
+            await _services.Settings.SetValueAsync("barcode.gs1_api_key", gs1KeyBox.Text.Trim());
+            await _services.RefreshBarcodeOrchestratorAsync();
+            MessageBox.Show("Barcode lookup API providers updated.", "Barcode APIs", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            dlg.DialogResult = DialogResult.OK;
+            dlg.Close();
+        };
+        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 40);
+        cancelBtn.Location = new Point(314, 316);
+        cancelBtn.Width = 160;
+        cancelBtn.DialogResult = DialogResult.Cancel;
+
+        dlg.Controls.AddRange(new Control[]
+        {
+            upcCheck,
+            XonitTheme.CreateFieldLabel("UPCITEMDB USER KEY (OPTIONAL)", 22, 48), upcKeyBox,
+            isbnCheck,
+            XonitTheme.CreateFieldLabel("VERIFIED BY GS1 ENDPOINT (OPTIONAL)", 22, 154), gs1UrlBox,
+            XonitTheme.CreateFieldLabel("VERIFIED BY GS1 API KEY (OPTIONAL)", 22, 212), gs1KeyBox,
+            noteLbl,
+            saveBtn, cancelBtn
+        });
+        dlg.ShowDialog(this);
+    }
+
     private async Task OpenChangePasswordDialogAsync()
     {
         using var dlg = XonitTheme.CreateModalDialog("Change Administrator Password", 380, 230);
@@ -283,10 +565,9 @@ public sealed class SettingsView : UserControl
 
     private async Task ActivateLicenseAsync()
     {
-        using var form = new LicenseActivationForm(_services);
-        form.ShowDialog(this);
-        _installIdLabel.Text = _services.GetCurrentDeviceCode();
-        await RefreshLicenseStatusAsync();
+        using var dlg = new LicenseActivationForm(_services);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            await RefreshLicenseStatusAsync();
     }
 
     private async Task RefreshBackupHistoryAsync()

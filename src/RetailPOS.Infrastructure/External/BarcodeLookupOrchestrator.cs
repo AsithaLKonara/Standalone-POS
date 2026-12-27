@@ -5,6 +5,13 @@ using RetailPOS.Core.Interfaces;
 
 namespace RetailPOS.Infrastructure.External;
 
+public sealed record BarcodeProviderSettings(
+    string? Gs1Endpoint = null,
+    string? Gs1ApiKey = null,
+    bool UpcItemDbEnabled = true,
+    string? UpcItemDbUserKey = null,
+    bool OpenLibraryEnabled = true);
+
 /// <summary>
 /// Orchestrates GTIN validation, local positive/negative caching, priority-ordered
 /// multi-provider querying with retry, metadata merging, and field-level provenance.
@@ -34,17 +41,24 @@ public sealed class BarcodeLookupOrchestrator : IExternalBarcodeLookupService
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
     }
 
-    public static BarcodeLookupOrchestrator CreateDefault(IBarcodeIntelligenceRepository? repository = null) =>
-        new(
+    public static BarcodeLookupOrchestrator CreateDefault(
+        IBarcodeIntelligenceRepository? repository = null,
+        BarcodeProviderSettings? settings = null)
+    {
+        var cfg = settings ?? new BarcodeProviderSettings();
+        return new(
             new IBarcodeLookupProvider[]
             {
-                new Gs1VerificationProvider(),
+                new Gs1VerificationProvider(cfg.Gs1Endpoint, cfg.Gs1ApiKey, priority: 5),
+                new OpenLibraryIsbnProvider(cfg.OpenLibraryEnabled, priority: 8),
                 OpenFactsProviders.OpenFoodFacts(priority: 10),
                 OpenFactsProviders.OpenProductsFacts(priority: 20),
                 OpenFactsProviders.OpenBeautyFacts(priority: 30),
-                OpenFactsProviders.OpenPetFoodFacts(priority: 40)
+                OpenFactsProviders.OpenPetFoodFacts(priority: 40),
+                new UpcItemDbProvider(cfg.UpcItemDbEnabled, cfg.UpcItemDbUserKey, priority: 50)
             },
             repository);
+    }
 
     async Task<ExternalProductInfo?> IExternalBarcodeLookupService.LookupAsync(string barcode, CancellationToken cancellationToken)
     {

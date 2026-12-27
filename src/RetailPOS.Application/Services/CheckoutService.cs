@@ -10,6 +10,20 @@ public sealed record CheckoutPaymentInput(Core.Enums.PaymentMethod Method, long 
 
 public sealed record CheckoutResult(Sale Sale, Receipt Receipt, string? PrintError);
 
+public sealed record StoreProfile(
+    string StoreName = "XONIT Retail Store",
+    string? Tagline = null,
+    string? Address = null,
+    string? Phone = null,
+    string? Email = null,
+    string? Website = null,
+    string? RegistrationNo = null,
+    string? Tin = null,
+    string? LogoPath = null,
+    Core.Enums.PaperWidth PaperWidth = Core.Enums.PaperWidth.Mm80,
+    string FooterMessage = "Thank you for shopping with us!",
+    string? ReturnPolicy = "Exchange within 7 days with original receipt.");
+
 public sealed class CheckoutService
 {
     private readonly ISalesRepository _sales;
@@ -17,19 +31,22 @@ public sealed class CheckoutService
     private readonly string _storeId;
     private readonly string _terminalId;
     private readonly string _storeName;
+    private readonly StoreProfile _storeProfile;
 
     public CheckoutService(
         ISalesRepository sales,
         IReceiptPrinter? printer = null,
         string storeId = "STORE-01",
         string terminalId = "TERM-01",
-        string storeName = "XONIT Retail Store")
+        string storeName = "XONIT Retail Store",
+        StoreProfile? storeProfile = null)
     {
         _sales = sales;
         _printer = printer;
         _storeId = storeId;
         _terminalId = terminalId;
-        _storeName = storeName;
+        _storeProfile = storeProfile ?? new StoreProfile(StoreName: storeName);
+        _storeName = string.IsNullOrWhiteSpace(_storeProfile.StoreName) ? storeName : _storeProfile.StoreName;
     }
 
     public async Task<CheckoutResult> CompleteCheckoutAsync(
@@ -134,6 +151,16 @@ public sealed class CheckoutService
     public Receipt BuildReceipt(Sale sale, string cashierName, DateTime localTime, bool isReprint) => new()
     {
         StoreName = _storeName,
+        StoreTagline = _storeProfile.Tagline,
+        StoreAddress = _storeProfile.Address,
+        StorePhone = _storeProfile.Phone,
+        StoreEmail = _storeProfile.Email,
+        StoreWebsite = _storeProfile.Website,
+        StoreRegistrationNo = _storeProfile.RegistrationNo,
+        StoreTin = _storeProfile.Tin,
+        LogoPath = _storeProfile.LogoPath,
+        IsTaxInvoice = !string.IsNullOrWhiteSpace(_storeProfile.Tin),
+        PaperWidth = _storeProfile.PaperWidth,
         ReceiptNumber = sale.ReceiptNumber,
         TerminalId = sale.TerminalId,
         CashierName = cashierName,
@@ -144,8 +171,10 @@ public sealed class CheckoutService
         PaidMinor = sale.PaidTotalMinor,
         ChangeMinor = sale.ChangeMinor,
         Lines = sale.Items.Select(i => new ReceiptLineItem(
-            i.ProductName, i.QuantityMilli, i.UnitCode, i.UnitPriceMinor, i.DiscountMinor, i.LineTotalMinor)).ToList(),
+            i.ProductName, i.QuantityMilli, i.UnitCode, i.UnitPriceMinor, i.DiscountMinor, i.LineTotalMinor, i.Sku)).ToList(),
         Payments = sale.Payments.Select(p => new ReceiptPaymentLine(p.Method, p.AmountMinor, p.Reference)).ToList(),
+        FooterMessage = string.IsNullOrWhiteSpace(_storeProfile.FooterMessage) ? "Thank you for shopping with us!" : _storeProfile.FooterMessage,
+        ReturnPolicy = _storeProfile.ReturnPolicy,
         IsReprint = isReprint
     };
 }

@@ -1291,6 +1291,12 @@ public sealed class PosView : UserControl
                 throw;
             }
 
+            if (_selectedCustomer is not null)
+            {
+                result.Receipt.CustomerName = _selectedCustomer.FullName;
+                result.Receipt.CustomerPhone = _selectedCustomer.Phone;
+            }
+
             if (appliedAutoPromoToCart && appliedPromoLines.Count > 0)
             {
                 try { await _services.Promotions.RecordSaleApplicationsAsync(result.Sale.SaleId, appliedPromoLines); await LoadActivePromotionsAsync(); }

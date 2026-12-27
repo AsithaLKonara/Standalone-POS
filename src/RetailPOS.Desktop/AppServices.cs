@@ -1,5 +1,6 @@
 using RetailPOS.Application.Authorization;
 using RetailPOS.Application.Services;
+using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Backup;
 using RetailPOS.Infrastructure.Database;
@@ -58,8 +59,8 @@ public sealed class AppServices : IDisposable
     public string ActiveTerminalId { get; private set; } = "TERM-01";
     public IPasswordHasher PasswordHasher { get; }
     public IBarcodeIntelligenceRepository BarcodeIntelligence { get; }
-    public BarcodeLookupOrchestrator BarcodeOrchestrator { get; }
-    public IExternalBarcodeLookupService BarcodeLookup { get; }
+    public BarcodeLookupOrchestrator BarcodeOrchestrator { get; private set; }
+    public IExternalBarcodeLookupService BarcodeLookup { get; private set; }
     public ProductImageCache ImageCache { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
@@ -123,12 +124,104 @@ public sealed class AppServices : IDisposable
         Logger.Information("Database initialized at {DbPath}. Applied {Count} migration(s).", Paths.DatabasePath, applied);
 
         await RefreshCheckoutServiceAsync(cancellationToken).ConfigureAwait(false);
+        await RefreshBarcodeOrchestratorAsync(cancellationToken).ConfigureAwait(false);
         await EnsureDailyBackupAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task RefreshBarcodeOrchestratorAsync(CancellationToken cancellationToken = default)
+    {
+        var gs1Url = await Settings.GetValueAsync("barcode.gs1_endpoint", cancellationToken).ConfigureAwait(false);
+        var gs1Key = await Settings.GetValueAsync("barcode.gs1_api_key", cancellationToken).ConfigureAwait(false);
+        var upcEnabledStr = await Settings.GetValueAsync("barcode.upcitemdb_enabled", cancellationToken).ConfigureAwait(false);
+        var upcKey = await Settings.GetValueAsync("barcode.upcitemdb_api_key", cancellationToken).ConfigureAwait(false);
+        var isbnEnabledStr = await Settings.GetValueAsync("barcode.openlibrary_enabled", cancellationToken).ConfigureAwait(false);
+
+        var upcEnabled = !string.Equals(upcEnabledStr, "false", StringComparison.OrdinalIgnoreCase);
+        var isbnEnabled = !string.Equals(isbnEnabledStr, "false", StringComparison.OrdinalIgnoreCase);
+
+        BarcodeOrchestrator = BarcodeLookupOrchestrator.CreateDefault(
+            BarcodeIntelligence,
+            new BarcodeProviderSettings(
+                Gs1Endpoint: gs1Url,
+                Gs1ApiKey: gs1Key,
+                UpcItemDbEnabled: upcEnabled,
+                UpcItemDbUserKey: upcKey,
+                OpenLibraryEnabled: isbnEnabled));
+        BarcodeLookup = BarcodeOrchestrator;
+    }
+
+    public async Task<StoreProfile> GetStoreProfileAsync(CancellationToken cancellationToken = default)
+    {
+        var name = await Settings.GetValueAsync("store.name", cancellationToken).ConfigureAwait(false);
+        var tagline = await Settings.GetValueAsync("store.tagline", cancellationToken).ConfigureAwait(false);
+        var address = await Settings.GetValueAsync("store.address", cancellationToken).ConfigureAwait(false);
+        var phone = await Settings.GetValueAsync("store.phone", cancellationToken).ConfigureAwait(false);
+        var email = await Settings.GetValueAsync("store.email", cancellationToken).ConfigureAwait(false);
+        var website = await Settings.GetValueAsync("store.website", cancellationToken).ConfigureAwait(false);
+        var brn = await Settings.GetValueAsync("store.brn", cancellationToken).ConfigureAwait(false);
+        var tin = await Settings.GetValueAsync("store.tin", cancellationToken).ConfigureAwait(false);
+        var logoPath = await Settings.GetValueAsync("store.logo_path", cancellationToken).ConfigureAwait(false);
+        var widthStr = await Settings.GetValueAsync("printer.width", cancellationToken).ConfigureAwait(false);
+        var footer = await Settings.GetValueAsync("store.footer_message", cancellationToken).ConfigureAwait(false);
+        var policy = await Settings.GetValueAsync("store.return_policy", cancellationToken).ConfigureAwait(false);
+
+        return new StoreProfile(
+            StoreName: string.IsNullOrWhiteSpace(name) ? "XONIT Retail Store" : name.Trim(),
+            Tagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline.Trim(),
+            Address: string.IsNullOrWhiteSpace(address) ? null : address.Trim(),
+            Phone: string.IsNullOrWhiteSpace(phone) ? null : phone.Trim(),
+            Email: string.IsNullOrWhiteSpace(email) ? null : email.Trim(),
+            Website: string.IsNullOrWhiteSpace(website) ? null : website.Trim(),
+            RegistrationNo: string.IsNullOrWhiteSpace(brn) ? null : brn.Trim(),
+            Tin: string.IsNullOrWhiteSpace(tin) ? null : tin.Trim(),
+            LogoPath: !string.IsNullOrWhiteSpace(logoPath) && File.Exists(logoPath) ? logoPath : null,
+            PaperWidth: widthStr == "58mm" ? Core.Enums.PaperWidth.Mm58 : Core.Enums.PaperWidth.Mm80,
+            FooterMessage: string.IsNullOrWhiteSpace(footer) ? "Thank you for shopping with us!" : footer.Trim(),
+            ReturnPolicy: string.IsNullOrWhiteSpace(policy) ? null : policy.Trim());
+    }
+
+    public async Task<Receipt> BuildSampleReceiptAsync(string cashierName, CancellationToken cancellationToken = default)
+    {
+        var profile = await GetStoreProfileAsync(cancellationToken).ConfigureAwait(false);
+        return new Receipt
+        {
+            StoreName = profile.StoreName,
+            StoreTagline = profile.Tagline,
+            StoreAddress = profile.Address,
+            StorePhone = profile.Phone,
+            StoreEmail = profile.Email,
+            StoreWebsite = profile.Website,
+            StoreRegistrationNo = profile.RegistrationNo,
+            StoreTin = profile.Tin,
+            LogoPath = profile.LogoPath,
+            IsTaxInvoice = !string.IsNullOrWhiteSpace(profile.Tin),
+            PaperWidth = profile.PaperWidth,
+            ReceiptNumber = $"{ActiveTerminalId}-{DateTime.Now:yyyyMMdd}-00042",
+            TerminalId = ActiveTerminalId,
+            CashierName = cashierName,
+            CustomerName = "Sample Customer",
+            CustomerPhone = "077-1234567",
+            SaleTimeLocal = DateTime.Now,
+            Lines = new List<ReceiptLineItem>
+            {
+                new("Ceylon Gold Tea 400g", 2000, "PKT", 89000, 10000, 168000, "TEA-01"),
+                new("Fresh Full Cream Milk 1L", 1000, "BOX", 52000, 0, 52000, "MLK-01"),
+                new("USB-C Data Cable 1m", 1000, "PCS", 45000, 0, 45000, "BAR-72402300")
+            },
+            SubtotalMinor = 275000,
+            TotalDiscountMinor = 10000,
+            TotalMinor = 265000,
+            PaidMinor = 300000,
+            ChangeMinor = 35000,
+            Payments = new List<ReceiptPaymentLine> { new(Core.Enums.PaymentMethod.Cash, 300000, null) },
+            FooterMessage = profile.FooterMessage,
+            ReturnPolicy = profile.ReturnPolicy
+        };
     }
 
     public async Task RefreshCheckoutServiceAsync(CancellationToken cancellationToken = default)
     {
-        var storeName = await Settings.GetValueAsync("store.name", cancellationToken).ConfigureAwait(false);
+        var profile = await GetStoreProfileAsync(cancellationToken).ConfigureAwait(false);
         var storeId = await Settings.GetValueAsync("store.id", cancellationToken).ConfigureAwait(false);
         var terminalId = await Settings.GetValueAsync("terminal.id", cancellationToken).ConfigureAwait(false);
         ActiveTerminalId = string.IsNullOrWhiteSpace(terminalId) ? "TERM-01" : terminalId.Trim();
@@ -139,7 +232,8 @@ public sealed class AppServices : IDisposable
             printer,
             string.IsNullOrWhiteSpace(storeId) ? "STORE-01" : storeId.Trim(),
             ActiveTerminalId,
-            string.IsNullOrWhiteSpace(storeName) ? "XONIT Retail Store" : storeName.Trim());
+            profile.StoreName,
+            profile);
     }
 
     public async Task<IReceiptPrinter?> CreateReceiptPrinterAsync(CancellationToken cancellationToken = default)
@@ -150,10 +244,12 @@ public sealed class AppServices : IDisposable
         var trimmed = target.Trim();
         if (trimmed.StartsWith("win:", StringComparison.OrdinalIgnoreCase))
         {
-            var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "xonit_logo.png");
-            return new RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter(
-                trimmed[4..].Trim(),
-                File.Exists(logoPath) ? logoPath : null);
+            var customLogo = await Settings.GetValueAsync("store.logo_path", cancellationToken).ConfigureAwait(false);
+            var fallbackLogo = Path.Combine(AppContext.BaseDirectory, "Assets", "xonit_logo.png");
+            var logoPath = !string.IsNullOrWhiteSpace(customLogo) && File.Exists(customLogo)
+                ? customLogo
+                : (File.Exists(fallbackLogo) ? fallbackLogo : null);
+            return new RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter(trimmed[4..].Trim(), logoPath);
         }
 
         return new EscPosReceiptPrinter(trimmed);

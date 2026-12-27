@@ -356,8 +356,8 @@ public sealed class ReceiptPreviewDialog : Form
 {
     public ReceiptPreviewDialog(Receipt receipt, AppServices services, string? printWarning = null)
     {
-        Text = receipt.IsReprint ? $"Receipt Reprint — {receipt.ReceiptNumber}" : $"Receipt Preview — {receipt.ReceiptNumber}";
-        ClientSize = new Size(476, 592);
+        Text = receipt.IsReprint ? $"Bill Reprint — {receipt.ReceiptNumber}" : $"Bill Preview — {receipt.ReceiptNumber}";
+        ClientSize = new Size(496, 652);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -374,7 +374,7 @@ public sealed class ReceiptPreviewDialog : Form
                 BackColor = XonitTheme.WarningSoft,
                 ForeColor = XonitTheme.Warning,
                 Location = new Point(16, 12),
-                Size = new Size(444, 40),
+                Size = new Size(464, 40),
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(10, 0, 10, 0)
             };
@@ -382,22 +382,35 @@ public sealed class ReceiptPreviewDialog : Form
             topOffset = 62;
         }
 
-        var preview = new TextBox
+        // Scrollable real graphical bill preview (shows uploaded logo + complete business details!)
+        var scrollHost = new Panel
         {
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Font = XonitTheme.MonoFont,
-            BackColor = XonitTheme.Surface,
-            ForeColor = XonitTheme.TextPrimary,
             Location = new Point(16, topOffset),
-            Size = new Size(444, 504 - topOffset),
-            Text = EscPosReceiptFormatter.FormatPlainText(receipt)
+            Size = new Size(464, 560 - topOffset),
+            AutoScroll = true,
+            BackColor = Color.FromArgb(228, 228, 231),
+            Padding = new Padding(24, 14, 24, 14)
         };
 
-        var printBtn = TouchButton.Primary("PRINT RECEIPT", TouchMetrics.DialogButtonHeight);
-        printBtn.Location = new Point(16, 518);
-        printBtn.Size = new Size(216, TouchMetrics.DialogButtonHeight);
+        var fallbackLogo = Path.Combine(AppContext.BaseDirectory, "Assets", "xonit_logo.png");
+        var previewBmp = RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter.RenderPreviewBitmap(
+            receipt,
+            receipt.PaperWidth == PaperWidth.Mm58 ? 300 : 388,
+            File.Exists(fallbackLogo) ? fallbackLogo : null);
+
+        var paperBox = new PictureBox
+        {
+            Image = previewBmp,
+            Size = previewBmp.Size,
+            Location = new Point(Math.Max(12, (scrollHost.ClientSize.Width - previewBmp.Width - 20) / 2), 14),
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Color.White
+        };
+        scrollHost.Controls.Add(paperBox);
+
+        var printBtn = TouchButton.Primary("PRINT BILL", TouchMetrics.DialogButtonHeight);
+        printBtn.Location = new Point(16, 578);
+        printBtn.Size = new Size(164, TouchMetrics.DialogButtonHeight);
         printBtn.Click += async (_, _) =>
         {
             try
@@ -405,11 +418,11 @@ public sealed class ReceiptPreviewDialog : Form
                 var printer = await services.CreateReceiptPrinterAsync();
                 if (printer is null)
                 {
-                    MessageBox.Show("Configure a Printer Target in Settings first.", "Printer Not Configured", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("Configure a Printer Target in Settings first (use 'win:Printer Name' for logo & Unicode printing).", "Printer Not Configured", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 await printer.PrintReceiptAsync(receipt);
-                MessageBox.Show("Receipt sent to printer.", "Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Bill sent to printer.", "Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -417,12 +430,29 @@ public sealed class ReceiptPreviewDialog : Form
             }
         };
 
+        var htmlBtn = TouchButton.Secondary("SAVE HTML / PDF", TouchMetrics.DialogButtonHeight);
+        htmlBtn.Location = new Point(190, 578);
+        htmlBtn.Size = new Size(166, TouchMetrics.DialogButtonHeight);
+        htmlBtn.Click += (_, _) =>
+        {
+            using var sfd = new SaveFileDialog
+            {
+                Filter = "HTML Print Bill (*.html)|*.html",
+                FileName = $"Bill_{receipt.ReceiptNumber.Replace("/", "-")}.html"
+            };
+            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+            var html = RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter.BuildHtmlBill(receipt);
+            File.WriteAllText(sfd.FileName, html, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            MessageBox.Show($"Bill saved to:\n{sfd.FileName}\n\nOpen in any browser and press Print → Save as PDF.", "Bill Exported", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+
         var closeBtn = TouchButton.Secondary("CLOSE", TouchMetrics.DialogButtonHeight);
-        closeBtn.Location = new Point(244, 518);
-        closeBtn.Size = new Size(216, TouchMetrics.DialogButtonHeight);
+        closeBtn.Location = new Point(366, 578);
+        closeBtn.Size = new Size(114, TouchMetrics.DialogButtonHeight);
         closeBtn.DialogResult = DialogResult.OK;
 
-        Controls.AddRange(new Control[] { preview, printBtn, closeBtn });
+        Controls.AddRange(new Control[] { scrollHost, printBtn, htmlBtn, closeBtn });
+        Disposed += (_, _) => previewBmp.Dispose();
         CancelButton = closeBtn;
     }
 }
