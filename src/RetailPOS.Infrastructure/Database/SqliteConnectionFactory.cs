@@ -11,6 +11,8 @@ public interface ISqliteConnectionFactory
 public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 {
     private readonly string _connectionString;
+    private int _walInitialized;
+
     public string DatabasePath { get; }
 
     public SqliteConnectionFactory(string databasePath, int busyTimeoutSeconds = 5)
@@ -23,6 +25,9 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
         var dir = Path.GetDirectoryName(databasePath);
         if (!string.IsNullOrWhiteSpace(dir))
             Directory.CreateDirectory(dir);
+
+        // Clear accidental ReadOnly attribute on DB or WAL/SHM sidecars (prevents SQLite Error 8)
+        ClearReadOnlyAttributesIfPossible(databasePath);
 
         var builder = new SqliteConnectionStringBuilder
         {
@@ -41,15 +46,57 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-        await using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            PRAGMA foreign_keys = ON;
-            PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
-            PRAGMA busy_timeout = 5000;
-            """;
-        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            if (Interlocked.Exchange(ref _walInitialized, 1) == 0)
+            {
+                cmd.CommandText = """
+                    PRAGMA foreign_keys = ON;
+                    PRAGMA journal_mode = WAL;
+                    PRAGMA synchronous = NORMAL;
+                    PRAGMA busy_timeout = 5000;
+                    """;
+            }
+            else
+            {
+                cmd.CommandText = """
+                    PRAGMA foreign_keys = ON;
+                    PRAGMA synchronous = NORMAL;
+                    PRAGMA busy_timeout = 5000;
+                    """;
+            }
+            await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 8) // SQLITE_READONLY
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+            throw new InvalidOperationException(
+                $"Database '{DatabasePath}' is read-only (SQLite Error 8). " +
+                "Ensure your Windows account has Modify/Write permission on C:\\ProgramData\\XONIT\\RetailPOS\\Database " +
+                "(or re-run the POS as Administrator once to repair permissions).",
+                ex);
+        }
 
         return connection;
+    }
+
+    private static void ClearReadOnlyAttributesIfPossible(string dbPath)
+    {
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            try
+            {
+                var path = dbPath + suffix;
+                if (!File.Exists(path)) continue;
+                var attrs = File.GetAttributes(path);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+            }
+            catch
+            {
+                // Ignore if OS denies attribute modification; OpenConnectionAsync reports a clear Error 8 hint.
+            }
+        }
     }
 }

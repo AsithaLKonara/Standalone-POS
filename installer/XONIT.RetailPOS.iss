@@ -14,12 +14,16 @@ PrivilegesRequired=admin
 
 [Dirs]
 ; Production data lives in ProgramData, never Program Files
-Name: "{commonappdata}\XONIT\RetailPOS\Database"
-Name: "{commonappdata}\XONIT\RetailPOS\Backups\daily"
-Name: "{commonappdata}\XONIT\RetailPOS\Backups\manual"
-Name: "{commonappdata}\XONIT\RetailPOS\Logs"
-Name: "{commonappdata}\XONIT\RetailPOS\Config"
-Name: "{commonappdata}\XONIT\RetailPOS\Updates"
+; Grant standard Windows users full write access so SQLite WAL never hits Error 8 (readonly database)
+Name: "{commonappdata}\XONIT\RetailPOS"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\Database"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\Backups\daily"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\Backups\manual"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\Logs"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\Config"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\Updates"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\FiscalQueue"; Permissions: users-full
+Name: "{commonappdata}\XONIT\RetailPOS\ImageCache"; Permissions: users-full
 
 [Files]
 Source: "..\release\XONIT-RetailPOS-v5.1.0-win-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
