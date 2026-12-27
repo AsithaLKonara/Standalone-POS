@@ -73,8 +73,10 @@ public sealed class AuthService
             throw new AuthenticationException("Username and password are required.");
 
         var user = await _users.GetByUsernameAsync(username.Trim(), cancellationToken).ConfigureAwait(false);
-        if (user is null || !user.IsActive)
+        if (user is null)
             throw new AuthenticationException("Invalid username or password.");
+        if (!user.IsActive)
+            throw new AuthenticationException("This user account is deactivated. Ask an administrator to activate it.");
 
         var now = _utcNow();
         if (user.LockedUntilUtc.HasValue && user.LockedUntilUtc.Value > now)

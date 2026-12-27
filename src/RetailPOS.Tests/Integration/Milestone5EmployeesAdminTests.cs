@@ -74,6 +74,46 @@ public sealed class Milestone5EmployeesAdminTests : IDisposable
         Assert.Contains(logs, l => l.Action == "employee.deactivated");
     }
 
+    [Fact]
+    public async Task CashierUser_CreatedWithDefaultHasher_CanLogin_AndOpenShift()
+    {
+        await new DatabaseMigrationRunner(_factory).MigrateAsync();
+        var userRepo = new UserRepository(_factory);
+        var rpRepo = new RolePermissionRepository(_factory);
+        var auditRepo = new AuditLogRepository(_factory);
+        var hasher = new Pbkdf2PasswordHasher(); // Same default 210,000 iterations as AppServices
+
+        var auth = new AuthService(userRepo, hasher, auditRepo);
+        var empSvc = new EmployeeService(userRepo, rpRepo, hasher, auditRepo);
+        var sessions = new CashSessionService(new CashSessionRepository(_factory));
+
+        var admin = await auth.CreateInitialAdminAsync("admin", "Store Administrator", "Admin123!");
+        var roles = await empSvc.GetRolesAsync();
+        var cashierRole = roles.First(r => string.Equals(r.Name, "Cashier", StringComparison.OrdinalIgnoreCase));
+
+        var cashierId = await empSvc.CreateEmployeeAsync(
+            "cashier", "cashier", "Cashier123!", cashierRole.RoleId,
+            "EMP-02", "0771234567", null, 10m, admin.UserId);
+
+        Assert.True(cashierId > 0);
+
+        // Exact username, uppercase, and trailing whitespace should all log in cleanly
+        var login1 = await auth.LoginAsync("cashier", "Cashier123!");
+        Assert.Equal("cashier", login1.Username);
+        Assert.Equal("Cashier", login1.RoleName);
+        Assert.True(login1.IsActive);
+
+        var login2 = await auth.LoginAsync("CASHIER ", "Cashier123!");
+        Assert.Equal(cashierId, login2.UserId);
+
+        // Cashier can open a morning shift right after login
+        var shiftId = await sessions.OpenShiftAsync("TERM-01", login1.UserId, 100_000);
+        Assert.True(shiftId > 0);
+        var openShift = await sessions.GetOpenSessionAsync("TERM-01");
+        Assert.NotNull(openShift);
+        Assert.Equal(login1.UserId, openShift!.CashierUserId);
+    }
+
     public void Dispose()
     {
         try

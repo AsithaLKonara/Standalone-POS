@@ -178,9 +178,12 @@ public sealed class EmployeesView : UserControl
         var saveY = 258;
         if (existing is null)
         {
-            pwdBox = new TextBox { Location = new Point(155, 238), Width = 250, UseSystemPasswordChar = true };
+            pwdBox = new TextBox { Location = new Point(155, 238), Width = 192, UseSystemPasswordChar = true };
+            var showPwd = new CheckBox { Text = "Show", Location = new Point(353, 240), AutoSize = true, Font = XonitTheme.SmallFont };
+            showPwd.CheckedChanged += (_, _) => pwdBox.UseSystemPasswordChar = !showPwd.Checked;
             dlg.Controls.Add(XonitTheme.CreateFieldLabel("Password (min 6)", 24, 242));
             dlg.Controls.Add(pwdBox);
+            dlg.Controls.Add(showPwd);
             saveY = 296;
         }
 
@@ -194,9 +197,11 @@ public sealed class EmployeesView : UserControl
                 decimal.TryParse(discBox.Text, out var maxDisc);
                 if (existing is null)
                 {
+                    var selectedRoleName = (roleCombo.SelectedItem as Role)?.Name ?? "User";
                     await _services.EmployeeService.CreateEmployeeAsync(
                         userBox.Text, nameBox.Text, pwdBox!.Text, (long)roleCombo.SelectedValue!,
                         codeBox.Text, phoneBox.Text, null, maxDisc, _currentUser.UserId);
+                    MessageBox.Show($"User '{userBox.Text.Trim()}' created with role '{selectedRoleName}'.\nThey can now sign in from the Login screen.", "Employee Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
@@ -231,7 +236,9 @@ public sealed class EmployeesView : UserControl
         var u = GetSelectedEmployee();
         if (u is null) return;
         using var dlg = XonitTheme.CreateModalDialog($"Reset Password — {u.Username}", 360, 175);
-        var pwdBox = new TextBox { Location = new Point(20, 44), Width = 316, UseSystemPasswordChar = true };
+        var pwdBox = new TextBox { Location = new Point(20, 44), Width = 252, UseSystemPasswordChar = true };
+        var showResetPwd = new CheckBox { Text = "Show", Location = new Point(280, 46), AutoSize = true, Font = XonitTheme.SmallFont };
+        showResetPwd.CheckedChanged += (_, _) => pwdBox.UseSystemPasswordChar = !showResetPwd.Checked;
         var btn = XonitTheme.CreatePrimaryButton("Set New Password", 36);
         btn.Location = new Point(20, 96);
         btn.Width = 316;
@@ -246,7 +253,7 @@ public sealed class EmployeesView : UserControl
             }
             catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         };
-        dlg.Controls.AddRange(new Control[] { XonitTheme.CreateFieldLabel("NEW PASSWORD (MIN 6 CHARS)", 20, 22), pwdBox, btn });
+        dlg.Controls.AddRange(new Control[] { XonitTheme.CreateFieldLabel("NEW PASSWORD (MIN 6 CHARS)", 20, 22), pwdBox, showResetPwd, btn });
         dlg.ShowDialog(this);
     }
 
