@@ -151,10 +151,16 @@ public sealed class MainForm : Form, IMessageFilter
         MouseMove += (_, _) => _lastActivityUtc = DateTime.UtcNow;
         System.Windows.Forms.Application.AddMessageFilter(this);
 
-        // 15-minute inactivity auto-lock (Plan.md §8)
+        // 15-minute inactivity auto-lock (Plan.md §8) + hourly check for midnight daily auto-backup
+        var lastBackupCheckDate = DateTime.UtcNow.Date;
         _inactivityTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
-        _inactivityTimer.Tick += (_, _) =>
+        _inactivityTimer.Tick += async (_, _) =>
         {
+            if (DateTime.UtcNow.Date > lastBackupCheckDate)
+            {
+                lastBackupCheckDate = DateTime.UtcNow.Date;
+                await _services.EnsureDailyBackupAsync();
+            }
             if (DateTime.UtcNow - _lastActivityUtc > TimeSpan.FromMinutes(15))
                 LockSession();
         };
