@@ -307,6 +307,23 @@ public sealed class AppServices : IDisposable
             profile);
     }
 
+    public async Task<IWeighingScale> CreateWeighingScaleAsync(CancellationToken cancellationToken = default)
+    {
+        var port = await Settings.GetValueAsync("scale.port", cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(port))
+            return new NullWeighingScale();
+        var protocol = await Settings.GetValueAsync("scale.protocol", cancellationToken).ConfigureAwait(false) ?? "AUTO";
+        return new SerialWeighingScale(new SerialDeviceOptions { PortName = port.Trim(), Protocol = protocol });
+    }
+
+    public async Task<ICustomerDisplay?> CreatePoleDisplayAsync(CancellationToken cancellationToken = default)
+    {
+        var port = await Settings.GetValueAsync("display.port", cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(port))
+            return null;
+        return new SerialPoleDisplay(new SerialDeviceOptions { PortName = port.Trim() });
+    }
+
     public async Task<IReceiptPrinter?> CreateReceiptPrinterAsync(CancellationToken cancellationToken = default)
     {
         var target = await Settings.GetValueAsync("printer.target", cancellationToken).ConfigureAwait(false);

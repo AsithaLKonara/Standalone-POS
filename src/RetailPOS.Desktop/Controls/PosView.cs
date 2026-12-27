@@ -1199,6 +1199,22 @@ public sealed class PosView : UserControl
             var displayItem = lastItemText ?? (_cart.Lines.LastOrDefault()?.ProductName ?? "Welcome!");
             _customerDisplay.UpdateDisplay(displayItem, finalDue, totalDiscount);
         }
+
+        // Optional RS-232 2x20 VFD pole display update (fire-and-forget, never blocks checkout)
+        var poleItem = lastItemText ?? (_cart.Lines.LastOrDefault()?.ProductName ?? "Welcome!");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var pole = await _services.CreatePoleDisplayAsync().ConfigureAwait(false);
+                if (pole is null) return;
+                if (finalDue > 0)
+                    await pole.ShowItemAsync(poleItem, Money.FromMinorUnits(finalDue)).ConfigureAwait(false);
+                else
+                    await pole.ClearAsync().ConfigureAwait(false);
+            }
+            catch { }
+        });
     }
 
     // ============================================================
