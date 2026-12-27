@@ -1262,99 +1262,19 @@ public sealed class PosView : UserControl
         await RefreshShiftStatusAsync();
         if (_openSession is null)
         {
-            using var pad = new TouchNumericDialog("Opening Cash Float (Rs.)", "0.00", allowDecimal: true);
-            if (pad.ShowDialog(this) != DialogResult.OK) return;
-            try
+            using var openDlg = new ShiftOpenDialog(_services, _cashier);
+            if (openDlg.ShowDialog(this) == DialogResult.OK)
             {
-                decimal.TryParse(pad.ValueText, out var amount);
-                await _services.CashSessionService.OpenShiftAsync(_services.ActiveTerminalId, _cashier.UserId, Money.ToMinorUnits(Math.Max(0m, amount)));
                 await RefreshShiftStatusAsync();
                 _statusLabel.Text = $"Shift #{_openSession?.CashSessionId} opened.";
             }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "Shift Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
             return;
         }
 
         var isBlindCount = await _services.IsBlindCashCountEnabledAsync();
         var expected = await _services.CashSessionService.GetExpectedCashAsync(_openSession.CashSessionId);
-        using var closeDlg = TouchDialog.Create($"Manage Shift #{_openSession.CashSessionId}", 460, 340);
-        var expLabel = new Label
-        {
-            Text = isBlindCount ? "Blind Count Mode: Count drawer cash" : $"Expected Cash: {Money.Format(expected)}",
-            Location = new Point(24, 18),
-            AutoSize = true,
-            Font = new Font("Segoe UI", isBlindCount ? 11.5f : 14f, FontStyle.Bold),
-            ForeColor = isBlindCount ? XonitTheme.TextSecondary : XonitTheme.Primary
-        };
-        var actualBox = new TouchTextBox("Counted actual cash", showKeyboardButton: true, isNumericKeyboard: true)
-        {
-            Location = new Point(24, 82),
-            Width = 412,
-            Text = isBlindCount ? string.Empty : Money.FromMinorUnits(expected).ToString("0.00")
-        };
-        var notesBox = new TouchTextBox("Optional shift close notes", showKeyboardButton: true)
-        {
-            Location = new Point(24, 166),
-            Width = 412
-        };
-
-        var cashInBtn = TouchButton.Secondary("Cash In / Out", TouchMetrics.DialogButtonHeight);
-        cashInBtn.Location = new Point(24, 246);
-        cashInBtn.Width = 176;
-        cashInBtn.Click += async (_, _) =>
-        {
-            using var adj = new TouchNumericDialog("Cash In (+) / Use − dialog in Finance", "0.00", allowDecimal: true);
-            if (adj.ShowDialog(closeDlg) != DialogResult.OK) return;
-            decimal.TryParse(adj.ValueText, out var amt);
-            if (amt <= 0) return;
-            var isIn = MessageBox.Show($"Record {Money.Format(Money.ToMinorUnits(amt))} as CASH IN?\n(Choose No for CASH OUT)", "Cash Movement", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
-            await _services.CashSessionService.RecordCashInOutAsync(_openSession.CashSessionId, isIn, Money.ToMinorUnits(amt), isIn ? "Touch cash in" : "Touch cash out", _cashier.UserId);
-            expected = await _services.CashSessionService.GetExpectedCashAsync(_openSession.CashSessionId);
-            if (!isBlindCount)
-            {
-                expLabel.Text = $"Expected Cash: {Money.Format(expected)}";
-                actualBox.Text = Money.FromMinorUnits(expected).ToString("0.00");
-            }
-        };
-
-        var closeBtn = TouchButton.Danger("Close Shift & Reconcile", TouchMetrics.DialogButtonHeight);
-        closeBtn.Location = new Point(212, 246);
-        closeBtn.Width = 224;
-        closeBtn.Click += async (_, _) =>
-        {
-            try
-            {
-                decimal.TryParse(actualBox.Text, out var counted);
-                var countedMinor = Money.ToMinorUnits(Math.Max(0m, counted));
-                var closed = await _services.CashSessionService.CloseShiftAsync(_openSession.CashSessionId, countedMinor, notesBox.Text.Trim());
-                var zSummary = await _services.ZReports.CloseAndSaveZReportAsync(
-                    DateTime.Today.ToString("yyyy-MM-dd"),
-                    _services.ActiveTerminalId,
-                    closed.CashSessionId,
-                    _cashier.UserId,
-                    countedMinor,
-                    closed.ExpectedCashMinor);
-                MessageBox.Show(
-                    $"Shift #{closed.CashSessionId} closed  ·  Z-Report: {zSummary.ZReportNumber}\n\n" +
-                    $"Net Sales: {Money.Format(zSummary.NetSalesMinor)}\n" +
-                    $"Expected Cash: {Money.Format(closed.ExpectedCashMinor)}\n" +
-                    $"Actual Cash: {Money.Format(countedMinor)}\n" +
-                    $"Variance: {Money.Format(closed.VarianceMinor ?? 0)}",
-                    "Shift Closed & Z-Report Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                closeDlg.DialogResult = DialogResult.OK;
-                closeDlg.Close();
-            }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "Close Shift Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-        };
-
-        closeDlg.Controls.AddRange(new Control[]
-        {
-            expLabel,
-            XonitTheme.CreateFieldLabel("COUNTED ACTUAL CASH (Rs.)", 24, 60), actualBox,
-            XonitTheme.CreateFieldLabel("NOTES", 24, 144), notesBox,
-            cashInBtn, closeBtn
-        });
-        if (closeDlg.ShowDialog(this) == DialogResult.OK)
+        using var closeDlg = new ShiftCloseDialog(_services, _cashier, _openSession, isBlindCount, expected);
+        if (closeDlg.ShowDialog(this) == DialogResult.OK && closeDlg.ShiftClosed)
             await RefreshShiftStatusAsync();
     }
 

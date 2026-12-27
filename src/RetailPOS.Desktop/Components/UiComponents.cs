@@ -173,6 +173,17 @@ public sealed class AppSidebar : Panel
         }
     }
 
+    /// <summary>
+    /// Restricts visible sidebar navigation items for RBAC (pass null to allow all items).
+    /// </summary>
+    public void ApplyAllowedKeys(ISet<string>? allowedKeys)
+    {
+        _navPanel.SuspendLayout();
+        foreach (var (k, entry) in _buttons)
+            entry.Button.Visible = allowedKeys is null || allowedKeys.Contains(k);
+        _navPanel.ResumeLayout();
+    }
+
     public void SetActive(string key)
     {
         _activeKey = key;

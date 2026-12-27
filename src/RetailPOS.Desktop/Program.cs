@@ -45,11 +45,20 @@ internal static class Program
                     return;
             }
 
-            using var loginForm = new LoginForm(services.Auth);
-            if (loginForm.ShowDialog() != DialogResult.OK || loginForm.AuthenticatedUser is null)
-                return;
+            while (true)
+            {
+                using var loginForm = new LoginForm(services.Auth);
+                if (loginForm.ShowDialog() != DialogResult.OK || loginForm.AuthenticatedUser is null)
+                    return;
 
-            System.Windows.Forms.Application.Run(new MainForm(services, loginForm.AuthenticatedUser, kioskMode));
+                // Mandatory morning Shift Opening gate before entering the POS dashboard
+                var shiftReady = ShiftWorkflow.EnsureShiftOpenAsync(services, loginForm.AuthenticatedUser).GetAwaiter().GetResult();
+                if (!shiftReady)
+                    continue;
+
+                System.Windows.Forms.Application.Run(new MainForm(services, loginForm.AuthenticatedUser, kioskMode));
+                break;
+            }
         }
         catch (Exception ex)
         {

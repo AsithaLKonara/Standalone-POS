@@ -7,6 +7,15 @@ namespace RetailPOS.Desktop.Forms;
 
 public sealed class MainForm : Form, IMessageFilter
 {
+    private static readonly HashSet<string> CashierAllowedKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pos",
+        "dashboard"
+    };
+
+    private static bool IsCashierOnly(User user) =>
+        string.Equals(user.RoleName?.Trim(), "Cashier", StringComparison.OrdinalIgnoreCase);
+
     private readonly AppServices _services;
     private User _currentUser;
     private readonly AppSidebar _sidebar;
@@ -61,7 +70,7 @@ public sealed class MainForm : Form, IMessageFilter
 
         _sidebar = new AppSidebar(navItems);
         _sidebar.NavigationRequested += Navigate;
-        _sidebar.LockRequested += LockSession;
+        _sidebar.LockRequested += async () => await LockSessionAsync();
 
         // Clean touch-friendly top header bar (>=48px primary POS button & user badge)
         var header = new Panel
@@ -91,17 +100,23 @@ public sealed class MainForm : Form, IMessageFilter
         var rightBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
-            Width = 460,
+            Width = 620,
             FlowDirection = FlowDirection.RightToLeft,
             Padding = new Padding(0, 8, 0, 0),
             BackColor = XonitTheme.Surface
         };
 
         var quickSaleBtn = TouchButton.Success("+ NEW SALE", 48);
-        quickSaleBtn.Width = 156;
+        quickSaleBtn.Width = 146;
         quickSaleBtn.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
         quickSaleBtn.Margin = new Padding(8, 0, 0, 0);
         quickSaleBtn.Click += (_, _) => Navigate("pos", "Point of Sale");
+
+        var closeShiftBtn = TouchButton.Danger("CLOSE SHIFT", 48);
+        closeShiftBtn.Width = 136;
+        closeShiftBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        closeShiftBtn.Margin = new Padding(8, 0, 0, 0);
+        closeShiftBtn.Click += async (_, _) => await CloseShiftFromHeaderAsync();
 
         _userLabel = new Label
         {
@@ -116,6 +131,7 @@ public sealed class MainForm : Form, IMessageFilter
         versionBadge.Margin = new Padding(0, 12, 6, 0);
 
         rightBar.Controls.Add(quickSaleBtn);
+        rightBar.Controls.Add(closeShiftBtn);
         rightBar.Controls.Add(_userLabel);
         rightBar.Controls.Add(versionBadge);
 
@@ -162,7 +178,7 @@ public sealed class MainForm : Form, IMessageFilter
                 await _services.EnsureDailyBackupAsync();
             }
             if (DateTime.UtcNow - _lastActivityUtc > TimeSpan.FromMinutes(15))
-                LockSession();
+                await LockSessionAsync();
         };
         _inactivityTimer.Start();
 
@@ -183,6 +199,7 @@ public sealed class MainForm : Form, IMessageFilter
             System.Windows.Forms.Application.RemoveMessageFilter(this);
         };
 
+        _sidebar.ApplyAllowedKeys(IsCashierOnly(_currentUser) ? CashierAllowedKeys : null);
         Navigate("pos", "Point of Sale");
 
         var backupHealth = _services.CheckBackupHealth(24.0);
@@ -220,7 +237,32 @@ public sealed class MainForm : Form, IMessageFilter
         return false;
     }
 
-    private void LockSession()
+    private async Task CloseShiftFromHeaderAsync()
+    {
+        var session = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
+        if (session is null)
+        {
+            using var openDlg = new ShiftOpenDialog(_services, _currentUser);
+            if (openDlg.ShowDialog(this) == DialogResult.OK)
+                Notify("Shift opened successfully.", isSuccess: true);
+            return;
+        }
+
+        var isBlind = await _services.IsBlindCashCountEnabledAsync();
+        var expected = await _services.CashSessionService.GetExpectedCashAsync(session.CashSessionId);
+        using var closeDlg = new ShiftCloseDialog(_services, _currentUser, session, isBlind, expected);
+        if (closeDlg.ShowDialog(this) == DialogResult.OK && closeDlg.ShiftClosed)
+        {
+            Notify($"Shift #{session.CashSessionId} closed and Day Sale Summary generated.", isSuccess: true);
+            // Offer immediate re-open or lock at day end
+            if (MessageBox.Show("Shift closed! Do you want to lock the terminal for day-end?", "Day End Complete", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                await LockSessionAsync();
+            else if (_activePosView is not null)
+                Navigate("pos", "Point of Sale");
+        }
+    }
+
+    private async Task LockSessionAsync()
     {
         _inactivityTimer.Stop();
         using var login = new LoginForm(_services.Auth);
@@ -233,8 +275,17 @@ public sealed class MainForm : Form, IMessageFilter
         var userChanged = _currentUser.UserId != login.AuthenticatedUser.UserId;
         _currentUser = login.AuthenticatedUser;
         _userLabel.Text = _currentUser.DisplayName;
-        if (userChanged)
-            Navigate(_activeKey, _activeTitle);
+        _sidebar.ApplyAllowedKeys(IsCashierOnly(_currentUser) ? CashierAllowedKeys : null);
+
+        var shiftReady = await ShiftWorkflow.EnsureShiftOpenAsync(_services, _currentUser, this);
+        if (!shiftReady)
+        {
+            Close();
+            return;
+        }
+
+        if (userChanged || (IsCashierOnly(_currentUser) && !CashierAllowedKeys.Contains(_activeKey)))
+            Navigate(IsCashierOnly(_currentUser) ? "pos" : _activeKey, IsCashierOnly(_currentUser) ? "Point of Sale" : _activeTitle);
 
         _lastActivityUtc = DateTime.UtcNow;
         _inactivityTimer.Start();
@@ -242,6 +293,13 @@ public sealed class MainForm : Form, IMessageFilter
 
     private void Navigate(string key, string title)
     {
+        if (IsCashierOnly(_currentUser) && !CashierAllowedKeys.Contains(key))
+        {
+            Notify("Access restricted: Cashier role can only access Point of Sale and Dashboard.", isError: true);
+            key = "pos";
+            title = "Point of Sale";
+        }
+
         _activeKey = key;
         _activeTitle = title;
         _headerTitle.Text = title;
