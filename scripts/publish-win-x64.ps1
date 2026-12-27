@@ -1,4 +1,4 @@
-# XONIT Retail POS v5.0.0 — Clean Windows x64 Release Packager
+﻿# XONIT Retail POS v5.0.0 — Clean Windows x64 Release Packager
 # Usage:
 #   Framework-dependent single-file (tiny exe, requires .NET 8 Desktop Runtime):
 #     .\scripts\publish-win-x64.ps1
@@ -7,7 +7,7 @@
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Version = "5.1.0",
+    [string]$Version = "5.1.1",
     [string]$ReleaseRoot = "release",
     [switch]$SelfContained
 )
