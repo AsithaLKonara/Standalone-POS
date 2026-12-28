@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using RetailPOS.Updater.Verification;
 
 namespace RetailPOS.Updater;
@@ -9,8 +10,29 @@ public sealed record UpdateApplyResult(int ExitCode, string Message, string? Rol
 
 public static class UpdateApplier
 {
-    public static bool IsTargetProcessRunning(string processName = "XONIT.RetailPOS")
+    public static bool IsTargetProcessRunning(string processName = "XONIT.RetailPOS", int? parentPid = null)
     {
+        if (parentPid.HasValue)
+        {
+            try
+            {
+                using var proc = Process.GetProcessById(parentPid.Value);
+                return !proc.HasExited;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         try
         {
             return Process.GetProcessesByName(processName).Length > 0;
@@ -21,10 +43,36 @@ public static class UpdateApplier
         }
     }
 
-    public static bool WaitForTargetProcessExit(string processName = "XONIT.RetailPOS", int timeoutMs = 15000)
+    public static bool WaitForTargetProcessExit(string processName = "XONIT.RetailPOS", int timeoutMs = 15000, int? parentPid = null)
     {
-        var deadline = Environment.TickCount64 + timeoutMs;
-        while (IsTargetProcessRunning(processName))
+        var clampedTimeoutMs = Math.Max(0, timeoutMs);
+
+        if (parentPid.HasValue)
+        {
+            try
+            {
+                using var proc = Process.GetProcessById(parentPid.Value);
+                if (proc.HasExited)
+                    return true;
+                return proc.WaitForExit(clampedTimeoutMs);
+            }
+            catch (ArgumentException)
+            {
+                // Process has already exited.
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
+            catch
+            {
+                // Fall back to polling below if OS prevents WaitForExit on the handle.
+            }
+        }
+
+        var deadline = Environment.TickCount64 + clampedTimeoutMs;
+        while (IsTargetProcessRunning(processName, parentPid))
         {
             if (Environment.TickCount64 >= deadline)
                 return false;
@@ -39,10 +87,16 @@ public static class UpdateApplier
         string publicKeyPath,
         string installDir,
         string dbPath,
-        bool skipProcessCheck = false)
+        bool skipProcessCheck = false,
+        int? parentPid = null)
     {
-        if (!skipProcessCheck && IsTargetProcessRunning())
-            return new UpdateApplyResult(4, "ABORTED: XONIT.RetailPOS is currently running. Please close it before updating.");
+        if (!skipProcessCheck && IsTargetProcessRunning(parentPid: parentPid))
+        {
+            var targetDesc = parentPid.HasValue
+                ? $"parent process (PID {parentPid.Value})"
+                : "XONIT.RetailPOS";
+            return new UpdateApplyResult(4, $"ABORTED: {targetDesc} is currently running. Please close it before updating.");
+        }
 
         Console.WriteLine("[1/3] Verifying SHA-256 hash and RSA digital signature...");
 
@@ -66,7 +120,7 @@ public static class UpdateApplier
 
         Console.WriteLine("[2/3] Backing up database and current application files...");
         var backedUpDbFiles = BackupDatabaseWithWalSidecars(dbPath, dbBackupDir);
-        BackupDirectoryRecursive(installDir, appBackupDir);
+        var (preExistingFiles, preExistingDirs) = BackupDirectoryRecursive(installDir, appBackupDir);
 
         try
         {
@@ -76,8 +130,9 @@ public static class UpdateApplier
         }
         catch (Exception ex)
         {
+            DeleteAddedEntries(installDir, preExistingFiles, preExistingDirs);
             RestoreDirectoryRecursive(appBackupDir, installDir);
-            RestoreDatabaseWithWalSidecars(dbPath, dbBackupDir, backedUpDbFiles);
+            RestoreDatabaseWithWalSidecars(dbPath, dbBackupDir, backedUpDbFiles, installDir);
             return new UpdateApplyResult(5, $"ROLLED BACK: Update failed ({ex.Message}). Previous files and database were restored.", rollbackDir);
         }
     }
@@ -124,6 +179,52 @@ public static class UpdateApplier
     private static List<string> BackupDatabaseWithWalSidecars(string dbPath, string backupDir)
     {
         var copied = new List<string>();
+        if (!File.Exists(dbPath))
+            return copied;
+
+        var dbFileName = Path.GetFileName(dbPath);
+        var backupDbPath = Path.Combine(backupDir, dbFileName);
+
+        if (IsSqliteDatabaseFile(dbPath))
+        {
+            try
+            {
+                SqliteConnection.ClearAllPools();
+                var srcConnStr = new SqliteConnectionStringBuilder
+                {
+                    DataSource = dbPath,
+                    Mode = SqliteOpenMode.ReadWrite,
+                    Pooling = false
+                }.ToString();
+                var dstConnStr = new SqliteConnectionStringBuilder
+                {
+                    DataSource = backupDbPath,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false
+                }.ToString();
+
+                using (var source = new SqliteConnection(srcConnStr))
+                using (var destination = new SqliteConnection(dstConnStr))
+                {
+                    source.Open();
+                    destination.Open();
+                    source.BackupDatabase(destination);
+                }
+
+                SqliteConnection.ClearAllPools();
+                copied.Add(dbFileName);
+                return copied;
+            }
+            catch (SqliteException)
+            {
+                SqliteConnection.ClearAllPools();
+                if (File.Exists(backupDbPath))
+                {
+                    try { File.Delete(backupDbPath); } catch { }
+                }
+            }
+        }
+
         foreach (var suffix in new[] { "", "-wal", "-shm" })
         {
             var src = dbPath + suffix;
@@ -135,10 +236,59 @@ public static class UpdateApplier
         return copied;
     }
 
-    private static void RestoreDatabaseWithWalSidecars(string dbPath, string backupDir, IReadOnlyList<string> backedUpFiles)
+    private static void RestoreDatabaseWithWalSidecars(
+        string dbPath,
+        string backupDir,
+        IReadOnlyList<string> backedUpFiles,
+        string? installDir = null)
     {
         var dbDir = Path.GetDirectoryName(dbPath);
         if (string.IsNullOrWhiteSpace(dbDir)) return;
+        Directory.CreateDirectory(dbDir);
+
+        SqliteConnection.ClearAllPools();
+        DeleteWalSidecars(dbPath, installDir);
+
+        var dbFileName = Path.GetFileName(dbPath);
+        var backupDbPath = Path.Combine(backupDir, dbFileName);
+
+        if (backedUpFiles.Count > 0 && IsSqliteDatabaseFile(backupDbPath))
+        {
+            try
+            {
+                if (File.Exists(dbPath) && !IsSqliteDatabaseFile(dbPath))
+                    File.Delete(dbPath);
+
+                var srcConnStr = new SqliteConnectionStringBuilder
+                {
+                    DataSource = backupDbPath,
+                    Mode = SqliteOpenMode.ReadOnly,
+                    Pooling = false
+                }.ToString();
+                var dstConnStr = new SqliteConnectionStringBuilder
+                {
+                    DataSource = dbPath,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false
+                }.ToString();
+
+                using (var source = new SqliteConnection(srcConnStr))
+                using (var destination = new SqliteConnection(dstConnStr))
+                {
+                    source.Open();
+                    destination.Open();
+                    source.BackupDatabase(destination);
+                }
+
+                SqliteConnection.ClearAllPools();
+                return;
+            }
+            catch (SqliteException)
+            {
+                SqliteConnection.ClearAllPools();
+            }
+        }
+
         foreach (var name in backedUpFiles)
         {
             var src = Path.Combine(backupDir, name);
@@ -147,16 +297,93 @@ public static class UpdateApplier
         }
     }
 
-    private static void BackupDirectoryRecursive(string sourceDir, string backupDir)
+    private static void DeleteWalSidecars(string dbPath, string? installDir)
     {
-        if (!Directory.Exists(sourceDir)) return;
+        foreach (var suffix in new[] { "-wal", "-shm" })
+        {
+            var sidecar = dbPath + suffix;
+            if (File.Exists(sidecar))
+                File.Delete(sidecar);
+
+            if (!string.IsNullOrWhiteSpace(installDir))
+            {
+                var installSidecar = Path.Combine(installDir, Path.GetFileName(dbPath) + suffix);
+                if (!string.Equals(Path.GetFullPath(installSidecar), Path.GetFullPath(sidecar), StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(installSidecar))
+                {
+                    File.Delete(installSidecar);
+                }
+            }
+        }
+    }
+
+    private static bool IsSqliteDatabaseFile(string path)
+    {
+        if (!File.Exists(path)) return false;
+        var info = new FileInfo(path);
+        if (info.Length < 100) return false;
+
+        ReadOnlySpan<byte> expectedHeader = "SQLite format 3\0"u8;
+        Span<byte> header = stackalloc byte[16];
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        if (fs.Read(header) < 16) return false;
+        return header.SequenceEqual(expectedHeader);
+    }
+
+    private static (HashSet<string> Files, HashSet<string> Directories) BackupDirectoryRecursive(string sourceDir, string backupDir)
+    {
+        var comparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        var preExistingFiles = new HashSet<string>(comparer);
+        var preExistingDirs = new HashSet<string>(comparer);
+        if (!Directory.Exists(sourceDir))
+            return (preExistingFiles, preExistingDirs);
+
+        foreach (var dir in Directory.EnumerateDirectories(sourceDir, "*", SearchOption.AllDirectories))
+            preExistingDirs.Add(Path.GetRelativePath(sourceDir, dir));
+
         foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
             var rel = Path.GetRelativePath(sourceDir, file);
+            preExistingFiles.Add(rel);
             var dest = Path.Combine(backupDir, rel);
             var parent = Path.GetDirectoryName(dest);
             if (!string.IsNullOrWhiteSpace(parent)) Directory.CreateDirectory(parent);
             File.Copy(file, dest, overwrite: true);
+        }
+
+        return (preExistingFiles, preExistingDirs);
+    }
+
+    private static void DeleteAddedEntries(
+        string targetDir,
+        IReadOnlySet<string> preExistingFiles,
+        IReadOnlySet<string> preExistingDirs)
+    {
+        if (!Directory.Exists(targetDir)) return;
+
+        foreach (var file in Directory.EnumerateFiles(targetDir, "*", SearchOption.AllDirectories).ToList())
+        {
+            var rel = Path.GetRelativePath(targetDir, file);
+            if (!preExistingFiles.Contains(rel))
+            {
+                try { File.Delete(file); } catch { }
+            }
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(targetDir, "*", SearchOption.AllDirectories)
+            .OrderByDescending(d => d.Length)
+            .ToList())
+        {
+            var rel = Path.GetRelativePath(targetDir, dir);
+            if (!preExistingDirs.Contains(rel))
+            {
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                        Directory.Delete(dir);
+                }
+                catch { }
+            }
         }
     }
 

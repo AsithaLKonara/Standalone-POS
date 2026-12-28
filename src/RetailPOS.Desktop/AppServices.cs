@@ -68,6 +68,7 @@ public sealed class AppServices : IDisposable
     public OfflineFiscalSubmissionQueue FiscalQueue { get; }
     public UpdateClientService Updates { get; }
     public RetailPOS.Infrastructure.Backup.GoogleDriveBackupService GoogleDrive { get; }
+    public ISecretProtector SecretProtector { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
     public InventoryService InventoryService { get; }
@@ -117,6 +118,7 @@ public sealed class AppServices : IDisposable
         FiscalQueue = new OfflineFiscalSubmissionQueue(Path.Combine(Paths.RootDirectory, "FiscalQueue"));
         Updates = new UpdateClientService(ConnectionFactory);
         GoogleDrive = new RetailPOS.Infrastructure.Backup.GoogleDriveBackupService();
+        SecretProtector = new DpapiSecretProtector();
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs, roles: RolePermissions);
         EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs, PermissionService);
@@ -128,15 +130,24 @@ public sealed class AppServices : IDisposable
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        var runner = new DatabaseMigrationRunner(ConnectionFactory);
-        var applied = await runner.MigrateAsync(cancellationToken).ConfigureAwait(false);
-        Logger.Information("Database initialized at {DbPath}. Applied {Count} migration(s).", Paths.DatabasePath, applied);
+        await EnsureDatabaseReadyAsync(cancellationToken).ConfigureAwait(false);
+        await InitializePostLicenseAsync(cancellationToken).ConfigureAwait(false);
+    }
 
-        await RefreshCheckoutServiceAsync(cancellationToken).ConfigureAwait(false);
-        await RefreshBarcodeOrchestratorAsync(cancellationToken).ConfigureAwait(false);
-        await EnsureDailyBackupAsync(cancellationToken).ConfigureAwait(false);
-        await RunStartupIntegrityCheckAsync(cancellationToken).ConfigureAwait(false);
-        await IngestLastUpdateResultAsync(cancellationToken).ConfigureAwait(false);
+    public async Task EnsureDatabaseReadyAsync(CancellationToken ct = default)
+    {
+        var runner = new DatabaseMigrationRunner(ConnectionFactory);
+        var applied = await runner.MigrateAsync(ct).ConfigureAwait(false);
+        Logger.Information("Database initialized at {DbPath}. Applied {Count} migration(s).", Paths.DatabasePath, applied);
+    }
+
+    public async Task InitializePostLicenseAsync(CancellationToken ct = default)
+    {
+        await RefreshCheckoutServiceAsync(ct).ConfigureAwait(false);
+        await RefreshBarcodeOrchestratorAsync(ct).ConfigureAwait(false);
+        await EnsureDailyBackupAsync(ct).ConfigureAwait(false);
+        await RunStartupIntegrityCheckAsync(ct).ConfigureAwait(false);
+        await IngestLastUpdateResultAsync(ct).ConfigureAwait(false);
     }
 
     private async Task IngestLastUpdateResultAsync(CancellationToken cancellationToken)
@@ -174,30 +185,43 @@ public sealed class AppServices : IDisposable
 
     public async Task RunStartupIntegrityCheckAsync(CancellationToken cancellationToken = default)
     {
-        try
+        var manifestPath = Path.Combine(AppContext.BaseDirectory, "integrity.manifest.json");
+        if (!File.Exists(manifestPath))
         {
-            var manifestPath = Path.Combine(AppContext.BaseDirectory, "integrity.manifest.json");
-            if (!File.Exists(manifestPath))
-                return;
-
-            var result = BinaryIntegrityChecker.VerifyManifest(AppContext.BaseDirectory, manifestPath);
-            if (!result.IsValid)
+            Logger.Warning("Startup binary integrity manifest not found at {ManifestPath}.", manifestPath);
+            await AuditLogs.AddAsync(new AuditLog
             {
-                var detail = $"Binary integrity warning: mismatched=[{string.Join(", ", result.MismatchedFiles)}], missing=[{string.Join(", ", result.MissingFiles)}]";
-                Logger.Warning(detail);
-                await AuditLogs.AddAsync(new RetailPOS.Core.Entities.AuditLog
-                {
-                    Action = "security.integrity_mismatch",
-                    EntityType = "Application",
-                    EntityId = "XONIT.RetailPOS",
-                    Details = detail,
-                    CreatedAtUtc = DateTime.UtcNow
-                }, cancellationToken).ConfigureAwait(false);
-            }
+                Action = "security.integrity_manifest_missing",
+                EntityType = "Application",
+                EntityId = "XONIT.RetailPOS",
+                Details = $"Binary integrity manifest missing at {manifestPath}.",
+                CreatedAtUtc = DateTime.UtcNow
+            }, cancellationToken).ConfigureAwait(false);
+
+            var requireManifest = await Settings.GetValueAsync("integrity.require_manifest", cancellationToken).ConfigureAwait(false);
+            if (string.Equals(requireManifest, "true", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Required binary integrity manifest (integrity.manifest.json) is missing.");
+
+            return;
         }
-        catch (Exception ex)
+
+        var result = UpdatePublicKey.IsConfigured
+            ? BinaryIntegrityChecker.VerifySignedManifest(AppContext.BaseDirectory, manifestPath, UpdatePublicKey.Pem)
+            : BinaryIntegrityChecker.VerifyManifest(AppContext.BaseDirectory, manifestPath);
+
+        if (!result.IsValid)
         {
-            Logger.Warning(ex, "Startup binary integrity check skipped due to error.");
+            var detail = $"Binary integrity verification failed: mismatched=[{string.Join(", ", result.MismatchedFiles)}], missing=[{string.Join(", ", result.MissingFiles)}]";
+            Logger.Error(detail);
+            await AuditLogs.AddAsync(new AuditLog
+            {
+                Action = "security.integrity_mismatch",
+                EntityType = "Application",
+                EntityId = "XONIT.RetailPOS",
+                Details = detail,
+                CreatedAtUtc = DateTime.UtcNow
+            }, cancellationToken).ConfigureAwait(false);
+            throw new InvalidOperationException(detail);
         }
     }
 

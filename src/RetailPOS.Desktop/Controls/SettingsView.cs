@@ -1144,9 +1144,22 @@ public sealed class SettingsView : UserControl
     private async Task OpenGoogleDriveBackupDialogAsync()
     {
         var clientId = await _services.Settings.GetValueAsync("gdrive.client_id") ?? string.Empty;
-        var clientSecret = await _services.Settings.GetValueAsync("gdrive.client_secret") ?? string.Empty;
-        var refreshToken = await _services.Settings.GetValueAsync("gdrive.refresh_token") ?? string.Empty;
+        var rawClientSecret = await _services.Settings.GetValueAsync("gdrive.client_secret") ?? string.Empty;
+        var rawRefreshToken = await _services.Settings.GetValueAsync("gdrive.refresh_token") ?? string.Empty;
         var folderId = await _services.Settings.GetValueAsync("gdrive.folder_id") ?? string.Empty;
+
+        var clientSecret = _services.SecretProtector.Unprotect(rawClientSecret);
+        var refreshToken = _services.SecretProtector.Unprotect(rawRefreshToken);
+
+        var secretDecryptFailed = !string.IsNullOrEmpty(rawClientSecret) && string.IsNullOrEmpty(clientSecret);
+        var tokenDecryptFailed = !string.IsNullOrEmpty(rawRefreshToken) && string.IsNullOrEmpty(refreshToken);
+        if (secretDecryptFailed)
+            await _services.Settings.SetValueAsync("gdrive.client_secret", string.Empty);
+        if (tokenDecryptFailed || secretDecryptFailed)
+        {
+            refreshToken = string.Empty;
+            await _services.Settings.SetValueAsync("gdrive.refresh_token", string.Empty);
+        }
 
         using var dlg = XonitTheme.CreateModalDialog("Google Drive Cloud Backup & Restore", 680, 520);
         var statusLbl = new Label
@@ -1155,9 +1168,11 @@ public sealed class SettingsView : UserControl
             Size = new Size(640, 22),
             Font = XonitTheme.BodyBoldFont,
             ForeColor = string.IsNullOrWhiteSpace(refreshToken) ? XonitTheme.Warning : XonitTheme.SuccessText,
-            Text = string.IsNullOrWhiteSpace(refreshToken)
-                ? "Status: Not connected. Enter Google Desktop OAuth Client ID & Secret, then click Connect."
-                : "Status: Connected to Google Drive (folder: XONIT Retail POS Backups)"
+            Text = (secretDecryptFailed || tokenDecryptFailed)
+                ? "Status: Stored Google Drive credentials could not be decrypted. Please re-enter Client Secret and re-authenticate."
+                : (string.IsNullOrWhiteSpace(refreshToken)
+                    ? "Status: Not connected. Enter Google Desktop OAuth Client ID & Secret, then click Connect."
+                    : "Status: Connected to Google Drive (folder: XONIT Retail POS Backups)")
         };
 
         var cidBox = new TextBox { Location = new Point(140, 46), Width = 340, Text = clientId, PlaceholderText = "xxxxx.apps.googleusercontent.com" };
@@ -1189,7 +1204,7 @@ public sealed class SettingsView : UserControl
             if (!string.IsNullOrWhiteSpace(token.RefreshToken) && token.RefreshToken != refreshToken)
             {
                 refreshToken = token.RefreshToken;
-                await _services.Settings.SetValueAsync("gdrive.refresh_token", refreshToken);
+                await _services.Settings.SetValueAsync("gdrive.refresh_token", _services.SecretProtector.Protect(refreshToken));
             }
             if (string.IsNullOrWhiteSpace(folderId))
             {
@@ -1225,10 +1240,10 @@ public sealed class SettingsView : UserControl
                 var cid = cidBox.Text.Trim();
                 var csec = csecBox.Text.Trim();
                 await _services.Settings.SetValueAsync("gdrive.client_id", cid);
-                await _services.Settings.SetValueAsync("gdrive.client_secret", csec);
+                await _services.Settings.SetValueAsync("gdrive.client_secret", _services.SecretProtector.Protect(csec));
                 var token = await _services.GoogleDrive.AuthorizeInteractiveAsync(cid, csec);
                 refreshToken = token.RefreshToken ?? string.Empty;
-                await _services.Settings.SetValueAsync("gdrive.refresh_token", refreshToken);
+                await _services.Settings.SetValueAsync("gdrive.refresh_token", _services.SecretProtector.Protect(refreshToken));
                 folderId = await _services.GoogleDrive.EnsureBackupFolderAsync(token.AccessToken);
                 await _services.Settings.SetValueAsync("gdrive.folder_id", folderId);
                 statusLbl.ForeColor = XonitTheme.SuccessText;
@@ -1506,7 +1521,7 @@ public sealed class SettingsView : UserControl
             var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = updaterExe,
-                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{installDir}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart",
+                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{installDir}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart --parent-pid {Environment.ProcessId}",
                 UseShellExecute = true,
                 WorkingDirectory = installDir
             };

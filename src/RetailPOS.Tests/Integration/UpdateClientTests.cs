@@ -42,12 +42,15 @@ public sealed class UpdateClientTests : IDisposable
     {
         await new DatabaseMigrationRunner(_factory).MigrateAsync();
 
+        using var rsa = RSA.Create(2048);
+        var pubPem = rsa.ExportSubjectPublicKeyInfoPem();
         var fakeZip = Encoding.UTF8.GetBytes("fake-update-zip-content");
         var sha = Convert.ToHexString(SHA256.HashData(fakeZip)).ToLowerInvariant();
+        var sig = Convert.ToBase64String(rsa.SignData(fakeZip, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         var manifest = new UpdateManifestDto(
             UpdateClientService.ExpectedProduct, "stable", "5.2.0", "5.0.0",
             "Bug fixes", "https://updates.xonitspace.com/stable/releases/5.2.0/package.zip",
-            sha, "SIG");
+            sha, sig);
 
         using var http = new HttpClient(new StubHttpHandler(req =>
         {
@@ -56,7 +59,7 @@ public sealed class UpdateClientTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(fakeZip) };
         }));
 
-        var svc = new UpdateClientService(_factory, http);
+        var svc = new UpdateClientService(_factory, http, updatePublicKeyPem: pubPem);
         var check = await svc.CheckForUpdatesAsync("5.1.0", "stable");
         Assert.True(check.UpdateAvailable);
         Assert.Equal("5.2.0", check.Manifest!.LatestVersion);

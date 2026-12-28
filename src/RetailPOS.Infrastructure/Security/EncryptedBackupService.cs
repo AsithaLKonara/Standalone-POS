@@ -106,7 +106,11 @@ public static class IntegrityManifestVerifier
         var mismatches = new List<string>();
         foreach (var (rel, expectedHash) in entries)
         {
-            var full = Path.Combine(installDirectory, rel);
+            if (!BinaryIntegrityChecker.TryResolveSafePath(installDirectory, rel, out var full))
+            {
+                mismatches.Add($"Invalid path: {rel}");
+                continue;
+            }
             if (!File.Exists(full))
             {
                 mismatches.Add($"Missing file: {rel}");

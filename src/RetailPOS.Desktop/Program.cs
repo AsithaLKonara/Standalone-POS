@@ -27,16 +27,20 @@ internal static class Program
         using var services = new AppServices(new AppDataPaths());
         try
         {
-            services.InitializeAsync().GetAwaiter().GetResult();
+            services.EnsureDatabaseReadyAsync().GetAwaiter().GetResult();
 
             // Hardware-bound offline lifetime license gate (prevents copying software/DB to another PC)
             var licenseStatus = services.ValidateStoredLicenseAsync().GetAwaiter().GetResult();
-            if (!licenseStatus.IsValid)
+            while (!licenseStatus.IsValid)
             {
                 using var activationForm = new LicenseActivationForm(services, licenseStatus.Error);
                 if (activationForm.ShowDialog() != DialogResult.OK)
                     return;
+
+                licenseStatus = services.ValidateStoredLicenseAsync().GetAwaiter().GetResult();
             }
+
+            services.InitializePostLicenseAsync().GetAwaiter().GetResult();
 
             if (services.Auth.RequiresInitialSetupAsync().GetAwaiter().GetResult())
             {

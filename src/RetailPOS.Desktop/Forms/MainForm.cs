@@ -291,9 +291,9 @@ public sealed class MainForm : Form, IMessageFilter
         Shown += async (_, _) => await RefreshNotificationBadgeAsync();
     }
 
-    private async Task<List<(string Severity, string Title, string Detail, Action OnOpen)>> CollectNotificationsAsync()
+    private async Task<List<(string Severity, string Title, string Detail, Func<Task> OnOpen)>> CollectNotificationsAsync()
     {
-        var items = new List<(string Severity, string Title, string Detail, Action OnOpen)>();
+        var items = new List<(string Severity, string Title, string Detail, Func<Task> OnOpen)>();
         try
         {
             var today = DateTime.Today;
@@ -303,11 +303,11 @@ public sealed class MainForm : Form, IMessageFilter
                 today);
 
             if (kpis.LowStockCount > 0)
-                items.Add(("WARN", $"{kpis.LowStockCount} Low Stock Product(s)", "Items are at or below their reorder level.", () => OpenInventoryWithMode(InventoryInitialMode.LowStockAlerts)));
+                items.Add(("WARN", $"{kpis.LowStockCount} Low Stock Product(s)", "Items are at or below their reorder level.", () => { OpenInventoryWithMode(InventoryInitialMode.LowStockAlerts); return Task.CompletedTask; }));
 
             var expiryTotal = kpis.ExpiredBatchCount + kpis.CriticalExpiryCount;
             if (expiryTotal > 0)
-                items.Add(("ERR", $"{expiryTotal} Expiry Alert(s)", $"{kpis.ExpiredBatchCount} expired, {kpis.CriticalExpiryCount} critical (<= 7 days).", () => OpenInventoryWithMode(InventoryInitialMode.ExpiryAlerts)));
+                items.Add(("ERR", $"{expiryTotal} Expiry Alert(s)", $"{kpis.ExpiredBatchCount} expired, {kpis.CriticalExpiryCount} critical (<= 7 days).", () => { OpenInventoryWithMode(InventoryInitialMode.ExpiryAlerts); return Task.CompletedTask; }));
         }
         catch { }
 
@@ -315,7 +315,7 @@ public sealed class MainForm : Form, IMessageFilter
         {
             var backup = _services.CheckBackupHealth(24.0);
             if (!backup.IsHealthy)
-                items.Add(("ERR", "Backup Reminder", backup.Message, () => Navigate("settings", "Settings")));
+                items.Add(("ERR", "Backup Reminder", backup.Message, () => { Navigate("settings", "Settings"); return Task.CompletedTask; }));
         }
         catch { }
 
@@ -323,7 +323,7 @@ public sealed class MainForm : Form, IMessageFilter
         {
             var shift = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
             if (shift is null)
-                items.Add(("WARN", "No Active Shift Open", "Open a morning shift before completing daily sales.", async () => await CloseShiftFromHeaderAsync()));
+                items.Add(("WARN", "No Active Shift Open", "Open a morning shift before completing daily sales.", () => CloseShiftFromHeaderAsync()));
         }
         catch { }
 
@@ -331,7 +331,7 @@ public sealed class MainForm : Form, IMessageFilter
         {
             var lic = await _services.ValidateStoredLicenseAsync();
             if (!lic.IsValid)
-                items.Add(("ERR", "License Attention Needed", lic.Error ?? "Activate your terminal license.", () => Navigate("settings", "Settings")));
+                items.Add(("ERR", "License Attention Needed", lic.Error ?? "Activate your terminal license.", () => { Navigate("settings", "Settings"); return Task.CompletedTask; }));
         }
         catch { }
 
@@ -398,7 +398,19 @@ public sealed class MainForm : Form, IMessageFilter
                     Padding = new Padding(4, 4, 8, 4)
                 };
                 var action = n.OnOpen;
-                item.Click += (_, _) => action();
+                var title = n.Title;
+                item.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        await action();
+                    }
+                    catch (Exception ex)
+                    {
+                        _services.Logger.Warning(ex, "Failed to handle notification action for {Title}.", title);
+                        Notify($"Unable to open alert: {ex.Message}", isError: true);
+                    }
+                };
                 menu.Items.Add(item);
             }
         }
@@ -560,14 +572,26 @@ public sealed class MainForm : Form, IMessageFilter
         _activeTitle = "Access Restricted";
         _headerTitle.Text = _activeTitle;
         _contentPanel.SuspendLayout();
-        _contentPanel.Controls.Clear();
-        _activePosView = null;
-        _activeProductsView = null;
-        _activeInventoryView = null;
+        ClearContentPanel();
         _contentPanel.Controls.Add(new EmptyState(
             "No Modules Assigned",
             "Your current role does not have access to any navigation modules. Contact an administrator."));
         _contentPanel.ResumeLayout();
+    }
+
+    private void ClearContentPanel()
+    {
+        var oldControls = _contentPanel.Controls.Cast<Control>().ToArray();
+        _contentPanel.Controls.Clear();
+        _activePosView = null;
+        _activeProductsView = null;
+        _activeInventoryView = null;
+
+        foreach (var ctrl in oldControls)
+        {
+            if (!ctrl.IsDisposed)
+                ctrl.Dispose();
+        }
     }
 
     private void Navigate(string key, string title)
@@ -587,10 +611,7 @@ public sealed class MainForm : Form, IMessageFilter
         _sidebar.SetActive(key);
 
         _contentPanel.SuspendLayout();
-        _contentPanel.Controls.Clear();
-        _activePosView = null;
-        _activeProductsView = null;
-        _activeInventoryView = null;
+        ClearContentPanel();
 
         Control view = key switch
         {
@@ -630,9 +651,7 @@ public sealed class MainForm : Form, IMessageFilter
         _sidebar.SetActive("inventory");
 
         _contentPanel.SuspendLayout();
-        _contentPanel.Controls.Clear();
-        _activePosView = null;
-        _activeProductsView = null;
+        ClearContentPanel();
         _activeInventoryView = new InventoryView(_services, _currentUser, mode);
         _contentPanel.Controls.Add(_activeInventoryView);
         _contentPanel.ResumeLayout();

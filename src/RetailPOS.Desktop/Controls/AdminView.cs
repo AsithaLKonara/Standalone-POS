@@ -186,31 +186,47 @@ public sealed class AdminView : UserControl
     private void VerifyOrCreateBinaryManifest()
     {
         var baseDir = AppContext.BaseDirectory;
-        var manifestPath = Path.Combine(_services.Paths.ConfigDirectory, "integrity_manifest.json");
-        var coreFiles = new[] { "XONIT.RetailPOS.exe", "XONIT.RetailPOS.dll", "RetailPOS.Core.dll", "RetailPOS.Application.dll", "RetailPOS.Infrastructure.dll" };
+        var manifestPath = Path.Combine(baseDir, "integrity.manifest.json");
 
         if (!File.Exists(manifestPath))
         {
-            var entries = BinaryIntegrityChecker.GenerateManifest(baseDir, coreFiles);
-            BinaryIntegrityChecker.SaveManifest(manifestPath, entries);
-            MessageBox.Show($"Baseline SHA-256 manifest created ({entries.Count} files):\n{manifestPath}", "Integrity Baseline Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(
+                $"Publisher-signed binary integrity manifest was not found:\n{manifestPath}\n\n" +
+                "Local unsigned manifest generation is disabled for security. Please reinstall the application or obtain a publisher-signed integrity.manifest.json.",
+                "Integrity Manifest Missing",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
             return;
         }
 
-        var check = BinaryIntegrityChecker.VerifyManifest(baseDir, manifestPath);
+        if (!UpdatePublicKey.IsConfigured)
+        {
+            MessageBox.Show(
+                "Embedded publisher public key is not configured; signed binary manifest cannot be verified.",
+                "Integrity Verification Unavailable",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        var check = BinaryIntegrityChecker.VerifySignedManifest(baseDir, manifestPath, UpdatePublicKey.Pem);
         if (check.IsValid)
         {
-            MessageBox.Show("All core POS binaries match the SHA-256 integrity manifest.", "Binaries Verified OK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(
+                "All core POS binaries match the publisher-signed SHA-256 integrity manifest.",
+                "Binaries Verified OK",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
             return;
         }
 
-        var details = $"Mismatched: {string.Join(", ", check.MismatchedFiles)}\nMissing: {string.Join(", ", check.MissingFiles)}";
-        if (MessageBox.Show($"Binary integrity mismatch detected!\n\n{details}\n\nRegenerate baseline (only after a legitimate update)?", "Integrity Alert", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
-        {
-            var entries = BinaryIntegrityChecker.GenerateManifest(baseDir, coreFiles);
-            BinaryIntegrityChecker.SaveManifest(manifestPath, entries);
-            MessageBox.Show("Updated SHA-256 integrity manifest.", "Manifest Updated", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
+        var details = $"Mismatched/Invalid: {string.Join(", ", check.MismatchedFiles)}\nMissing: {string.Join(", ", check.MissingFiles)}";
+        MessageBox.Show(
+            $"Binary integrity verification failed!\n\n{details}\n\n" +
+            "Please reinstall XONIT Retail POS or obtain a genuine publisher-signed integrity.manifest.json from the publisher.",
+            "Security Integrity Alert",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Error);
     }
 
     private async Task TestEncryptedRestoreAsync()

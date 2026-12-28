@@ -59,11 +59,11 @@ public sealed class SqliteBackupService : IBackupRepository
         if (!File.Exists(backupFilePath))
             throw new FileNotFoundException("Backup file not found.", backupFilePath);
 
+        // 1. Verify backup integrity and create pre-restore safety snapshot BEFORE touching pools or live DB.
         var integrity = await VerifyIntegrityAsync(backupFilePath, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(integrity, "ok", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"Backup integrity check failed: {integrity}");
 
-        // Create a pre-restore safety snapshot before overwriting live data.
         if (!string.IsNullOrWhiteSpace(safetyBackupDirectory))
         {
             try
@@ -76,12 +76,66 @@ public sealed class SqliteBackupService : IBackupRepository
             }
         }
 
-        var sourceConnStr = new SqliteConnectionStringBuilder { DataSource = backupFilePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString();
-        await using (var source = new SqliteConnection(sourceConnStr))
+        // 2. Clear all pooled connections so no open handles hold locks or stale WAL state.
+        SqliteConnection.ClearAllPools();
+
+        var liveDbPath = _connectionFactory.DatabasePath;
+        var liveDir = Path.GetDirectoryName(liveDbPath);
+        if (!string.IsNullOrWhiteSpace(liveDir))
+            Directory.CreateDirectory(liveDir);
+
+        var destConnStr = new SqliteConnectionStringBuilder
         {
-            await source.OpenAsync(cancellationToken).ConfigureAwait(false);
-            await using var target = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-            source.BackupDatabase(target);
+            DataSource = liveDbPath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false
+        }.ToString();
+
+        // 3. Checkpoint & close/flush WAL on the live DB before overwrite, and remove any lingering -wal/-shm sidecars.
+        if (File.Exists(liveDbPath))
+        {
+            try
+            {
+                await using var checkpointConn = new SqliteConnection(destConnStr);
+                await checkpointConn.OpenAsync(cancellationToken).ConfigureAwait(false);
+                await using var cmd = checkpointConn.CreateCommand();
+                cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best-effort checkpoint when recovering a corrupted live database.
+            }
+
+            foreach (var suffix in new[] { "-wal", "-shm" })
+            {
+                var sidecarPath = liveDbPath + suffix;
+                try
+                {
+                    if (File.Exists(sidecarPath))
+                        File.Delete(sidecarPath);
+                }
+                catch
+                {
+                    // Ignore if sidecar is already gone or temporarily locked externally.
+                }
+            }
+        }
+
+        // 4. Open both source backup and destination live DB with Pooling=False, run BackupDatabase, dispose both, and clear pools again.
+        var sourceConnStr = new SqliteConnectionStringBuilder
+        {
+            DataSource = backupFilePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString();
+
+        await using (var backupConn = new SqliteConnection(sourceConnStr))
+        await using (var liveConn = new SqliteConnection(destConnStr))
+        {
+            await backupConn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            await liveConn.OpenAsync(cancellationToken).ConfigureAwait(false);
+            backupConn.BackupDatabase(liveConn);
         }
 
         SqliteConnection.ClearAllPools();

@@ -137,33 +137,55 @@ public static class DeviceFingerprint
         return null;
     }
 
-    private static string? RunCommand(string fileName, string arguments)
+    private static string? RunCommand(string fileName, string arguments) =>
+        RunCommandAsync(fileName, arguments).GetAwaiter().GetResult();
+
+    private static async Task<string?> RunCommandAsync(string fileName, string arguments)
     {
+        using var proc = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }
+        };
+
+        var started = false;
         try
         {
-            using var proc = new Process
+            started = proc.Start();
+            if (!started)
+                return null;
+
+            using var cts = new CancellationTokenSource(3000);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
+
+            try
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = fileName,
-                    Arguments = arguments,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                }
-            };
-            proc.Start();
-            var output = proc.StandardOutput.ReadToEnd();
-            if (!proc.WaitForExit(3000))
+                await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+                var output = await stdoutTask.ConfigureAwait(false);
+                await stderrTask.ConfigureAwait(false);
+                return proc.ExitCode == 0 ? output.Trim() : null;
+            }
+            catch (OperationCanceledException)
             {
-                try { proc.Kill(); } catch { }
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                try { await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false); } catch { }
                 return null;
             }
-            return proc.ExitCode == 0 ? output.Trim() : null;
         }
         catch
         {
+            if (started)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            }
             return null;
         }
     }

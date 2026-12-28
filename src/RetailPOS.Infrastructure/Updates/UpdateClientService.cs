@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Dapper;
 using RetailPOS.Core.Entities;
 using RetailPOS.Infrastructure.Database;
+using RetailPOS.Infrastructure.Security;
 
 namespace RetailPOS.Infrastructure.Updates;
 
@@ -38,13 +40,28 @@ public sealed class UpdateClientService : IDisposable
         PropertyNameCaseInsensitive = true
     };
 
+    private static readonly Regex StrictSemVerRegex = new(
+        @"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private readonly ISqliteConnectionFactory _connectionFactory;
     private readonly HttpClient _http;
     private readonly bool _ownsClient;
+    private readonly string? _updatePublicKeyPem;
+    private readonly bool _allowLoopbackHttpForTesting;
 
-    public UpdateClientService(ISqliteConnectionFactory connectionFactory, HttpClient? httpClient = null)
+    public UpdateClientService(
+        ISqliteConnectionFactory connectionFactory,
+        HttpClient? httpClient = null,
+        string? updatePublicKeyPem = null,
+        bool allowLoopbackHttpForTesting = false)
     {
         _connectionFactory = connectionFactory;
+        _updatePublicKeyPem = updatePublicKeyPem is not null
+            ? updatePublicKeyPem
+            : (UpdatePublicKey.IsConfigured ? UpdatePublicKey.Pem : null);
+        _allowLoopbackHttpForTesting = allowLoopbackHttpForTesting;
+
         if (httpClient is not null)
         {
             _http = httpClient;
@@ -73,8 +90,9 @@ public sealed class UpdateClientService : IDisposable
         string baseUrl = DefaultBaseUrl,
         CancellationToken cancellationToken = default)
     {
+        var validatedBaseUri = ValidateUpdateUri(baseUrl, "update base");
         var safeChannel = string.Equals(channel, "beta", StringComparison.OrdinalIgnoreCase) ? "beta" : "stable";
-        var manifestUrl = $"{baseUrl.TrimEnd('/')}/{safeChannel}/manifest.json";
+        var manifestUrl = $"{validatedBaseUri.AbsoluteUri.TrimEnd('/')}/{safeChannel}/manifest.json";
 
         try
         {
@@ -87,7 +105,12 @@ public sealed class UpdateClientService : IDisposable
 
             var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             var manifest = JsonSerializer.Deserialize<UpdateManifestDto>(json, JsonOptions);
-            if (manifest is null || !string.Equals(manifest.Product, ExpectedProduct, StringComparison.OrdinalIgnoreCase))
+            if (manifest is null
+                || !string.Equals(manifest.Product, ExpectedProduct, StringComparison.OrdinalIgnoreCase)
+                || !IsValidStrictSemVer(manifest.LatestVersion)
+                || !TryValidateUpdateUri(manifest.PackageUrl, out _)
+                || string.IsNullOrWhiteSpace(manifest.Sha256)
+                || string.IsNullOrWhiteSpace(manifest.Signature))
             {
                 return new UpdateCheckResult(false, true, currentVersion, null, "Invalid update manifest received.");
             }
@@ -121,17 +144,40 @@ public sealed class UpdateClientService : IDisposable
         IProgress<(long BytesRead, long? TotalBytes, string Stage)>? progress,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(manifest);
+
+        var packageUri = ValidateUpdateUri(manifest.PackageUrl, "package");
+        if (!IsValidStrictSemVer(manifest.LatestVersion))
+            throw new InvalidOperationException("Manifest LatestVersion is not a valid strict SemVer string.");
+        if (string.IsNullOrWhiteSpace(manifest.Sha256))
+            throw new InvalidOperationException("Manifest SHA-256 hash is missing.");
+        if (string.IsNullOrWhiteSpace(manifest.Signature))
+            throw new InvalidOperationException("Manifest RSA digital signature is missing.");
+        if (string.IsNullOrWhiteSpace(_updatePublicKeyPem) ||
+            _updatePublicKeyPem.Contains("REPLACE_WITH_PUBLIC_KEY", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Update signing public key is missing or unconfigured.");
+        }
+
         Directory.CreateDirectory(updatesDirectory);
-        var versionFolder = Path.Combine(updatesDirectory, SanitizeFileName(manifest.LatestVersion));
+        var fullUpdatesRoot = Path.GetFullPath(updatesDirectory);
+        if (!fullUpdatesRoot.EndsWith(Path.DirectorySeparatorChar))
+            fullUpdatesRoot += Path.DirectorySeparatorChar;
+
+        var versionFolder = Path.GetFullPath(Path.Combine(fullUpdatesRoot, manifest.LatestVersion));
+        if (!versionFolder.StartsWith(fullUpdatesRoot, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Invalid update version directory path.");
+
         Directory.CreateDirectory(versionFolder);
 
         var packagePath = Path.Combine(versionFolder, "package.zip");
+        var tempPackagePath = Path.Combine(versionFolder, $"package.{Guid.NewGuid():N}.tmp");
         var manifestPath = Path.Combine(versionFolder, "manifest.json");
 
         try
         {
             progress?.Report((0, null, "Connecting to update server..."));
-            using var response = await _http.GetAsync(manifest.PackageUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            using var response = await _http.GetAsync(packageUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
             var totalBytes = response.Content.Headers.ContentLength;
@@ -139,33 +185,68 @@ public sealed class UpdateClientService : IDisposable
             var buffer = new byte[81920];
             var lastReportTick = Environment.TickCount64;
 
-            await using (var remoteStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-            await using (var localStream = File.Create(packagePath))
+            byte[] hashBytes;
+            using (var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
-                int read;
-                while ((read = await remoteStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                await using (var remoteStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
+                await using (var localStream = File.Create(tempPackagePath))
                 {
-                    await localStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    bytesRead += read;
-                    var now = Environment.TickCount64;
-                    if (now - lastReportTick >= 80 || (totalBytes.HasValue && bytesRead >= totalBytes.Value))
+                    int read;
+                    while ((read = await remoteStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                     {
-                        lastReportTick = now;
-                        progress?.Report((bytesRead, totalBytes, "Downloading update package..."));
+                        hasher.AppendData(buffer, 0, read);
+                        await localStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                        bytesRead += read;
+                        var now = Environment.TickCount64;
+                        if (now - lastReportTick >= 80 || (totalBytes.HasValue && bytesRead >= totalBytes.Value))
+                        {
+                            lastReportTick = now;
+                            progress?.Report((bytesRead, totalBytes, "Downloading update package..."));
+                        }
                     }
                 }
+
+                hashBytes = hasher.GetHashAndReset();
             }
 
             progress?.Report((bytesRead, totalBytes, "Verifying SHA-256 integrity..."));
-            // Verify SHA-256 hash immediately after download
-            var actualSha = await ComputeFileSha256HexAsync(packagePath, cancellationToken).ConfigureAwait(false);
+            var actualSha = Convert.ToHexString(hashBytes).ToLowerInvariant();
             if (!CryptographicOperations.FixedTimeEquals(
                 Encoding.ASCII.GetBytes(actualSha),
                 Encoding.ASCII.GetBytes(manifest.Sha256.Trim().ToLowerInvariant())))
             {
-                if (File.Exists(packagePath)) File.Delete(packagePath);
                 throw new InvalidOperationException("Downloaded package failed SHA-256 integrity verification.");
             }
+
+            progress?.Report((bytesRead, totalBytes, "Verifying RSA digital signature..."));
+            byte[] sigBytes;
+            try
+            {
+                sigBytes = Convert.FromBase64String(manifest.Signature.Trim());
+            }
+            catch (FormatException ex)
+            {
+                throw new InvalidOperationException("Downloaded package signature is not valid Base64.", ex);
+            }
+
+            bool signatureValid;
+            try
+            {
+                using var rsa = RSA.Create();
+                rsa.ImportFromPem(_updatePublicKeyPem);
+                signatureValid = rsa.VerifyHash(hashBytes, sigBytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+            {
+                throw new InvalidOperationException("Downloaded package digital signature verification failed.", ex);
+            }
+
+            if (!signatureValid)
+            {
+                throw new InvalidOperationException("Downloaded package failed RSA digital signature verification.");
+            }
+
+            File.Move(tempPackagePath, packagePath, overwrite: true);
 
             progress?.Report((bytesRead, totalBytes, "Preparing installer..."));
             var manifestJson = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
@@ -174,6 +255,10 @@ public sealed class UpdateClientService : IDisposable
         }
         catch
         {
+            if (File.Exists(tempPackagePath))
+            {
+                try { File.Delete(tempPackagePath); } catch { }
+            }
             if (File.Exists(packagePath))
             {
                 try { File.Delete(packagePath); } catch { }
@@ -218,22 +303,54 @@ public sealed class UpdateClientService : IDisposable
         }).ToList();
     }
 
+    private Uri ValidateUpdateUri(string? url, string description)
+    {
+        if (!TryValidateUpdateUri(url, out var uri) || uri is null)
+            throw new InvalidOperationException($"Insecure or invalid {description} URL. HTTPS is required.");
+        return uri;
+    }
+
+    private bool TryValidateUpdateUri(string? url, out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var parsed))
+            return false;
+
+        if (string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            uri = parsed;
+            return true;
+        }
+
+        if (_allowLoopbackHttpForTesting &&
+            string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(parsed.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(parsed.Host, "127.0.0.1", StringComparison.Ordinal)))
+        {
+            uri = parsed;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsValidStrictSemVer(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+            return false;
+        if (version.Contains("..", StringComparison.Ordinal) ||
+            version.Contains('/') ||
+            version.Contains('\\'))
+            return false;
+        return StrictSemVerRegex.IsMatch(version);
+    }
+
     private static bool TryParseSemanticVersion(string raw, out Version version)
     {
         version = new Version(0, 0, 0);
         if (string.IsNullOrWhiteSpace(raw)) return false;
         var clean = raw.Trim().TrimStart('v', 'V').Split('-')[0];
         return Version.TryParse(clean, out var parsed) && parsed is not null && (version = parsed) is not null;
-    }
-
-    private static string SanitizeFileName(string value) =>
-        new(value.Where(c => char.IsLetterOrDigit(c) || c == '.' || c == '-' || c == '_').ToArray());
-
-    private static async Task<string> ComputeFileSha256HexAsync(string path, CancellationToken ct)
-    {
-        await using var stream = File.OpenRead(path);
-        var hash = await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false);
-        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
     public void Dispose()

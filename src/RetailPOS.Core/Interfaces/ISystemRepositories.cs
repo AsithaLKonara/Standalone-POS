@@ -33,3 +33,9 @@ public interface IBackupRepository
     Task<long> RecordBackupAsync(BackupRecord record, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<BackupRecord>> GetHistoryAsync(int limit = 50, CancellationToken cancellationToken = default);
 }
+
+public interface ISecretProtector
+{
+    string Protect(string plaintext);
+    string Unprotect(string stored);
+}

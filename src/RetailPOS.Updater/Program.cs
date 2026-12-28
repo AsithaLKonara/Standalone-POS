@@ -2,10 +2,10 @@ using System.Diagnostics;
 using RetailPOS.Updater;
 
 // XONIT Retail POS — Standalone Signed Update Runner
-// Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--restart]
+// Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--wait-for-exit] [--restart] [--parent-pid <pid>]
 if (args.Length < 5)
 {
-    Console.WriteLine("Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--restart]");
+    Console.WriteLine("Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--wait-for-exit] [--restart] [--parent-pid <pid>]");
     return 1;
 }
 
@@ -13,6 +13,28 @@ var flags = args.Skip(5).ToHashSet(StringComparer.OrdinalIgnoreCase);
 var skipProcessCheck = flags.Contains("--skip-process-check");
 var shouldRestart = flags.Contains("--restart");
 var shouldWaitForExit = flags.Contains("--wait-for-exit") || shouldRestart;
+
+int? parentPid = null;
+for (var i = 5; i < args.Length; i++)
+{
+    if (string.Equals(args[i], "--parent-pid", StringComparison.OrdinalIgnoreCase))
+    {
+        if (i + 1 < args.Length && int.TryParse(args[i + 1], out var parsedPid) && parsedPid > 0)
+        {
+            parentPid = parsedPid;
+            i++;
+        }
+    }
+    else if (args[i].StartsWith("--parent-pid=", StringComparison.OrdinalIgnoreCase))
+    {
+        var rawPid = args[i]["--parent-pid=".Length..];
+        if (int.TryParse(rawPid, out var parsedPid) && parsedPid > 0)
+        {
+            parentPid = parsedPid;
+        }
+    }
+}
+
 var installDir = args[3].Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 var dbPath = args[4].Trim();
 
@@ -38,13 +60,19 @@ LogLine($"InstallDir: {installDir}");
 
 try
 {
-    if (!skipProcessCheck && shouldWaitForExit && UpdateApplier.IsTargetProcessRunning())
+    if (!skipProcessCheck && shouldWaitForExit && UpdateApplier.IsTargetProcessRunning(parentPid: parentPid))
     {
         LogLine("Waiting for XONIT Retail POS to close...");
-        UpdateApplier.WaitForTargetProcessExit("XONIT.RetailPOS", timeoutMs: 15000);
+        if (!UpdateApplier.WaitForTargetProcessExit("XONIT.RetailPOS", timeoutMs: 15000, parentPid: parentPid))
+        {
+            var abortResult = new UpdateApplyResult(4, "ABORTED: Target process did not exit within the wait timeout.");
+            WriteLastUpdateResult(dbPath, args[0], abortResult);
+            LogLine(abortResult.Message);
+            return 4;
+        }
     }
 
-    var result = UpdateApplier.ApplyUpdate(args[0], args[1], args[2], installDir, dbPath, skipProcessCheck);
+    var result = UpdateApplier.ApplyUpdate(args[0], args[1], args[2], installDir, dbPath, skipProcessCheck, parentPid);
     WriteLastUpdateResult(dbPath, args[0], result);
     if (result.ExitCode == 0)
     {
