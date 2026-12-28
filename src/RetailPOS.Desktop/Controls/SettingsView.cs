@@ -789,7 +789,11 @@ public sealed class SettingsView : UserControl
     private async Task OpenPrinterLayoutDialogAsync()
     {
         var cur = await _services.LoadPrinterPrintSettingsAsync();
-        using var dlg = XonitTheme.CreateModalDialog("Printer Paper, Margins & Layout Settings", 560, 488);
+        var sampleReceipt = await _services.BuildSampleReceiptAsync(_currentUser.DisplayName);
+        var fallbackLogo = Path.Combine(AppContext.BaseDirectory, "Assets", "xonit_logo.png");
+        if (!File.Exists(fallbackLogo)) fallbackLogo = null;
+
+        using var dlg = XonitTheme.CreateModalDialog("Printer Paper, Margins & Layout — Live Preview", 990, 504);
 
         var presetCombo = new ComboBox { Location = new Point(195, 22), Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
         presetCombo.Items.AddRange(new object[]
@@ -841,12 +845,81 @@ public sealed class SettingsView : UserControl
             Font = XonitTheme.SmallFont
         };
 
-        void RefreshSummary()
+        // Right-side Live Preview Panel
+        var previewLabel = XonitTheme.CreateFieldLabel("LIVE RECEIPT PREVIEW (paper & margins)", 558, 22);
+        var previewScroll = new Panel
         {
-            var avail = Math.Max(20m, paperW.Value - mLeft.Value - mRight.Value);
-            var eff = printableW.Value > 0 ? Math.Min(printableW.Value, avail) : avail;
-            summaryLbl.Text = $"Effective printable width: {eff:0.#} mm  (Paper {paperW.Value:0.#} mm − L {mLeft.Value:0.#} − R {mRight.Value:0.#})\nSet Printable Width = 0 for automatic full-width fit. Changes apply to Bills, Reprints, and Day Summaries.";
+            Location = new Point(558, 44),
+            Size = new Size(410, 414),
+            AutoScroll = true,
+            BackColor = Color.FromArgb(228, 228, 231),
+            BorderStyle = BorderStyle.FixedSingle,
+            Padding = new Padding(12)
+        };
+        var previewPic = new PictureBox
+        {
+            BackColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle,
+            Location = new Point(14, 12)
+        };
+        previewScroll.Controls.Add(previewPic);
+
+        PrinterPrintSettings BuildCurrentSettings() => new()
+        {
+            PaperPreset = presetCombo.SelectedItem?.ToString() ?? PrinterPrintSettings.PresetCustom,
+            PaperWidthMm = paperW.Value,
+            PaperHeightMm = autoHeightChk.Checked ? 0m : paperH.Value,
+            AutoHeight = autoHeightChk.Checked,
+            MarginTopMm = mTop.Value,
+            MarginBottomMm = mBottom.Value,
+            MarginLeftMm = mLeft.Value,
+            MarginRightMm = mRight.Value,
+            PrintableWidthMm = printableW.Value,
+            OffsetXMm = offsetX.Value,
+            BottomFeedMm = bottomFeed.Value,
+            FontScale = fontScale.Value / 100m,
+            LineSpacing = lineSpacing.Value,
+            Copies = (int)copies.Value,
+            Landscape = landscapeChk.Checked
+        };
+
+        void RefreshPreview()
+        {
+            var s = BuildCurrentSettings();
+            var avail = Math.Max(20m, s.PaperWidthMm - s.MarginLeftMm - s.MarginRightMm);
+            var eff = s.PrintableWidthMm > 0 ? Math.Min(s.PrintableWidthMm, avail) : avail;
+            summaryLbl.Text = $"Effective printable width: {eff:0.#} mm  (Paper {s.PaperWidthMm:0.#} mm − L {s.MarginLeftMm:0.#} − R {s.MarginRightMm:0.#})\nSet Printable Width = 0 for automatic full-width fit. Changes apply to Bills, Reprints, and Day Summaries.";
             paperH.Enabled = !autoHeightChk.Checked;
+
+            try
+            {
+                var previewPx = s.PaperWidthMm <= 62m ? 290 : 368;
+                sampleReceipt.PaperWidth = s.PaperWidthMm <= 62m ? PaperWidth.Mm58 : PaperWidth.Mm80;
+                var bmp = RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter.RenderPreviewBitmap(
+                    sampleReceipt,
+                    previewPx,
+                    fallbackLogo,
+                    s);
+
+                // Overlay subtle dashed printable-area guide lines so margin adjustments are crystal clear
+                using (var g = Graphics.FromImage(bmp))
+                using (var guidePen = new Pen(Color.FromArgb(120, 37, 99, 235), 1f) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dot })
+                {
+                    var pxPerMm = previewPx / (float)Math.Max(30m, s.PaperWidthMm);
+                    var xL = Math.Max(0f, (float)s.MarginLeftMm * pxPerMm + (float)s.OffsetXMm * pxPerMm);
+                    var xR = Math.Min(bmp.Width - 1f, xL + (float)eff * pxPerMm);
+                    var yT = Math.Max(0f, (float)s.MarginTopMm * pxPerMm);
+                    var yB = Math.Max(yT + 20f, bmp.Height - (float)(s.MarginBottomMm + s.BottomFeedMm) * pxPerMm);
+                    g.DrawRectangle(guidePen, xL, yT, Math.Max(10f, xR - xL), Math.Max(20f, yB - yT));
+                }
+
+                var old = previewPic.Image;
+                previewPic.Image = bmp;
+                previewPic.Size = bmp.Size;
+                previewPic.Location = new Point(Math.Max(8, (previewScroll.ClientSize.Width - bmp.Width - 18) / 2), 12);
+                old?.Dispose();
+            }
+            catch { }
         }
 
         presetCombo.SelectedIndexChanged += (_, _) =>
@@ -859,14 +932,14 @@ public sealed class SettingsView : UserControl
                 paperH.Value = h;
                 autoHeightChk.Checked = auto;
             }
-            RefreshSummary();
+            RefreshPreview();
         };
-        autoHeightChk.CheckedChanged += (_, _) => RefreshSummary();
-        paperW.ValueChanged += (_, _) => RefreshSummary();
-        mLeft.ValueChanged += (_, _) => RefreshSummary();
-        mRight.ValueChanged += (_, _) => RefreshSummary();
-        printableW.ValueChanged += (_, _) => RefreshSummary();
-        RefreshSummary();
+        autoHeightChk.CheckedChanged += (_, _) => RefreshPreview();
+        landscapeChk.CheckedChanged += (_, _) => RefreshPreview();
+        foreach (var num in new[] { paperW, paperH, mTop, mBottom, mLeft, mRight, printableW, offsetX, bottomFeed, fontScale, lineSpacing, copies })
+            num.ValueChanged += (_, _) => RefreshPreview();
+
+        RefreshPreview();
 
         var resetBtn = XonitTheme.CreateSecondaryButton("Reset Defaults", 40);
         resetBtn.Location = new Point(22, 418);
@@ -889,7 +962,7 @@ public sealed class SettingsView : UserControl
             lineSpacing.Value = def.LineSpacing;
             copies.Value = def.Copies;
             landscapeChk.Checked = def.Landscape;
-            RefreshSummary();
+            RefreshPreview();
         };
 
         var saveBtn = XonitTheme.CreatePrimaryButton("Save Layout", 40);
@@ -897,24 +970,7 @@ public sealed class SettingsView : UserControl
         saveBtn.Width = 220;
         saveBtn.Click += async (_, _) =>
         {
-            var updated = new PrinterPrintSettings
-            {
-                PaperPreset = presetCombo.SelectedItem?.ToString() ?? PrinterPrintSettings.PresetCustom,
-                PaperWidthMm = paperW.Value,
-                PaperHeightMm = autoHeightChk.Checked ? 0m : paperH.Value,
-                AutoHeight = autoHeightChk.Checked,
-                MarginTopMm = mTop.Value,
-                MarginBottomMm = mBottom.Value,
-                MarginLeftMm = mLeft.Value,
-                MarginRightMm = mRight.Value,
-                PrintableWidthMm = printableW.Value,
-                OffsetXMm = offsetX.Value,
-                BottomFeedMm = bottomFeed.Value,
-                FontScale = fontScale.Value / 100m,
-                LineSpacing = lineSpacing.Value,
-                Copies = (int)copies.Value,
-                Landscape = landscapeChk.Checked
-            };
+            var updated = BuildCurrentSettings();
             await _services.SavePrinterPrintSettingsAsync(updated);
             _paperWidthCombo.SelectedItem = updated.PaperWidthMm <= 62m ? "58mm" : "80mm";
             await _services.RefreshCheckoutServiceAsync();
@@ -946,8 +1002,10 @@ public sealed class SettingsView : UserControl
             XonitTheme.CreateFieldLabel("COPIES", 320, 298), copies,
             landscapeChk,
             summaryLbl,
-            resetBtn, saveBtn, cancelBtn
+            resetBtn, saveBtn, cancelBtn,
+            previewLabel, previewScroll
         });
+        dlg.Disposed += (_, _) => previewPic.Image?.Dispose();
         dlg.ShowDialog(this);
     }
 
