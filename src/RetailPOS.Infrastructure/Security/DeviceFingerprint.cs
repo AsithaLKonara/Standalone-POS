@@ -5,6 +5,8 @@ using System.Text;
 
 namespace RetailPOS.Infrastructure.Security;
 
+public sealed record DeviceFingerprintInfo(string Fingerprint, bool IsLowEntropyFallback);
+
 /// <summary>
 /// Computes a stable, hardware/OS-bound Device Code (format: XDEV-XXXX-XXXX-XXXX-XXXX)
 /// so copying the POS folder or SQLite database to another computer invalidates the license.
@@ -13,17 +15,52 @@ public static class DeviceFingerprint
 {
     private static readonly object SyncLock = new();
     private static string? _cachedDeviceCode;
+    private static bool _cachedIsLowEntropyFallback;
+
+    public static bool LastProbeUsedLowEntropyFallback { get; private set; }
 
     public static string GetCurrentDeviceCode()
     {
         lock (SyncLock)
         {
-            if (_cachedDeviceCode is not null)
-                return _cachedDeviceCode;
+            ProbeAndCacheLocked(logger: null);
+            return _cachedDeviceCode!;
+        }
+    }
 
-            var raw = CollectRawHardwareIdentifiers();
+    public static DeviceFingerprintInfo GetDeviceFingerprintInfo(Serilog.ILogger? logger = null)
+    {
+        lock (SyncLock)
+        {
+            ProbeAndCacheLocked(logger);
+            return new DeviceFingerprintInfo(_cachedDeviceCode!, _cachedIsLowEntropyFallback);
+        }
+    }
+
+    private static void ProbeAndCacheLocked(Serilog.ILogger? logger)
+    {
+        if (_cachedDeviceCode is null)
+        {
+            var (raw, isLowEntropyFallback) = CollectRawHardwareIdentifiers();
             _cachedDeviceCode = FormatFromRawSeed(raw);
-            return _cachedDeviceCode;
+            _cachedIsLowEntropyFallback = isLowEntropyFallback;
+            LastProbeUsedLowEntropyFallback = isLowEntropyFallback;
+
+            if (isLowEntropyFallback)
+            {
+                const string warningMessage =
+                    "DeviceFingerprint: OS hardware identifiers were unavailable; falling back to low-entropy host/OS attributes (MachineName|OSDescription|OSArchitecture).";
+                Trace.TraceWarning(warningMessage);
+                logger?.Warning("{Message}", warningMessage);
+            }
+        }
+        else
+        {
+            LastProbeUsedLowEntropyFallback = _cachedIsLowEntropyFallback;
+            if (_cachedIsLowEntropyFallback && logger is not null)
+            {
+                logger.Warning("DeviceFingerprint: cached device code was derived using low-entropy host/OS fallback attributes.");
+            }
         }
     }
 
@@ -47,7 +84,7 @@ public static class DeviceFingerprint
         return clean;
     }
 
-    private static string CollectRawHardwareIdentifiers()
+    private static (string RawSeed, bool IsLowEntropyFallback) CollectRawHardwareIdentifiers()
     {
         var parts = new List<string>();
 
@@ -68,14 +105,15 @@ public static class DeviceFingerprint
         }
 
         // Fallback if OS commands are blocked by policy
-        if (parts.Count == 0)
+        var isLowEntropyFallback = parts.Count == 0;
+        if (isLowEntropyFallback)
         {
             TryAdd(parts, "HOST", Environment.MachineName);
             TryAdd(parts, "OS", RuntimeInformation.OSDescription);
             TryAdd(parts, "ARCH", RuntimeInformation.OSArchitecture.ToString());
         }
 
-        return string.Join("|", parts);
+        return (string.Join("|", parts), isLowEntropyFallback);
     }
 
     private static void TryAdd(List<string> parts, string label, string? value)

@@ -81,7 +81,7 @@ public sealed class UpdateClientService : IDisposable
             return false;
         if (!TryParseSemanticVersion(currentVersion, out var current))
             return true;
-        return latest > current;
+        return latest.CompareTo(current) > 0;
     }
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(
@@ -345,12 +345,139 @@ public sealed class UpdateClientService : IDisposable
         return StrictSemVerRegex.IsMatch(version);
     }
 
-    private static bool TryParseSemanticVersion(string raw, out Version version)
+    private static bool TryParseSemanticVersion(string? raw, out SemVer version)
     {
-        version = new Version(0, 0, 0);
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-        var clean = raw.Trim().TrimStart('v', 'V').Split('-')[0];
-        return Version.TryParse(clean, out var parsed) && parsed is not null && (version = parsed) is not null;
+        version = default;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var s = raw.Trim().TrimStart('v', 'V');
+        var plusIndex = s.IndexOf('+');
+        if (plusIndex >= 0)
+            s = s[..plusIndex];
+
+        var dashIndex = s.IndexOf('-');
+        var corePart = dashIndex >= 0 ? s[..dashIndex] : s;
+        var preReleasePart = dashIndex >= 0 ? s[(dashIndex + 1)..] : null;
+
+        var coreSegments = corePart.Split('.');
+        if (coreSegments.Length is < 2 or > 4)
+            return false;
+
+        if (!int.TryParse(coreSegments[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var major) ||
+            !int.TryParse(coreSegments[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minor))
+        {
+            return false;
+        }
+
+        var patch = 0;
+        if (coreSegments.Length >= 3 &&
+            !int.TryParse(coreSegments[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out patch))
+        {
+            return false;
+        }
+
+        var revision = 0;
+        if (coreSegments.Length == 4 &&
+            !int.TryParse(coreSegments[3], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out revision))
+        {
+            return false;
+        }
+
+        string[] preRelease = Array.Empty<string>();
+        if (preReleasePart is not null)
+        {
+            if (preReleasePart.Length == 0)
+                return false;
+
+            preRelease = preReleasePart.Split('.');
+            foreach (var identifier in preRelease)
+            {
+                if (string.IsNullOrEmpty(identifier))
+                    return false;
+            }
+        }
+
+        version = new SemVer(major, minor, patch, revision, preRelease);
+        return true;
+    }
+
+    private readonly record struct SemVer(
+        int Major,
+        int Minor,
+        int Patch,
+        int Revision,
+        string[] PreRelease) : IComparable<SemVer>
+    {
+        public int CompareTo(SemVer other)
+        {
+            var cmp = Major.CompareTo(other.Major);
+            if (cmp != 0) return cmp;
+            cmp = Minor.CompareTo(other.Minor);
+            if (cmp != 0) return cmp;
+            cmp = Patch.CompareTo(other.Patch);
+            if (cmp != 0) return cmp;
+            cmp = Revision.CompareTo(other.Revision);
+            if (cmp != 0) return cmp;
+
+            var thisPre = PreRelease ?? Array.Empty<string>();
+            var otherPre = other.PreRelease ?? Array.Empty<string>();
+
+            if (thisPre.Length == 0 && otherPre.Length == 0)
+                return 0;
+            if (thisPre.Length == 0)
+                return 1; // Stable > pre-release
+            if (otherPre.Length == 0)
+                return -1; // Pre-release < stable
+
+            var minLen = Math.Min(thisPre.Length, otherPre.Length);
+            for (var i = 0; i < minLen; i++)
+            {
+                var a = thisPre[i];
+                var b = otherPre[i];
+                var aIsNum = IsNumericIdentifier(a);
+                var bIsNum = IsNumericIdentifier(b);
+
+                if (aIsNum && bIsNum)
+                {
+                    cmp = CompareNumericIdentifiers(a, b);
+                    if (cmp != 0) return cmp;
+                }
+                else if (aIsNum != bIsNum)
+                {
+                    // Numeric identifiers always have lower precedence than non-numeric identifiers
+                    return aIsNum ? -1 : 1;
+                }
+                else
+                {
+                    cmp = string.CompareOrdinal(a, b);
+                    if (cmp != 0) return cmp;
+                }
+            }
+
+            return thisPre.Length.CompareTo(otherPre.Length);
+        }
+
+        private static bool IsNumericIdentifier(string identifier)
+        {
+            if (string.IsNullOrEmpty(identifier))
+                return false;
+            for (var i = 0; i < identifier.Length; i++)
+            {
+                if (identifier[i] is < '0' or > '9')
+                    return false;
+            }
+            return true;
+        }
+
+        private static int CompareNumericIdentifiers(string a, string b)
+        {
+            var aTrimmed = a.TrimStart('0');
+            var bTrimmed = b.TrimStart('0');
+            var lenCmp = aTrimmed.Length.CompareTo(bTrimmed.Length);
+            if (lenCmp != 0) return lenCmp;
+            return string.CompareOrdinal(aTrimmed, bTrimmed);
+        }
     }
 
     public void Dispose()

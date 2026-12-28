@@ -11,6 +11,7 @@ public interface ISqliteConnectionFactory
 public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 {
     private readonly string _connectionString;
+    private readonly int _busyTimeoutSeconds;
     private int _walInitialized;
 
     public string DatabasePath { get; }
@@ -21,6 +22,7 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
             throw new ArgumentException("Database path cannot be empty.", nameof(databasePath));
 
         DatabasePath = databasePath;
+        _busyTimeoutSeconds = busyTimeoutSeconds;
 
         var dir = Path.GetDirectoryName(databasePath);
         if (!string.IsNullOrWhiteSpace(dir))
@@ -48,22 +50,23 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 
         try
         {
+            var busyTimeoutMs = Math.Max(1, _busyTimeoutSeconds) * 1000;
             await using var cmd = connection.CreateCommand();
             if (Interlocked.Exchange(ref _walInitialized, 1) == 0)
             {
-                cmd.CommandText = """
+                cmd.CommandText = $"""
                     PRAGMA foreign_keys = ON;
                     PRAGMA journal_mode = WAL;
                     PRAGMA synchronous = NORMAL;
-                    PRAGMA busy_timeout = 5000;
+                    PRAGMA busy_timeout = {busyTimeoutMs};
                     """;
             }
             else
             {
-                cmd.CommandText = """
+                cmd.CommandText = $"""
                     PRAGMA foreign_keys = ON;
                     PRAGMA synchronous = NORMAL;
-                    PRAGMA busy_timeout = 5000;
+                    PRAGMA busy_timeout = {busyTimeoutMs};
                     """;
             }
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

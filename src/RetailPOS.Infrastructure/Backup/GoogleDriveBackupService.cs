@@ -103,8 +103,24 @@ public sealed class GoogleDriveBackupService : IDisposable
 
         Process.Start(new ProcessStartInfo { FileName = authUrl, UseShellExecute = true });
 
-        using var reg = cancellationToken.Register(() => { try { listener.Stop(); } catch { } });
-        var ctx = await listener.GetContextAsync().ConfigureAwait(false);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
+        using var reg = timeoutCts.Token.Register(() => { try { listener.Stop(); } catch { } });
+
+        HttpListenerContext ctx;
+        try
+        {
+            ctx = await listener.GetContextAsync().WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException && timeoutCts.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(
+                cancellationToken.IsCancellationRequested
+                    ? "Google OAuth authorization was cancelled."
+                    : "Google OAuth authorization timed out after 3 minutes.",
+                ex,
+                cancellationToken.IsCancellationRequested ? cancellationToken : timeoutCts.Token);
+        }
         var code = ctx.Request.QueryString["code"];
         var returnedState = ctx.Request.QueryString["state"];
         var error = ctx.Request.QueryString["error"];
@@ -172,13 +188,13 @@ public sealed class GoogleDriveBackupService : IDisposable
         string folderName = DefaultFolderName,
         CancellationToken cancellationToken = default)
     {
-        var q = $"name = '{folderName.Replace("'", "\\'")}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false";
+        var q = $"name = '{EscapeDriveQueryLiteral(folderName)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false";
         var searchUrl = $"{_driveApiBase}/drive/v3/files?q={Uri.EscapeDataString(q)}&fields=files(id,name)&pageSize=1";
 
         using (var req = NewAuthedRequest(HttpMethod.Get, searchUrl, accessToken))
         using (var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false))
         {
-            resp.EnsureSuccessStatusCode();
+            await EnsureSuccessWithDetailsAsync(resp, "folder search", cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
             if (doc.RootElement.TryGetProperty("files", out var files) && files.GetArrayLength() > 0)
                 return files[0].GetProperty("id").GetString()!;
@@ -192,7 +208,7 @@ public sealed class GoogleDriveBackupService : IDisposable
         using var createReq = NewAuthedRequest(HttpMethod.Post, $"{_driveApiBase}/drive/v3/files?fields=id", accessToken);
         createReq.Content = new StringContent(meta, Encoding.UTF8, "application/json");
         using var createResp = await _http.SendAsync(createReq, cancellationToken).ConfigureAwait(false);
-        createResp.EnsureSuccessStatusCode();
+        await EnsureSuccessWithDetailsAsync(createResp, "folder creation", cancellationToken).ConfigureAwait(false);
         using var createDoc = JsonDocument.Parse(await createResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
         return createDoc.RootElement.GetProperty("id").GetString()!;
     }
@@ -207,7 +223,7 @@ public sealed class GoogleDriveBackupService : IDisposable
             throw new FileNotFoundException("Backup file not found.", localFilePath);
 
         var fileName = Path.GetFileName(localFilePath);
-        var fileBytes = await File.ReadAllBytesAsync(localFilePath, cancellationToken).ConfigureAwait(false);
+        await using var fileStream = File.OpenRead(localFilePath);
 
         var metadataJson = JsonSerializer.Serialize(new
         {
@@ -218,7 +234,7 @@ public sealed class GoogleDriveBackupService : IDisposable
 
         using var multipart = new MultipartContent("related");
         var metaContent = new StringContent(metadataJson, Encoding.UTF8, "application/json");
-        var mediaContent = new ByteArrayContent(fileBytes);
+        var mediaContent = new StreamContent(fileStream);
         mediaContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         multipart.Add(metaContent);
         multipart.Add(mediaContent);
@@ -227,7 +243,7 @@ public sealed class GoogleDriveBackupService : IDisposable
         using var req = NewAuthedRequest(HttpMethod.Post, url, accessToken);
         req.Content = multipart;
         using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessWithDetailsAsync(resp, "backup upload", cancellationToken).ConfigureAwait(false);
 
         var json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);
@@ -240,12 +256,12 @@ public sealed class GoogleDriveBackupService : IDisposable
         int maxResults = 30,
         CancellationToken cancellationToken = default)
     {
-        var q = $"'{folderId.Replace("'", "\\'")}' in parents and trashed = false";
+        var q = $"'{EscapeDriveQueryLiteral(folderId)}' in parents and trashed = false";
         var url = $"{_driveApiBase}/drive/v3/files?q={Uri.EscapeDataString(q)}&orderBy=createdTime%20desc&pageSize={Math.Clamp(maxResults, 1, 100)}&fields=files(id,name,size,createdTime)";
 
         using var req = NewAuthedRequest(HttpMethod.Get, url, accessToken);
         using var resp = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessWithDetailsAsync(resp, "backup listing", cancellationToken).ConfigureAwait(false);
 
         var list = new List<GoogleDriveBackupItem>();
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
@@ -270,7 +286,7 @@ public sealed class GoogleDriveBackupService : IDisposable
         var url = $"{_driveApiBase}/drive/v3/files/{Uri.EscapeDataString(fileId)}?alt=media";
         using var req = NewAuthedRequest(HttpMethod.Get, url, accessToken);
         using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
+        await EnsureSuccessWithDetailsAsync(resp, "backup download", cancellationToken).ConfigureAwait(false);
 
         await using var remote = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using var local = File.Create(destinationPath);
@@ -294,6 +310,39 @@ public sealed class GoogleDriveBackupService : IDisposable
         var refreshToken = doc.RootElement.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : fallbackRefreshToken;
         var expiresIn = doc.RootElement.TryGetProperty("expires_in", out var exp) ? exp.GetInt32() : 3600;
         return new GoogleDriveTokenResult(accessToken, refreshToken, DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn - 60)));
+    }
+
+    private static string EscapeDriveQueryLiteral(string value) =>
+        value.Replace("\\", "\\\\").Replace("'", "\\'");
+
+    private static async Task EnsureSuccessWithDetailsAsync(
+        HttpResponseMessage response,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        string body;
+        try
+        {
+            body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            body = string.Empty;
+        }
+
+        const int maxBodyLength = 512;
+        var trimmed = body.Trim();
+        if (trimmed.Length > maxBodyLength)
+            trimmed = trimmed[..maxBodyLength] + "...";
+
+        var message = string.IsNullOrEmpty(trimmed)
+            ? $"Google Drive {operation} failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase})."
+            : $"Google Drive {operation} failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {trimmed}";
+
+        throw new HttpRequestException(message, null, response.StatusCode);
     }
 
     private static HttpRequestMessage NewAuthedRequest(HttpMethod method, string url, string accessToken)

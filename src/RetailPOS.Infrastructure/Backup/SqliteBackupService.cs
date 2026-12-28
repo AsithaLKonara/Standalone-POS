@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Infrastructure.Database;
+using Serilog;
 
 namespace RetailPOS.Infrastructure.Backup;
 
@@ -13,14 +14,26 @@ namespace RetailPOS.Infrastructure.Backup;
 public sealed class SqliteBackupService : IBackupRepository
 {
     private readonly ISqliteConnectionFactory _connectionFactory;
+    private readonly ILogger? _logger;
 
-    public SqliteBackupService(ISqliteConnectionFactory connectionFactory) => _connectionFactory = connectionFactory;
+    public SqliteBackupService(ISqliteConnectionFactory connectionFactory, ILogger? logger = null)
+    {
+        _connectionFactory = connectionFactory;
+        _logger = logger;
+    }
 
     public async Task<BackupRecord> CreateBackupAsync(string targetDirectory, string backupType = "manual", CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(targetDirectory);
-        var timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
-        var destinationPath = Path.Combine(targetDirectory, $"retailpos_{backupType}_{timestamp}.db");
+        var timestamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff");
+        var baseName = $"retailpos_{backupType}_{timestamp}";
+        var destinationPath = Path.Combine(targetDirectory, $"{baseName}.db");
+        var collisionIndex = 1;
+        while (File.Exists(destinationPath))
+        {
+            destinationPath = Path.Combine(targetDirectory, $"{baseName}_{collisionIndex:D3}.db");
+            collisionIndex++;
+        }
 
         await using var source = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var destConnStr = new SqliteConnectionStringBuilder { DataSource = destinationPath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ToString();
@@ -70,9 +83,10 @@ public sealed class SqliteBackupService : IBackupRepository
             {
                 await CreateBackupAsync(safetyBackupDirectory, "pre-restore", cancellationToken).ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex)
             {
                 // Best-effort safety copy when live DB is corrupted and user is actively recovering.
+                _logger?.Warning(ex, "Pre-restore safety backup failed in {SafetyBackupDirectory}.", safetyBackupDirectory);
             }
         }
 
@@ -102,9 +116,10 @@ public sealed class SqliteBackupService : IBackupRepository
                 cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
                 await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex)
             {
                 // Best-effort checkpoint when recovering a corrupted live database.
+                _logger?.Warning(ex, "Pre-restore WAL checkpoint failed for {LiveDbPath}.", liveDbPath);
             }
 
             foreach (var suffix in new[] { "-wal", "-shm" })
@@ -115,9 +130,10 @@ public sealed class SqliteBackupService : IBackupRepository
                     if (File.Exists(sidecarPath))
                         File.Delete(sidecarPath);
                 }
-                catch
+                catch (Exception ex)
                 {
                     // Ignore if sidecar is already gone or temporarily locked externally.
+                    _logger?.Warning(ex, "Failed to delete SQLite sidecar file {SidecarPath} during restore.", sidecarPath);
                 }
             }
         }
@@ -161,9 +177,10 @@ public sealed class SqliteBackupService : IBackupRepository
                 file.Delete();
                 deleted++;
             }
-            catch
+            catch (Exception ex)
             {
                 // Ignore files temporarily locked externally (e.g. antivirus/backup agent).
+                _logger?.Warning(ex, "Failed to prune old backup file {BackupFilePath}.", file.FullName);
             }
         }
         return deleted;

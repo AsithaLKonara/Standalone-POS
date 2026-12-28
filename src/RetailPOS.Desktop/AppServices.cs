@@ -25,6 +25,8 @@ public sealed class AppServices : IDisposable
 {
     public const int DefaultDailyBackupRetention = 30;
 
+    private readonly SemaphoreSlim _dailyBackupLock = new(1, 1);
+
     public AppDataPaths Paths { get; }
     public ISqliteConnectionFactory ConnectionFactory { get; }
     public ILogger Logger { get; }
@@ -166,9 +168,44 @@ public sealed class AppServices : IDisposable
             var msg = root.TryGetProperty("Message", out var m) ? m.GetString() : null;
             var currentVer = typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "5.1.0";
 
+            string? fromVer = null;
+            if (root.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                foreach (var prop in root.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, "FromVersion", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var val = prop.Value.ValueKind == System.Text.Json.JsonValueKind.String ? prop.Value.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(val))
+                            fromVer = val.Trim();
+                        break;
+                    }
+                }
+            }
+
+            var pendingFromVerPath = Path.Combine(Paths.UpdatesDirectory, "pending_update_from_version.txt");
+            if (File.Exists(pendingFromVerPath))
+            {
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(fromVer))
+                    {
+                        var pendingText = (await File.ReadAllTextAsync(pendingFromVerPath, cancellationToken).ConfigureAwait(false)).Trim();
+                        if (!string.IsNullOrWhiteSpace(pendingText))
+                            fromVer = pendingText;
+                    }
+                }
+                finally
+                {
+                    try { File.Delete(pendingFromVerPath); } catch { }
+                }
+            }
+
+            fromVer ??= currentVer;
+
             await Updates.RecordUpdateHistoryAsync(new RetailPOS.Core.Entities.UpdateHistoryRecord
             {
-                FromVersion = currentVer,
+                FromVersion = fromVer,
                 ToVersion = toVer,
                 Status = status,
                 Message = msg,
@@ -505,8 +542,12 @@ public sealed class AppServices : IDisposable
 
     public async Task<BackupRecord?> EnsureDailyBackupAsync(CancellationToken cancellationToken = default, bool force = false)
     {
+        var lockAcquired = false;
         try
         {
+            await _dailyBackupLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            lockAcquired = true;
+
             if (!force && !await IsAutoDailyBackupEnabledAsync(cancellationToken).ConfigureAwait(false))
                 return null;
 
@@ -542,6 +583,11 @@ public sealed class AppServices : IDisposable
             // Never block POS startup on a failed auto-backup.
             Logger.Warning(ex, "Daily auto-backup failed.");
             return null;
+        }
+        finally
+        {
+            if (lockAcquired)
+                _dailyBackupLock.Release();
         }
     }
 
@@ -637,7 +683,9 @@ public sealed class AppServices : IDisposable
 
     public void Dispose()
     {
+        Updates.Dispose();
         GoogleDrive.Dispose();
+        _dailyBackupLock.Dispose();
         if (Logger is IDisposable d) d.Dispose();
     }
 }

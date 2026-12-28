@@ -102,38 +102,51 @@ public static class UpdateApplier
 
         var manifest = JsonSerializer.Deserialize<UpdateManifest>(File.ReadAllText(manifestPath))
             ?? throw new InvalidOperationException("Invalid update manifest JSON.");
-        var packageBytes = File.ReadAllBytes(packagePath);
+        var packageHash = PackageVerifier.ComputeSha256HashFromFile(packagePath);
         var publicKeyPem = File.ReadAllText(publicKeyPath);
 
-        if (!PackageVerifier.VerifyPackageHash(packageBytes, manifest.Sha256))
+        if (!PackageVerifier.VerifyHash(packageHash, manifest.Sha256))
             return new UpdateApplyResult(2, "ABORTED: Package SHA-256 hash mismatch.");
 
-        if (!PackageVerifier.VerifySignature(packageBytes, manifest.Signature, publicKeyPem))
+        if (!PackageVerifier.VerifySignatureFromHash(packageHash, manifest.Signature, publicKeyPem))
             return new UpdateApplyResult(3, "ABORTED: Package digital signature verification failed.");
 
         var stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff");
-        var rollbackDir = Path.Combine(Path.GetTempPath(), $"xonit_rollback_{stamp}");
+        var rollbackDir = Path.Combine(Path.GetTempPath(), $"xonit_rollback_{stamp}_{Guid.NewGuid().ToString("N")[..6]}");
         var dbBackupDir = Path.Combine(rollbackDir, "db");
         var appBackupDir = Path.Combine(rollbackDir, "app");
         Directory.CreateDirectory(dbBackupDir);
         Directory.CreateDirectory(appBackupDir);
 
-        Console.WriteLine("[2/3] Backing up database and current application files...");
-        var backedUpDbFiles = BackupDatabaseWithWalSidecars(dbPath, dbBackupDir);
-        var (preExistingFiles, preExistingDirs) = BackupDirectoryRecursive(installDir, appBackupDir);
-
+        var succeeded = false;
         try
         {
-            Console.WriteLine($"[3/3] Installing XONIT Retail POS v{manifest.LatestVersion}...");
-            ExtractZipSafely(packagePath, installDir);
-            return new UpdateApplyResult(0, $"SUCCESS: Updated to version {manifest.LatestVersion}.", rollbackDir);
+            Console.WriteLine("[2/3] Backing up database and current application files...");
+            var backedUpDbFiles = BackupDatabaseWithWalSidecars(dbPath, dbBackupDir);
+            var (preExistingFiles, preExistingDirs) = BackupDirectoryRecursive(installDir, appBackupDir);
+
+            try
+            {
+                Console.WriteLine($"[3/3] Installing XONIT Retail POS v{manifest.LatestVersion}...");
+                ExtractZipSafely(packagePath, installDir);
+                succeeded = true;
+                return new UpdateApplyResult(0, $"SUCCESS: Updated to version {manifest.LatestVersion}.");
+            }
+            catch (Exception ex)
+            {
+                DeleteAddedEntries(installDir, preExistingFiles, preExistingDirs);
+                RestoreDirectoryRecursive(appBackupDir, installDir);
+                RestoreDatabaseWithWalSidecars(dbPath, dbBackupDir, backedUpDbFiles, installDir);
+                return new UpdateApplyResult(5, $"ROLLED BACK: Update failed ({ex.Message}). Previous files and database were restored.", rollbackDir);
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            DeleteAddedEntries(installDir, preExistingFiles, preExistingDirs);
-            RestoreDirectoryRecursive(appBackupDir, installDir);
-            RestoreDatabaseWithWalSidecars(dbPath, dbBackupDir, backedUpDbFiles, installDir);
-            return new UpdateApplyResult(5, $"ROLLED BACK: Update failed ({ex.Message}). Previous files and database were restored.", rollbackDir);
+            if (succeeded)
+            {
+                TryDeleteDirectory(rollbackDir);
+            }
+            PruneStaleRollbackDirectories(TimeSpan.FromDays(7), excludeDir: rollbackDir);
         }
     }
 
@@ -147,16 +160,20 @@ public static class UpdateApplier
         using var archive = ZipFile.OpenRead(zipPath);
         foreach (var entry in archive.Entries)
         {
-            if (string.IsNullOrEmpty(entry.Name) && entry.FullName.EndsWith('/'))
+            var normalizedEntryName = entry.FullName
+                .Replace('\\', Path.DirectorySeparatorChar)
+                .Replace('/', Path.DirectorySeparatorChar);
+
+            if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\') || string.IsNullOrEmpty(entry.Name))
             {
-                var dirPath = Path.GetFullPath(Path.Combine(fullDestRoot, entry.FullName));
+                var dirPath = Path.GetFullPath(Path.Combine(fullDestRoot, normalizedEntryName));
                 if (!dirPath.StartsWith(fullDestRoot, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Unsafe zip directory entry detected: {entry.FullName}");
                 Directory.CreateDirectory(dirPath);
                 continue;
             }
 
-            var targetPath = Path.GetFullPath(Path.Combine(fullDestRoot, entry.FullName));
+            var targetPath = Path.GetFullPath(Path.Combine(fullDestRoot, normalizedEntryName));
             if (!targetPath.StartsWith(fullDestRoot, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"Zip-slip entry detected: {entry.FullName}");
 
@@ -397,6 +414,52 @@ public static class UpdateApplier
             var parent = Path.GetDirectoryName(dest);
             if (!string.IsNullOrWhiteSpace(parent)) Directory.CreateDirectory(parent);
             File.Copy(file, dest, overwrite: true);
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void PruneStaleRollbackDirectories(TimeSpan maxAge, string? excludeDir = null)
+    {
+        try
+        {
+            var tempRoot = Path.GetTempPath();
+            var cutoffUtc = DateTime.UtcNow - maxAge;
+            var excludedFullPath = string.IsNullOrWhiteSpace(excludeDir) ? null : Path.GetFullPath(excludeDir);
+
+            foreach (var dir in Directory.EnumerateDirectories(tempRoot, "xonit_rollback_*"))
+            {
+                try
+                {
+                    if (excludedFullPath is not null &&
+                        string.Equals(Path.GetFullPath(dir), excludedFullPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (Directory.GetLastWriteTimeUtc(dir) < cutoffUtc ||
+                        Directory.GetCreationTimeUtc(dir) < cutoffUtc)
+                    {
+                        Directory.Delete(dir, recursive: true);
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+        catch
+        {
         }
     }
 }

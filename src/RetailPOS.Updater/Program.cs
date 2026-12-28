@@ -2,10 +2,10 @@ using System.Diagnostics;
 using RetailPOS.Updater;
 
 // XONIT Retail POS — Standalone Signed Update Runner
-// Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--wait-for-exit] [--restart] [--parent-pid <pid>]
+// Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--wait-for-exit] [--restart] [--parent-pid <pid>] [--from-version <ver>]
 if (args.Length < 5)
 {
-    Console.WriteLine("Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--wait-for-exit] [--restart] [--parent-pid <pid>]");
+    Console.WriteLine("Usage: RetailPOS.Updater <manifest.json> <package.zip> <publicKey.pem> <installDir> <dbPath> [--skip-process-check] [--wait-for-exit] [--restart] [--parent-pid <pid>] [--from-version <ver>]");
     return 1;
 }
 
@@ -15,6 +15,7 @@ var shouldRestart = flags.Contains("--restart");
 var shouldWaitForExit = flags.Contains("--wait-for-exit") || shouldRestart;
 
 int? parentPid = null;
+string? fromVersion = null;
 for (var i = 5; i < args.Length; i++)
 {
     if (string.Equals(args[i], "--parent-pid", StringComparison.OrdinalIgnoreCase))
@@ -31,6 +32,22 @@ for (var i = 5; i < args.Length; i++)
         if (int.TryParse(rawPid, out var parsedPid) && parsedPid > 0)
         {
             parentPid = parsedPid;
+        }
+    }
+    else if (string.Equals(args[i], "--from-version", StringComparison.OrdinalIgnoreCase))
+    {
+        if (i + 1 < args.Length && !string.IsNullOrWhiteSpace(args[i + 1]))
+        {
+            fromVersion = args[i + 1].Trim();
+            i++;
+        }
+    }
+    else if (args[i].StartsWith("--from-version=", StringComparison.OrdinalIgnoreCase))
+    {
+        var rawFrom = args[i]["--from-version=".Length..].Trim();
+        if (!string.IsNullOrWhiteSpace(rawFrom))
+        {
+            fromVersion = rawFrom;
         }
     }
 }
@@ -66,14 +83,14 @@ try
         if (!UpdateApplier.WaitForTargetProcessExit("XONIT.RetailPOS", timeoutMs: 15000, parentPid: parentPid))
         {
             var abortResult = new UpdateApplyResult(4, "ABORTED: Target process did not exit within the wait timeout.");
-            WriteLastUpdateResult(dbPath, args[0], abortResult);
+            WriteLastUpdateResult(dbPath, args[0], abortResult, fromVersion);
             LogLine(abortResult.Message);
             return 4;
         }
     }
 
     var result = UpdateApplier.ApplyUpdate(args[0], args[1], args[2], installDir, dbPath, skipProcessCheck, parentPid);
-    WriteLastUpdateResult(dbPath, args[0], result);
+    WriteLastUpdateResult(dbPath, args[0], result, fromVersion);
     if (result.ExitCode == 0)
     {
         LogLine(result.Message);
@@ -112,7 +129,7 @@ catch (Exception ex)
     return 99;
 }
 
-static void WriteLastUpdateResult(string dbPath, string manifestPath, UpdateApplyResult result)
+static void WriteLastUpdateResult(string dbPath, string manifestPath, UpdateApplyResult result, string? fromVersion = null)
 {
     try
     {
@@ -126,8 +143,20 @@ static void WriteLastUpdateResult(string dbPath, string manifestPath, UpdateAppl
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifestPath));
-            if (doc.RootElement.TryGetProperty("latestVersion", out var v))
-                toVersion = v.GetString() ?? toVersion;
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name, "latestVersion", StringComparison.OrdinalIgnoreCase) &&
+                        prop.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                    {
+                        var val = prop.Value.GetString();
+                        if (!string.IsNullOrWhiteSpace(val))
+                            toVersion = val.Trim();
+                        break;
+                    }
+                }
+            }
         }
         catch { }
 
@@ -138,13 +167,19 @@ static void WriteLastUpdateResult(string dbPath, string manifestPath, UpdateAppl
             _ => "failed"
         };
 
-        var payload = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            ToVersion = toVersion,
-            Status = status,
-            result.Message,
-            ExecutedAtUtc = DateTime.UtcNow
-        });
+        var payload = System.Text.Json.JsonSerializer.Serialize(
+            new
+            {
+                FromVersion = string.IsNullOrWhiteSpace(fromVersion) ? null : fromVersion.Trim(),
+                ToVersion = toVersion,
+                Status = status,
+                result.Message,
+                ExecutedAtUtc = DateTime.UtcNow
+            },
+            new System.Text.Json.JsonSerializerOptions
+            {
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+            });
         File.WriteAllText(Path.Combine(updatesDir, "last_update_result.json"), payload);
     }
     catch { }

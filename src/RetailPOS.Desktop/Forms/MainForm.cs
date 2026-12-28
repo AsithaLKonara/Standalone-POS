@@ -57,6 +57,7 @@ public sealed class MainForm : Form, IMessageFilter
     private readonly ToastNotification _toast;
     private readonly System.Windows.Forms.Timer _inactivityTimer;
     private readonly System.Windows.Forms.Timer _dailyBackupTimer;
+    private readonly ToolTip _toolTip;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private PosView? _activePosView;
     private ProductsView? _activeProductsView;
@@ -165,13 +166,15 @@ public sealed class MainForm : Form, IMessageFilter
         _closeShiftBtn.AccessibleName = "Close Shift";
         _closeShiftBtn.Click += async (_, _) => await CloseShiftFromHeaderAsync();
 
+        _toolTip = new ToolTip();
+
         _fullscreenBtn = TouchButton.Secondary("FULL", 36);
         _fullscreenBtn.Width = 68;
         _fullscreenBtn.Font = XonitTheme.SmallBoldFont;
         _fullscreenBtn.Margin = new Padding(6, 0, 0, 0);
         _fullscreenBtn.AccessibleName = "Toggle Fullscreen";
         _fullscreenBtn.Click += (_, _) => ToggleFullscreen();
-        new ToolTip().SetToolTip(_fullscreenBtn, "Toggle Fullscreen Mode (F11)");
+        _toolTip.SetToolTip(_fullscreenBtn, "Toggle Fullscreen Mode (F11)");
 
         _notifBtn = TouchButton.Secondary("🔔 0", 36);
         _notifBtn.Width = 74;
@@ -179,7 +182,7 @@ public sealed class MainForm : Form, IMessageFilter
         _notifBtn.Margin = new Padding(6, 0, 0, 0);
         _notifBtn.AccessibleName = "Notifications and Alerts";
         _notifBtn.Click += async (_, _) => await OpenNotificationsDropdownAsync();
-        new ToolTip().SetToolTip(_notifBtn, "View Low Stock, Expiry, Backup & Shift Alerts");
+        _toolTip.SetToolTip(_notifBtn, "View Low Stock, Expiry, Backup & Shift Alerts");
 
         _userLabel = new Label
         {
@@ -248,16 +251,10 @@ public sealed class MainForm : Form, IMessageFilter
         MouseMove += (_, _) => _lastActivityUtc = DateTime.UtcNow;
         System.Windows.Forms.Application.AddMessageFilter(this);
 
-        // 15-minute inactivity auto-lock (Plan.md §8) + hourly check for midnight daily auto-backup
-        var lastBackupCheckDate = DateTime.UtcNow.Date;
+        // 15-minute inactivity auto-lock (Plan.md §8)
         _inactivityTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
         _inactivityTimer.Tick += async (_, _) =>
         {
-            if (DateTime.UtcNow.Date > lastBackupCheckDate)
-            {
-                lastBackupCheckDate = DateTime.UtcNow.Date;
-                await _services.EnsureDailyBackupAsync();
-            }
             if (DateTime.UtcNow - _lastActivityUtc > TimeSpan.FromMinutes(15))
                 await LockSessionAsync();
         };
@@ -276,7 +273,10 @@ public sealed class MainForm : Form, IMessageFilter
         FormClosed += (_, _) =>
         {
             _inactivityTimer.Stop();
+            _inactivityTimer.Dispose();
             _dailyBackupTimer.Stop();
+            _dailyBackupTimer.Dispose();
+            _toolTip.Dispose();
             System.Windows.Forms.Application.RemoveMessageFilter(this);
         };
 
@@ -655,5 +655,19 @@ public sealed class MainForm : Form, IMessageFilter
         _activeInventoryView = new InventoryView(_services, _currentUser, mode);
         _contentPanel.Controls.Add(_activeInventoryView);
         _contentPanel.ResumeLayout();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _inactivityTimer.Stop();
+            _inactivityTimer.Dispose();
+            _dailyBackupTimer.Stop();
+            _dailyBackupTimer.Dispose();
+            _toolTip.Dispose();
+            System.Windows.Forms.Application.RemoveMessageFilter(this);
+        }
+        base.Dispose(disposing);
     }
 }

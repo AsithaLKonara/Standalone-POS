@@ -1511,6 +1511,12 @@ public sealed class SettingsView : UserControl
                 return;
             }
 
+            var currentVer = typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "unknown";
+            Directory.CreateDirectory(_services.Paths.UpdatesDirectory);
+            await File.WriteAllTextAsync(
+                Path.Combine(_services.Paths.UpdatesDirectory, "pending_update_from_version.txt"),
+                currentVer);
+
             var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
@@ -1521,7 +1527,7 @@ public sealed class SettingsView : UserControl
             var psi = new System.Diagnostics.ProcessStartInfo
             {
                 FileName = updaterExe,
-                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{installDir}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart --parent-pid {Environment.ProcessId}",
+                Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{installDir}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart --parent-pid {Environment.ProcessId} --from-version {currentVer}",
                 UseShellExecute = true,
                 WorkingDirectory = installDir
             };
