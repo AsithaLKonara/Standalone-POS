@@ -47,7 +47,7 @@ public sealed class DashboardView : UserControl
             Padding = new Padding(0, 10, 0, 0),
             WrapContents = true
         };
-        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Sales Revenue", _revenueLbl, XonitTheme.Primary, XonitTheme.PrimarySoft, 155, 76));
+        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Net Revenue", _revenueLbl, XonitTheme.Primary, XonitTheme.PrimarySoft, 155, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Gross Profit", _profitLbl, XonitTheme.SuccessText, XonitTheme.SuccessSoft, 150, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Transactions", _txLbl, XonitTheme.DarkNavy, XonitTheme.SurfaceMuted, 118, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Avg. Bill", _avgBillLbl, XonitTheme.Primary, XonitTheme.PrimarySoft, 130, 76));

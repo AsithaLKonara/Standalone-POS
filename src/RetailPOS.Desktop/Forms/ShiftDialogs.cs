@@ -115,9 +115,17 @@ public static class ShiftWorkflow
         var widthStr = await services.Settings.GetValueAsync("printer.width") ?? "80mm";
         var paperWidth = widthStr.Contains("58") ? PaperWidth.Mm58 : PaperWidth.Mm80;
 
-        var z = await services.ZReports.BuildXReportAsync(businessDateLocal, session?.CashSessionId);
-        var daily = (await services.Reports.GetDailySalesReportAsync(businessDateLocal, businessDateLocal)).FirstOrDefault();
-        var payments = (await services.Reports.GetPaymentReportAsync(businessDateLocal, businessDateLocal))
+        var effectiveDate = session?.OpenedAtUtc.ToLocalTime().ToString("yyyy-MM-dd") ?? businessDateLocal;
+        var endDate = session is not null
+            ? (session.ClosedAtUtc ?? DateTime.UtcNow).ToLocalTime().ToString("yyyy-MM-dd")
+            : effectiveDate;
+        if (string.CompareOrdinal(endDate, effectiveDate) < 0)
+            endDate = effectiveDate;
+
+        var z = await services.ZReports.BuildXReportAsync(effectiveDate, session?.CashSessionId);
+        var dailyRows = await services.Reports.GetDailySalesReportAsync(effectiveDate, endDate);
+        var totalTransactions = dailyRows.Sum(d => d.Transactions);
+        var payments = (await services.Reports.GetPaymentReportAsync(effectiveDate, endDate))
             .Select(p => (p.Method.ToString(), p.Count, p.TotalMinor))
             .ToList();
 
@@ -127,12 +135,12 @@ public static class ShiftWorkflow
             StorePhone: storePhone,
             TerminalId: services.ActiveTerminalId,
             CashierName: session?.CashierName ?? cashier.DisplayName,
-            BusinessDate: businessDateLocal,
+            BusinessDate: effectiveDate,
             ReportNumber: reportNumber,
             CashSessionId: session?.CashSessionId,
             OpenedAtUtc: session?.OpenedAtUtc,
             ClosedAtUtc: session?.ClosedAtUtc ?? DateTime.UtcNow,
-            Transactions: daily?.Transactions ?? 0,
+            Transactions: totalTransactions,
             OpeningFloatMinor: session?.OpeningCashMinor ?? 0,
             GrossSalesMinor: z.GrossSalesMinor,
             DiscountsMinor: z.DiscountsMinor,
@@ -520,7 +528,13 @@ public sealed class ShiftCloseDialog : Form
             if (adj.ShowDialog(this) != DialogResult.OK) return;
             decimal.TryParse(adj.ValueText, out var amt);
             if (amt <= 0) return;
-            var isIn = MessageBox.Show($"Record {Money.Format(Money.ToMinorUnits(amt))} as CASH IN?\n(Choose No for CASH OUT)", "Cash Movement", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+            var result = MessageBox.Show(
+                $"Record {Money.Format(Money.ToMinorUnits(amt))} as CASH IN or CASH OUT?\n\nYes = Cash In\nNo = Cash Out\nCancel = Abort",
+                "Cash Movement",
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question);
+            if (result != DialogResult.Yes && result != DialogResult.No) return;
+            var isIn = result == DialogResult.Yes;
             await services.CashSessionService.RecordCashInOutAsync(session.CashSessionId, isIn, Money.ToMinorUnits(amt), isIn ? "Shift cash in" : "Shift cash out", user.UserId);
             expected = await services.CashSessionService.GetExpectedCashAsync(session.CashSessionId);
             if (!isBlindCount)
@@ -540,9 +554,9 @@ public sealed class ShiftCloseDialog : Form
                 decimal.TryParse(actualBox.Text, out var counted);
                 var countedMinor = Money.ToMinorUnits(Math.Max(0m, counted));
                 var closed = await services.CashSessionService.CloseShiftAsync(session.CashSessionId, countedMinor, notesBox.Text.Trim());
-                var today = DateTime.Today.ToString("yyyy-MM-dd");
+                var businessDateLocal = session.OpenedAtUtc.ToLocalTime().ToString("yyyy-MM-dd");
                 var zSummary = await services.ZReports.CloseAndSaveZReportAsync(
-                    today,
+                    businessDateLocal,
                     services.ActiveTerminalId,
                     closed.CashSessionId,
                     user.UserId,
@@ -552,7 +566,7 @@ public sealed class ShiftCloseDialog : Form
                 var report = await ShiftWorkflow.BuildDaySummaryAsync(
                     services,
                     user,
-                    today,
+                    businessDateLocal,
                     zSummary.ZReportNumber,
                     closed,
                     closed.ExpectedCashMinor,

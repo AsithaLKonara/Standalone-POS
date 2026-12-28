@@ -191,14 +191,17 @@ public sealed class Batch2HighRegressionTests : IDisposable
         var product = await CreateProductWithStockAsync(prodRepo, invRepo, catId, unitId, adminId, "Sugar 1kg", "SUG-V", 250m, 180m, 10m);
         var today = new DateTime(2026, 12, 28);
 
+        var cashRepo = new CashSessionRepository(_factory);
+        var sessionId = await cashRepo.OpenSessionAsync("TERM-01", adminId, Money.ToMinorUnits(500m));
+
         var cart = new CartService();
         cart.AddProduct(product, Quantity.ToMilliUnits(2));
         var sale = (await new CheckoutService(salesRepo).CompleteCheckoutAsync(
             cart,
             new[] { new CheckoutPaymentInput(PaymentMethod.Cash, Money.ToMinorUnits(500m)) },
-            adminId, "Admin User", idempotencyKey: "RET002-VOID", localNow: today, printReceipt: false)).Sale;
+            adminId, "Admin User", idempotencyKey: "RET002-VOID", localNow: today, cashSessionId: sessionId, printReceipt: false)).Sale;
 
-        await salesRepo.VoidSaleAtomicAsync(sale.SaleId, "Mistake", adminId, today);
+        await salesRepo.VoidSaleAtomicAsync(sale.SaleId, "Mistake", adminId, today, cashSessionId: sessionId);
         var voidedSale = (await salesRepo.GetByIdAsync(sale.SaleId))!;
         Assert.Equal(SaleStatus.Voided, voidedSale.Status);
         var stockBefore = await invRepo.GetSellableStockMilliAsync(product.ProductId, today);

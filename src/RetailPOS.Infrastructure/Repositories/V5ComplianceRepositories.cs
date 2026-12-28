@@ -199,33 +199,83 @@ public sealed class ZReportRepository
     public async Task<ZReportSummary> BuildXReportAsync(string businessDateLocal, long? cashSessionId = null, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var sales = await conn.QuerySingleAsync<(long Gross, long Discounts, long Total, long Vat)>(
-            """
-            SELECT COALESCE(SUM(SubtotalMinor), 0),
-                   COALESCE(SUM(ItemDiscountTotalMinor + BillDiscountMinor), 0),
-                   COALESCE(SUM(TotalMinor), 0),
-                   COALESCE(SUM(TaxTotalMinor), 0)
-            FROM Sales WHERE SaleDate = @Date AND Status <> 4;
-            """,
-            new { Date = businessDateLocal }).ConfigureAwait(false);
+        (long Gross, long Discounts, long Total, long Vat) sales;
+        (int Cnt, long Total) voids;
+        long returns;
 
-        var voids = await conn.QuerySingleAsync<(int Cnt, long Total)>(
-            "SELECT COUNT(*), COALESCE(SUM(TotalMinor), 0) FROM Sales WHERE SaleDate = @Date AND Status = 4;",
-            new { Date = businessDateLocal }).ConfigureAwait(false);
+        if (cashSessionId.HasValue)
+        {
+            sales = await conn.QuerySingleAsync<(long Gross, long Discounts, long Total, long Vat)>(
+                """
+                SELECT COALESCE(SUM(s.SubtotalMinor), 0),
+                       COALESCE(SUM(s.ItemDiscountTotalMinor + s.BillDiscountMinor), 0),
+                       COALESCE(SUM(s.TotalMinor), 0),
+                       COALESCE(SUM(s.TaxTotalMinor), 0)
+                FROM Sales s
+                WHERE s.CashSessionId = @CashSessionId AND s.Status <> 4;
+                """,
+                new { CashSessionId = cashSessionId.Value }).ConfigureAwait(false);
 
-        var returns = await conn.ExecuteScalarAsync<long>(
-            "SELECT COALESCE(SUM(TotalRefundMinor), 0) FROM Returns WHERE ReturnDate = @Date AND ReturnType = 1;",
-            new { Date = businessDateLocal }).ConfigureAwait(false);
+            voids = await conn.QuerySingleAsync<(int Cnt, long Total)>(
+                "SELECT COUNT(*), COALESCE(SUM(s.TotalMinor), 0) FROM Sales s WHERE s.CashSessionId = @CashSessionId AND s.Status = 4;",
+                new { CashSessionId = cashSessionId.Value }).ConfigureAwait(false);
+
+            returns = await conn.ExecuteScalarAsync<long>(
+                """
+                SELECT COALESCE(SUM(r.TotalRefundMinor), 0)
+                FROM Returns r
+                WHERE r.ReturnType = 1
+                  AND COALESCE((SELECT MAX(rf.CashSessionId) FROM Refunds rf WHERE rf.ReturnId = r.ReturnId),
+                               (SELECT s.CashSessionId FROM Sales s WHERE s.SaleId = r.SaleId)) = @CashSessionId;
+                """,
+                new { CashSessionId = cashSessionId.Value }).ConfigureAwait(false);
+        }
+        else
+        {
+            sales = await conn.QuerySingleAsync<(long Gross, long Discounts, long Total, long Vat)>(
+                """
+                SELECT COALESCE(SUM(SubtotalMinor), 0),
+                       COALESCE(SUM(ItemDiscountTotalMinor + BillDiscountMinor), 0),
+                       COALESCE(SUM(TotalMinor), 0),
+                       COALESCE(SUM(TaxTotalMinor), 0)
+                FROM Sales WHERE SaleDate = @Date AND Status <> 4;
+                """,
+                new { Date = businessDateLocal }).ConfigureAwait(false);
+
+            voids = await conn.QuerySingleAsync<(int Cnt, long Total)>(
+                "SELECT COUNT(*), COALESCE(SUM(TotalMinor), 0) FROM Sales WHERE SaleDate = @Date AND Status = 4;",
+                new { Date = businessDateLocal }).ConfigureAwait(false);
+
+            returns = await conn.ExecuteScalarAsync<long>(
+                "SELECT COALESCE(SUM(TotalRefundMinor), 0) FROM Returns WHERE ReturnDate = @Date AND ReturnType = 1;",
+                new { Date = businessDateLocal }).ConfigureAwait(false);
+        }
 
         long expected = 0, actual = 0, variance = 0;
         if (cashSessionId.HasValue)
         {
             var s = await conn.QuerySingleOrDefaultAsync<dynamic>(
-                "SELECT ExpectedCashMinor, ActualCashMinor, VarianceMinor FROM CashSessions WHERE CashSessionId = @Id;",
+                """
+                SELECT cs.Status,
+                       cs.OpeningCashMinor,
+                       cs.ExpectedCashMinor,
+                       cs.ActualCashMinor,
+                       cs.VarianceMinor,
+                       COALESCE((SELECT SUM(cm.AmountMinor)
+                                 FROM CashMovements cm
+                                 INNER JOIN FinancialAccounts fa ON fa.AccountId = cm.AccountId
+                                 WHERE cm.CashSessionId = cs.CashSessionId
+                                   AND fa.AccountType = 1
+                                   AND cm.MovementType <> 1), 0) AS LiveMovementsMinor
+                FROM CashSessions cs
+                WHERE cs.CashSessionId = @Id;
+                """,
                 new { Id = cashSessionId.Value }).ConfigureAwait(false);
             if (s is not null)
             {
-                expected = (long)s.ExpectedCashMinor;
+                expected = (long)s.Status == 1
+                    ? (long)s.OpeningCashMinor + (long)s.LiveMovementsMinor
+                    : (long)s.ExpectedCashMinor;
                 actual = (long?)s.ActualCashMinor ?? 0;
                 variance = (long?)s.VarianceMinor ?? 0;
             }

@@ -98,7 +98,7 @@ public sealed class ReportsView : UserControl
 
         // 7 KPI cards (Low Stock & Expiry Alerts jump straight to filtered Inventory view)
         var kpiPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 96, BackColor = XonitTheme.Background, Padding = new Padding(0, 8, 0, 4), WrapContents = true };
-        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Revenue", _revenueValue, XonitTheme.Primary, XonitTheme.PrimarySoft, 155, 76));
+        kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Net Revenue", _revenueValue, XonitTheme.Primary, XonitTheme.PrimarySoft, 155, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Transactions", _txValue, XonitTheme.DarkNavy, XonitTheme.SurfaceMuted, 120, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Gross Profit", _profitValue, XonitTheme.SuccessText, XonitTheme.SuccessSoft, 155, 76));
         kpiPanel.Controls.Add(XonitTheme.CreateKpiCard("Discounts", _discountValue, XonitTheme.Warning, XonitTheme.WarningSoft, 130, 76));
@@ -212,7 +212,7 @@ public sealed class ReportsView : UserControl
             $"{_fromPicker.Value:yyyy-MM-dd} to {_toPicker.Value:yyyy-MM-dd}",
             headers,
             rows,
-            new[] { ("Revenue", _revenueValue.Text), ("Gross Profit", _profitValue.Text), ("Transactions", _txValue.Text) });
+            new[] { ("Net Revenue", _revenueValue.Text), ("Gross Profit", _profitValue.Text), ("Transactions", _txValue.Text) });
         HtmlReportExporter.WriteHtmlFile(sfd.FileName, html);
         MessageBox.Show($"Print-ready HTML report saved to:\n{sfd.FileName}\n\nOpen in any browser and use Print → Save as PDF.", "HTML Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }

@@ -518,6 +518,25 @@ public sealed class InventoryView : UserControl
         if (b is null) { MessageBox.Show("Select a batch to count and reconcile.", "Stock Count", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
 
         var locations = await _services.StockControlService.GetLocationsAsync();
+        long? batchLocationId = null;
+        await using (var locConn = await _services.ConnectionFactory.OpenConnectionAsync())
+        await using (var locCmd = locConn.CreateCommand())
+        {
+            locCmd.CommandText = "SELECT LocationId FROM StockBatches WHERE BatchId = @BatchId;";
+            locCmd.Parameters.AddWithValue("@BatchId", b.BatchId);
+            var scalar = await locCmd.ExecuteScalarAsync();
+            if (scalar is not null && scalar != DBNull.Value)
+                batchLocationId = Convert.ToInt64(scalar);
+        }
+
+        if (!batchLocationId.HasValue && locations.Count == 0)
+        {
+            MessageBox.Show("No active stock locations are configured.", "Stock Count Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var targetLocationId = batchLocationId ?? locations[0].LocationId;
+
         using var dlg = XonitTheme.CreateModalDialog($"Physical Count — {b.BatchNumber}", 380, 220);
         var countedBox = new TextBox { Location = new Point(20, 44), Width = 336, Text = Quantity.FromMilliUnits(b.RemainingQuantityMilli).ToString("0.###") };
         var reasonBox = new TextBox { Location = new Point(20, 98), Width = 336, Text = "Physical stock verification" };
@@ -526,16 +545,44 @@ public sealed class InventoryView : UserControl
         btn.Width = 336;
         btn.Click += async (_, _) =>
         {
+            if (!decimal.TryParse(countedBox.Text, out var counted) || counted < 0)
+            {
+                MessageBox.Show("Enter a valid non-negative counted quantity.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                countedBox.Focus();
+                return;
+            }
+
+            long? countId = null;
             try
             {
-                decimal.TryParse(countedBox.Text, out var counted);
-                var countId = await _services.StockControlService.CreateStockCountAsync(locations[0].LocationId, _user.UserId, reasonBox.Text.Trim());
-                await _services.StockControlService.SaveCountItemAsync(countId, b.BatchId, Quantity.ToMilliUnits(counted), reasonBox.Text.Trim());
-                await _services.StockControlService.ReconcileStockCountAsync(countId, _user.UserId);
+                var countedMilli = Quantity.ToMilliUnits(counted);
+                countId = await _services.StockControlService.CreateStockCountAsync(targetLocationId, _user.UserId, reasonBox.Text.Trim());
+                await _services.StockControlService.SaveCountItemAsync(countId.Value, b.BatchId, countedMilli, reasonBox.Text.Trim());
+                await _services.StockControlService.ReconcileStockCountAsync(countId.Value, _user.UserId);
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "Stock Count Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            catch (Exception ex)
+            {
+                if (countId.HasValue)
+                {
+                    try
+                    {
+                        await using var cancelConn = await _services.ConnectionFactory.OpenConnectionAsync();
+                        await using var cancelCmd = cancelConn.CreateCommand();
+                        cancelCmd.CommandText = "UPDATE StockCounts SET Status = @CancelledStatus WHERE StockCountId = @StockCountId AND Status = @OpenStatus;";
+                        cancelCmd.Parameters.AddWithValue("@CancelledStatus", (int)StockCountStatus.Cancelled);
+                        cancelCmd.Parameters.AddWithValue("@OpenStatus", (int)StockCountStatus.Open);
+                        cancelCmd.Parameters.AddWithValue("@StockCountId", countId.Value);
+                        await cancelCmd.ExecuteNonQueryAsync();
+                    }
+                    catch
+                    {
+                        // Best-effort cleanup so the original error message is always surfaced.
+                    }
+                }
+                MessageBox.Show(ex.Message, "Stock Count Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
         dlg.Controls.AddRange(new Control[]
         {

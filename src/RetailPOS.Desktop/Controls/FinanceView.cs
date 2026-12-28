@@ -243,7 +243,12 @@ public sealed class FinanceView : UserControl
                     throw new InvalidOperationException("Enter a valid positive expense amount.");
                 var cat = cats.FirstOrDefault(c => c.ExpenseCategoryId == (long)catCombo.SelectedValue!);
                 var method = methodCombo.SelectedIndex switch { 1 => PaymentMethod.BankTransfer, 2 => PaymentMethod.Card, _ => PaymentMethod.Cash };
-                var openSession = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
+                long? cashSessionId = null;
+                if (method == PaymentMethod.Cash && datePicker.Value.Date == DateTime.Today)
+                {
+                    var openSession = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
+                    cashSessionId = openSession?.CashSessionId;
+                }
 
                 await _services.FinanceService.RecordExpenseAsync(new Expense
                 {
@@ -256,7 +261,7 @@ public sealed class FinanceView : UserControl
                     ReferenceNumber = refBox.Text.Trim(),
                     IsRecurring = recurringChk.Checked,
                     CreatedByUserId = _currentUser.UserId
-                }, openSession?.CashSessionId);
+                }, cashSessionId);
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }

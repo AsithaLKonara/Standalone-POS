@@ -547,38 +547,44 @@ public sealed class SalesRepository : ISalesRepository
             foreach (var p in payments)
             {
                 var method = (PaymentMethod)p.Method;
-                if (method == PaymentMethod.Cash && cashSessionId.HasValue)
+                if (method == PaymentMethod.Cash)
                 {
                     var deduct = Math.Min(p.AmountMinor, remainingChange);
                     remainingChange -= deduct;
                     var netCash = p.AmountMinor - deduct;
-                    var cashAccountId = await conn.ExecuteScalarAsync<long?>(
-                        "SELECT AccountId FROM FinancialAccounts WHERE AccountType = 1 AND IsActive = 1 ORDER BY AccountId LIMIT 1;",
-                        transaction: tx).ConfigureAwait(false);
-                    if (cashAccountId.HasValue && netCash > 0)
+                    if (netCash > 0)
                     {
-                        await conn.ExecuteAsync(
-                            """
-                            INSERT INTO CashMovements (
-                                CashSessionId, AccountId, MovementType, AmountMinor,
-                                ReferenceType, ReferenceId, Reason, CreatedByUserId, CreatedAtUtc
-                            ) VALUES (
-                                @SessionId, @AccountId, @MovementType, @AmountMinor,
-                                'SaleVoid', @RefId, @Reason, @UserId, @Now
-                            );
-                            """,
-                            new
-                            {
-                                SessionId = cashSessionId.Value,
-                                AccountId = cashAccountId.Value,
-                                MovementType = (int)CashMovementType.CashRefund,
-                                AmountMinor = -netCash,
-                                RefId = saleRow.ReceiptNumber,
-                                Reason = $"Voided sale refund: {reason.Trim()}",
-                                UserId = voidedByUserId,
-                                Now = nowUtc
-                            },
+                        if (!cashSessionId.HasValue)
+                            throw new ValidationException("An open cash session is required to void a cash sale.");
+
+                        var cashAccountId = await conn.ExecuteScalarAsync<long?>(
+                            "SELECT AccountId FROM FinancialAccounts WHERE AccountType = 1 AND IsActive = 1 ORDER BY AccountId LIMIT 1;",
                             transaction: tx).ConfigureAwait(false);
+                        if (cashAccountId.HasValue)
+                        {
+                            await conn.ExecuteAsync(
+                                """
+                                INSERT INTO CashMovements (
+                                    CashSessionId, AccountId, MovementType, AmountMinor,
+                                    ReferenceType, ReferenceId, Reason, CreatedByUserId, CreatedAtUtc
+                                ) VALUES (
+                                    @SessionId, @AccountId, @MovementType, @AmountMinor,
+                                    'SaleVoid', @RefId, @Reason, @UserId, @Now
+                                );
+                                """,
+                                new
+                                {
+                                    SessionId = cashSessionId.Value,
+                                    AccountId = cashAccountId.Value,
+                                    MovementType = (int)CashMovementType.CashRefund,
+                                    AmountMinor = -netCash,
+                                    RefId = saleRow.ReceiptNumber,
+                                    Reason = $"Voided sale refund: {reason.Trim()}",
+                                    UserId = voidedByUserId,
+                                    Now = nowUtc
+                                },
+                                transaction: tx).ConfigureAwait(false);
+                        }
                     }
                 }
                 else if (method == PaymentMethod.CustomerCredit && saleRow.CustomerId.HasValue)
@@ -619,6 +625,33 @@ public sealed class SalesRepository : ISalesRepository
                     await conn.ExecuteAsync(
                         "UPDATE Customers SET StoreCreditBalanceMinor = StoreCreditBalanceMinor + @Amt, UpdatedAtUtc = @Now WHERE CustomerId = @Cid;",
                         new { Cid = saleRow.CustomerId.Value, Amt = p.AmountMinor, Now = nowUtc },
+                        transaction: tx).ConfigureAwait(false);
+
+                    var currentBalance = await conn.ExecuteScalarAsync<long?>(
+                        "SELECT OutstandingBalanceMinor FROM CustomerAccounts WHERE CustomerId = @Cid;",
+                        new { Cid = saleRow.CustomerId.Value },
+                        transaction: tx).ConfigureAwait(false) ?? 0L;
+
+                    await conn.ExecuteAsync(
+                        """
+                        INSERT INTO CustomerLedger (
+                            CustomerId, EntryType, AmountMinor, BalanceAfterMinor,
+                            ReferenceType, ReferenceId, Notes, CreatedByUserId, CreatedAtUtc
+                        ) VALUES (
+                            @Cid, @EntryType, @Amt, @Bal, 'SaleVoid', @RefId, @Notes, @Uid, @Now
+                        );
+                        """,
+                        new
+                        {
+                            Cid = saleRow.CustomerId.Value,
+                            EntryType = (int)CustomerLedgerEntryType.Adjustment,
+                            Amt = p.AmountMinor,
+                            Bal = currentBalance,
+                            RefId = saleRow.ReceiptNumber,
+                            Notes = $"Voided store credit sale: {reason.Trim()}",
+                            Uid = voidedByUserId,
+                            Now = nowUtc
+                        },
                         transaction: tx).ConfigureAwait(false);
                 }
             }

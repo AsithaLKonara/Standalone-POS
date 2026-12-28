@@ -59,13 +59,64 @@ public sealed class SalesReturnService
         var lineNetRefund = CalculateProratedRefundMinor(sale, saleItem, returnQtyMilli);
         var unitAmount = (long)Math.Round((decimal)lineNetRefund * Quantity.Scale / returnQtyMilli, 0, MidpointRounding.AwayFromZero);
 
-        // Prefer original batch allocation from the sale instead of picking an arbitrary batch.
+        // Distribute returnQtyMilli across original FEFO batch allocations in LIFO order
+        // (accounting for quantities already returned), falling back cleanly on any remaining quantity.
         var allocations = await _sales.GetBatchAllocationsForSaleItemAsync(saleItem.SaleItemId, ct).ConfigureAwait(false);
-        long? targetBatchId = allocations.FirstOrDefault()?.BatchId;
-        if (!targetBatchId.HasValue)
+        var splitAllocations = new List<(long? BatchId, long QuantityMilli)>();
+        var remainingToReturn = returnQtyMilli;
+        var remainingToSkip = alreadyReturned;
+
+        for (var i = allocations.Count - 1; i >= 0 && remainingToReturn > 0; i--)
+        {
+            var allocQty = Math.Max(0L, allocations[i].QuantityMilli);
+            if (allocQty <= 0)
+                continue;
+
+            var skip = Math.Min(remainingToSkip, allocQty);
+            remainingToSkip -= skip;
+
+            var available = allocQty - skip;
+            if (available <= 0)
+                continue;
+
+            var take = Math.Min(remainingToReturn, available);
+            splitAllocations.Add((allocations[i].BatchId, take));
+            remainingToReturn -= take;
+        }
+
+        if (remainingToReturn > 0)
         {
             var batches = await _inventory.GetBatchesForProductAsync(saleItem.ProductId, includeDepleted: true, ct).ConfigureAwait(false);
-            targetBatchId = batches.FirstOrDefault()?.BatchId;
+            var fallbackBatchId = batches.FirstOrDefault()?.BatchId;
+            splitAllocations.Add((fallbackBatchId, remainingToReturn));
+        }
+
+        var normalizedReason = string.IsNullOrWhiteSpace(reason) ? "Customer return" : reason.Trim();
+        var items = new List<ReturnItem>(splitAllocations.Count);
+        long cumulativeQty = 0;
+        long allocatedRefund = 0;
+
+        for (var i = 0; i < splitAllocations.Count; i++)
+        {
+            var (batchId, qtyMilli) = splitAllocations[i];
+            cumulativeQty += qtyMilli;
+            var cumulativeTarget = i == splitAllocations.Count - 1
+                ? lineNetRefund
+                : (long)Math.Round((decimal)lineNetRefund * cumulativeQty / returnQtyMilli, 0, MidpointRounding.AwayFromZero);
+            var itemRefund = cumulativeTarget - allocatedRefund;
+            allocatedRefund += itemRefund;
+
+            items.Add(new ReturnItem
+            {
+                ProductId = saleItem.ProductId,
+                SaleItemId = saleItem.SaleItemId,
+                BatchId = batchId,
+                QuantityMilli = qtyMilli,
+                UnitAmountMinor = unitAmount,
+                LineTotalMinor = itemRefund,
+                InspectionStatus = inspectionStatus,
+                Reason = normalizedReason
+            });
         }
 
         var record = new ReturnRecord
@@ -78,21 +129,8 @@ public sealed class SalesReturnService
             TotalRefundMinor = lineNetRefund,
             RefundMethod = refundMethod,
             CashSessionId = cashSessionId,
-            Reason = string.IsNullOrWhiteSpace(reason) ? "Customer return" : reason.Trim(),
-            Items = new List<ReturnItem>
-            {
-                new()
-                {
-                    ProductId = saleItem.ProductId,
-                    SaleItemId = saleItem.SaleItemId,
-                    BatchId = targetBatchId,
-                    QuantityMilli = returnQtyMilli,
-                    UnitAmountMinor = unitAmount,
-                    LineTotalMinor = lineNetRefund,
-                    InspectionStatus = inspectionStatus,
-                    Reason = string.IsNullOrWhiteSpace(reason) ? "Customer return" : reason.Trim()
-                }
-            }
+            Reason = normalizedReason,
+            Items = items
         };
 
         return await _sales.RecordReturnAsync(record, ct).ConfigureAwait(false);

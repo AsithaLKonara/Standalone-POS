@@ -98,7 +98,7 @@ public sealed class ReportRepository : IReportRepository
 
         return new DashboardKpis(
             fromDateLocal == toDateLocal ? fromDateLocal : $"{fromDateLocal}..{toDateLocal}",
-            salesStats.Revenue,
+            netSales,
             salesStats.TxCount,
             grossProfit,
             salesStats.Discounts,

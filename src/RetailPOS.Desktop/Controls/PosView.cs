@@ -1191,7 +1191,7 @@ public sealed class PosView : UserControl
         var promoInputs = _cart.Lines
             .Select(l => new PromoCartLineInput(l.ProductId, _productCategories.GetValueOrDefault(l.ProductId), l.ProductName, l.UnitPriceMinor, l.QuantityMilli))
             .ToList();
-        _lastPromoEval = PromotionEngine.Evaluate(promoInputs, _activePromotions, DateTime.Now, null, _couponCode, _activeCoupons);
+        _lastPromoEval = PromotionEngine.Evaluate(promoInputs, _activePromotions, DateTime.Now, _selectedCustomer?.CustomerGroupId, _couponCode, _activeCoupons);
 
         var totals = _cart.CalculateTotals();
         var autoPromoDiscount = _cart.BillDiscountType == DiscountType.None ? _lastPromoEval.TotalDiscountMinor : 0L;
@@ -1330,6 +1330,7 @@ public sealed class PosView : UserControl
         _cart.SetCustomer(_selectedCustomer?.CustomerId, _selectedCustomer?.FullName);
         UpdateCustomerButton();
         SaveRecoverySnapshot();
+        RefreshCart();
     }
 
     private async Task OpenShiftDialogAsync()

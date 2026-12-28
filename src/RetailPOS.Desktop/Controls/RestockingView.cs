@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
@@ -328,6 +329,16 @@ public sealed class RestockingView : UserControl
         var full = await _services.PurchasingService.GetOrderByIdAsync(selected.PurchaseId);
         if (full is null || full.Items.Count == 0) return;
 
+        if (full.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.PartiallyReceived))
+        {
+            MessageBox.Show(
+                "Goods can only be received for Approved or Partially Received purchase orders.",
+                "GRN Not Allowed",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
         var pending = full.Items.Where(i => i.RemainingQuantityMilli > 0).ToList();
         if (pending.Count == 0)
         {
@@ -335,37 +346,170 @@ public sealed class RestockingView : UserControl
             return;
         }
 
-        var item = pending[0];
-        using var dlg = XonitTheme.CreateModalDialog($"Receive Goods (GRN) — {full.ReferenceNumber}", 440, 320);
-        var prodLbl = new Label { Location = new Point(155, 22), Width = 250, Font = XonitTheme.BodyBoldFont, Text = $"{item.ProductName} (Rem: {Quantity.Format(item.RemainingQuantityMilli)})" };
-        var invBox = new TextBox { Location = new Point(155, 58), Width = 250, PlaceholderText = "Supplier invoice # (optional)" };
-        var batchBox = new TextBox { Location = new Point(155, 94), Width = 250, Text = $"{full.ReferenceNumber}-B1" };
-        var qtyBox = new TextBox { Location = new Point(155, 130), Width = 250, Text = Quantity.FromMilliUnits(item.RemainingQuantityMilli).ToString("0.###") };
-        var costBox = new TextBox { Location = new Point(155, 166), Width = 250, Text = Money.FromMinorUnits(item.UnitCostMinor).ToString("0.00") };
-        var expiryPicker = new DateTimePicker { Location = new Point(155, 202), Width = 250, ShowCheckBox = true, Checked = true, Value = DateTime.Today.AddDays(90) };
+        using var dlg = XonitTheme.CreateModalDialog($"Receive Goods (GRN) — {full.ReferenceNumber}", 880, 520);
+
+        var invBox = new TextBox { Location = new Point(112, 16), Width = 220, PlaceholderText = "Supplier invoice # (optional)" };
+        var notesBox = new TextBox { Location = new Point(400, 16), Width = 464, PlaceholderText = "GRN notes (optional)" };
+
+        var gridCard = XonitTheme.CreateCard(new Padding(1));
+        gridCard.Location = new Point(16, 54);
+        gridCard.Size = new Size(848, 396);
+
+        var grnGrid = XonitTheme.CreateStyledGrid();
+        grnGrid.ReadOnly = false;
+        grnGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+        grnGrid.EditMode = DataGridViewEditMode.EditOnEnter;
+
+        grnGrid.Columns.Add(new DataGridViewCheckBoxColumn
+        {
+            Name = "Receive",
+            HeaderText = "RCV",
+            FillWeight = 26,
+            ReadOnly = false
+        });
+        grnGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Product", HeaderText = "PRODUCT", ReadOnly = true, FillWeight = 135 });
+        grnGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Remaining", HeaderText = "REMAINING", ReadOnly = true, FillWeight = 58 });
+        grnGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "ReceiveQty", HeaderText = "RECEIVE QTY", ReadOnly = false, FillWeight = 62 });
+        grnGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "UnitCost", HeaderText = "UNIT COST", ReadOnly = false, FillWeight = 62 });
+        grnGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "BatchNo", HeaderText = "BATCH #", ReadOnly = false, FillWeight = 85 });
+        grnGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Expiry", HeaderText = "EXPIRY (YYYY-MM-DD)", ReadOnly = false, FillWeight = 82 });
+        XonitTheme.RightAlignColumns(grnGrid, "Remaining", "ReceiveQty", "UnitCost");
+
+        grnGrid.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (grnGrid.IsCurrentCellDirty && grnGrid.CurrentCell is DataGridViewCheckBoxCell)
+                grnGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        };
+
+        for (var idx = 0; idx < pending.Count; idx++)
+        {
+            var poItem = pending[idx];
+            var productLabel = string.IsNullOrWhiteSpace(poItem.Sku)
+                ? (poItem.ProductName ?? poItem.ProductId.ToString())
+                : $"{poItem.ProductName} ({poItem.Sku})";
+            var defaultBatch = string.IsNullOrWhiteSpace(poItem.BatchNumber)
+                ? $"{full.ReferenceNumber}-B{idx + 1}"
+                : poItem.BatchNumber;
+            var defaultExpiry = poItem.ExpiryDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+
+            var rowIdx = grnGrid.Rows.Add(
+                true,
+                productLabel,
+                Quantity.Format(poItem.RemainingQuantityMilli),
+                Quantity.FromMilliUnits(poItem.RemainingQuantityMilli).ToString("0.###"),
+                Money.FromMinorUnits(poItem.UnitCostMinor).ToString("0.00"),
+                defaultBatch,
+                defaultExpiry);
+            grnGrid.Rows[rowIdx].Tag = poItem;
+        }
+
+        gridCard.Controls.Add(grnGrid);
+
+        var hintLbl = new Label
+        {
+            Location = new Point(16, 470),
+            Size = new Size(510, 24),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont,
+            Text = "Check lines to receive and edit Receive Qty, Unit Cost, Batch #, or optional Expiry (YYYY-MM-DD)."
+        };
+
+        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 38);
+        cancelBtn.Location = new Point(536, 464);
+        cancelBtn.Width = 100;
+        cancelBtn.DialogResult = DialogResult.Cancel;
+
         var saveBtn = XonitTheme.CreatePrimaryButton("Confirm GRN & Add Stock", 38);
-        saveBtn.Location = new Point(155, 248);
-        saveBtn.Width = 250;
+        saveBtn.Location = new Point(644, 464);
+        saveBtn.Width = 220;
         saveBtn.Click += async (_, _) =>
         {
+            grnGrid.EndEdit();
             try
             {
-                decimal.TryParse(qtyBox.Text, out var qty);
-                decimal.TryParse(costBox.Text, out var cost);
+                var receiptItems = new List<GoodsReceiptItemInput>();
+                foreach (DataGridViewRow row in grnGrid.Rows)
+                {
+                    if (row.Tag is not PurchaseOrderItem poItem) continue;
+                    var isSelected = row.Cells["Receive"].Value is bool b && b;
+                    if (!isSelected) continue;
+
+                    var itemName = poItem.ProductName ?? poItem.ProductId.ToString();
+                    var qtyText = Convert.ToString(row.Cells["ReceiveQty"].Value)?.Trim() ?? string.Empty;
+                    if (!decimal.TryParse(qtyText, NumberStyles.Number, CultureInfo.CurrentCulture, out var qty))
+                    {
+                        MessageBox.Show($"Enter a valid numeric Receive Qty for '{itemName}'.", "GRN Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    if (qty < 0m)
+                    {
+                        MessageBox.Show($"Receive Qty cannot be negative for '{itemName}'.", "GRN Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    if (qty == 0m) continue;
+
+                    var qtyMilli = Quantity.ToMilliUnits(qty);
+                    if (qtyMilli <= 0)
+                    {
+                        MessageBox.Show($"Receive Qty must be greater than zero for '{itemName}'.", "GRN Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    if (qtyMilli > poItem.RemainingQuantityMilli)
+                    {
+                        MessageBox.Show(
+                            $"Receive Qty ({Quantity.Format(qtyMilli)}) exceeds remaining PO quantity ({Quantity.Format(poItem.RemainingQuantityMilli)}) for '{itemName}'.",
+                            "GRN Validation Error",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    var costText = Convert.ToString(row.Cells["UnitCost"].Value)?.Trim() ?? string.Empty;
+                    if (!decimal.TryParse(costText, NumberStyles.Number, CultureInfo.CurrentCulture, out var cost) || cost < 0m)
+                    {
+                        MessageBox.Show($"Enter a valid non-negative Unit Cost for '{itemName}'.", "GRN Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    var batchNo = Convert.ToString(row.Cells["BatchNo"].Value)?.Trim() ?? string.Empty;
+                    var expText = Convert.ToString(row.Cells["Expiry"].Value)?.Trim() ?? string.Empty;
+                    DateTime? expiryDate = null;
+                    if (!string.IsNullOrEmpty(expText))
+                    {
+                        if (!DateTime.TryParseExact(expText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedExp)
+                            && !DateTime.TryParse(expText, CultureInfo.CurrentCulture, DateTimeStyles.None, out parsedExp))
+                        {
+                            MessageBox.Show($"Enter a valid Expiry date (YYYY-MM-DD) or leave blank for '{itemName}'.", "GRN Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+                        expiryDate = parsedExp.Date;
+                    }
+
+                    receiptItems.Add(new GoodsReceiptItemInput(
+                        poItem.PurchaseItemId,
+                        poItem.ProductId,
+                        qtyMilli,
+                        Money.ToMinorUnits(cost),
+                        batchNo,
+                        expiryDate));
+                }
+
+                if (receiptItems.Count == 0)
+                {
+                    MessageBox.Show("Select at least one line with a positive Receive Qty.", "GRN Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                var notes = string.IsNullOrWhiteSpace(notesBox.Text) ? null : notesBox.Text.Trim();
                 await _services.PurchasingService.ReceiveGoodsAsync(
                     full.PurchaseId,
                     invBox.Text.Trim(),
-                    new[]
-                    {
-                        new GoodsReceiptItemInput(
-                            item.PurchaseItemId,
-                            item.ProductId,
-                            Quantity.ToMilliUnits(qty),
-                            Money.ToMinorUnits(cost),
-                            batchBox.Text.Trim(),
-                            expiryPicker.Checked ? expiryPicker.Value.Date : null)
-                    },
-                    _user.UserId);
+                    receiptItems,
+                    _user.UserId,
+                    notes);
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
@@ -374,14 +518,12 @@ public sealed class RestockingView : UserControl
 
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("Item", 24, 24), prodLbl,
-            XonitTheme.CreateFieldLabel("Supplier Inv #", 24, 62), invBox,
-            XonitTheme.CreateFieldLabel("Batch #", 24, 98), batchBox,
-            XonitTheme.CreateFieldLabel("Receive Qty", 24, 134), qtyBox,
-            XonitTheme.CreateFieldLabel("Actual Unit Cost", 24, 170), costBox,
-            XonitTheme.CreateFieldLabel("Expiry Date", 24, 206), expiryPicker,
-            saveBtn
+            XonitTheme.CreateFieldLabel("Supplier Inv #", 16, 20), invBox,
+            XonitTheme.CreateFieldLabel("Notes", 350, 20), notesBox,
+            gridCard,
+            hintLbl, cancelBtn, saveBtn
         });
+        dlg.CancelButton = cancelBtn;
         if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAllAsync();
     }
 
@@ -482,14 +624,21 @@ public sealed class RestockingView : UserControl
 
     private async Task OpenSupplierReturnAsync()
     {
-        var batches = await _services.InventoryService.SearchBatchesAsync(
-            new BatchFilterQuery { Status = BatchStatus.Active, IncludeDepleted = false },
+        var allBatches = await _services.InventoryService.SearchBatchesAsync(
+            new BatchFilterQuery { Status = null, IncludeDepleted = false },
             DateTime.Today);
-        if (batches.Count == 0) { MessageBox.Show("No active batches available to return.", "Supplier Return", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        var batches = allBatches
+            .Where(b => b.Status is BatchStatus.Active or BatchStatus.Blocked)
+            .ToList();
+        if (batches.Count == 0) { MessageBox.Show("No active or blocked batches available to return.", "Supplier Return", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
 
         using var dlg = XonitTheme.CreateModalDialog("Supplier Return", 420, 250);
         var batchCombo = new ComboBox { Location = new Point(20, 42), Width = 376, DropDownStyle = ComboBoxStyle.DropDownList };
-        foreach (var b in batches) batchCombo.Items.Add($"{b.BatchNumber} — {b.ProductName} (Rem: {Quantity.Format(b.RemainingQuantityMilli)})");
+        foreach (var b in batches)
+        {
+            var statusTag = b.Status == BatchStatus.Blocked ? " [BLOCKED]" : string.Empty;
+            batchCombo.Items.Add($"{b.BatchNumber} — {b.ProductName} (Rem: {Quantity.Format(b.RemainingQuantityMilli)}){statusTag}");
+        }
         batchCombo.SelectedIndex = 0;
 
         var qtyBox = new TextBox { Location = new Point(20, 96), Width = 376, Text = "1" };
@@ -522,6 +671,6 @@ public sealed class RestockingView : UserControl
             XonitTheme.CreateFieldLabel("Reason", 20, 128), reasonBox,
             saveBtn
         });
-        dlg.ShowDialog(this);
+        if (dlg.ShowDialog(this) == DialogResult.OK) await LoadAllAsync();
     }
 }

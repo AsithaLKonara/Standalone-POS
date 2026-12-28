@@ -642,7 +642,7 @@ public sealed class CashSessionRepository : ICashSessionRepository
         var now = DateTime.UtcNow.ToString("O");
 
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await conn.ExecuteAsync(
+        var affected = await conn.ExecuteAsync(
             """
             UPDATE CashSessions
             SET ExpectedCashMinor = @Expected,
@@ -654,6 +654,8 @@ public sealed class CashSessionRepository : ICashSessionRepository
             WHERE CashSessionId = @Id AND Status = 1;
             """,
             new { Id = cashSessionId, Expected = expected, Actual = actualCashMinor, Variance = variance, Now = now, Notes = notes }).ConfigureAwait(false);
+        if (affected == 0)
+            throw new DomainException("Cash session is already closed or does not exist.");
 
         return (await GetByIdAsync(cashSessionId, cancellationToken).ConfigureAwait(false))!;
     }
