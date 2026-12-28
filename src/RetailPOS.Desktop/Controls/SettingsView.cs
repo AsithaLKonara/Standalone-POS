@@ -515,7 +515,10 @@ public sealed class SettingsView : UserControl
         historyTab.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
         historyTab.Controls.Add(historyHeader);
 
-        tabs.TabPages.AddRange(new[] { businessTab, printerTab, hardwareTab, backupsTab, licenseTab, historyTab });
+        var stickerTab = new TabPage("Sticker & Barcode Printer") { BackColor = XonitTheme.Background, Padding = new Padding(8), AutoScroll = true };
+        stickerTab.Controls.Add(new StickerPrinterSettingsPanel(_services));
+
+        tabs.TabPages.AddRange(new[] { businessTab, printerTab, stickerTab, hardwareTab, backupsTab, licenseTab, historyTab });
         Controls.Add(tabs);
 
         Load += async (_, _) => await LoadAsync();

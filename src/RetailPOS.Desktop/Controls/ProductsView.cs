@@ -1414,85 +1414,280 @@ public sealed class ProductsView : UserControl
 
     private async Task OpenBatchLabelsDialogAsync()
     {
-        if (_items.Count == 0)
-        {
-            MessageBox.Show("No products loaded in the current list.", "Batch Labels", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
         var labelCfg = await _services.LoadBarcodeLabelSettingsAsync();
         var storeName = (await _services.GetStoreProfileAsync()).StoreName;
 
-        using var dlg = XonitTheme.CreateModalDialog("Batch Barcode Labels & A4 Sticker Sheet", 740, 520);
-        var sheetCombo = new ComboBox { Location = new Point(130, 18), Width = 170, DropDownStyle = ComboBoxStyle.DropDownList };
-        sheetCombo.Items.AddRange(new object[] { "A4 3x8 (24/page)", "A4 4x10 (40/page)", "A4 2x7 (14/page)" });
-        sheetCombo.SelectedIndex = labelCfg.SheetColumns == 4 ? 1 : (labelCfg.SheetColumns == 2 ? 2 : 0);
+        using var dlg = XonitTheme.CreateModalDialog("Barcode & Sticker Studio — Search, Generate & Print", 1020, 620);
 
-        var targetBox = new TextBox { Location = new Point(390, 18), Width = 326, Text = labelCfg.PrinterTarget, PlaceholderText = "win:Printer Name  (blank = default Windows printer)" };
+        // Top search & filter bar (queries ENTIRE database, not just current page!)
+        var searchBox = new TextBox { Location = new Point(20, 18), Width = 280, PlaceholderText = "Search name, SKU, or scan barcode..." };
+        var searchBtn = XonitTheme.CreatePrimaryButton("Search", 30);
+        searchBtn.Location = new Point(308, 15);
+        searchBtn.Width = 84;
+        var missingOnlyChk = new CheckBox { Text = "Missing Barcode Only", Location = new Point(404, 21), AutoSize = true, Font = XonitTheme.SmallBoldFont };
+        var genMissingBtn = XonitTheme.CreateSecondaryButton("Generate Missing", 30);
+        genMissingBtn.Location = new Point(570, 15);
+        genMissingBtn.Width = 148;
+        var setAllQtyBox = new NumericUpDown { Location = new Point(792, 17), Width = 64, Minimum = 1, Maximum = 999, Value = Math.Clamp(labelCfg.DefaultCopies, 1, 999) };
+        var setAllBtn = XonitTheme.CreateSecondaryButton("Set All", 30);
+        setAllBtn.Location = new Point(862, 15);
+        setAllBtn.Width = 70;
+        var settingsBtn = XonitTheme.CreateSecondaryButton("Settings", 30);
+        settingsBtn.Location = new Point(938, 15);
+        settingsBtn.Width = 72;
 
+        // Mode bar: Thermal Roll vs Custom Sheet / A4
+        var modeCombo = new ComboBox { Location = new Point(108, 56), Width = 228, DropDownStyle = ComboBoxStyle.DropDownList };
+        modeCombo.Items.AddRange(new object[] { "Thermal Roll / Label Printer", "Custom Sheet / A4 Page" });
+        modeCombo.SelectedIndex = 0;
+
+        var sheetCombo = new ComboBox { Location = new Point(430, 56), Width = 178, DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false };
+        sheetCombo.Items.AddRange(new object[]
+        {
+            BarcodeLabelSettings.SheetA4_3x8,
+            BarcodeLabelSettings.SheetA4_4x10,
+            BarcodeLabelSettings.SheetA4_2x7,
+            BarcodeLabelSettings.SheetA4_5x13,
+            BarcodeLabelSettings.SheetCustom
+        });
+        sheetCombo.SelectedItem = sheetCombo.Items.Contains(labelCfg.SheetPreset) ? labelCfg.SheetPreset : BarcodeLabelSettings.SheetA4_3x8;
+
+        var targetBox = new TextBox { Location = new Point(682, 56), Width = 326, Text = labelCfg.PrinterTarget, PlaceholderText = "win:Printer Name  or  COM3  or  \\\\.\\USB001" };
+
+        // Left: Searchable product grid with editable Copies
         var gridHost = XonitTheme.CreateCard(new Padding(1));
-        gridHost.Location = new Point(20, 58);
-        gridHost.Size = new Size(696, 386);
+        gridHost.Location = new Point(20, 96);
+        gridHost.Size = new Size(696, 446);
         var grid = XonitTheme.CreateStyledGrid();
         grid.ReadOnly = false;
-        var chkCol = new DataGridViewCheckBoxColumn { Name = "Sel", HeaderText = "PRINT", Width = 60 };
-        grid.Columns.Add(chkCol);
-        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Sku", HeaderText = "SKU", ReadOnly = true, Width = 96 });
+        grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Sel", HeaderText = "PRINT", Width = 54 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Sku", HeaderText = "SKU", ReadOnly = true, Width = 88 });
         grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Name", HeaderText = "PRODUCT NAME", ReadOnly = true });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Barcode", HeaderText = "BARCODE", ReadOnly = true, Width = 140 });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Copies", HeaderText = "COPIES", Width = 76 });
-        foreach (var p in _items)
-            grid.Rows.Add(true, p.Sku, p.ProductName, !string.IsNullOrWhiteSpace(p.PrimaryBarcode) ? p.PrimaryBarcode : p.Sku, "1");
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Barcode", HeaderText = "BARCODE", ReadOnly = true, Width = 132 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Price", HeaderText = "PRICE", ReadOnly = true, Width = 84 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Copies", HeaderText = "QTY", Width = 60 });
         gridHost.Controls.Add(grid);
+
+        // Right: Live Sticker Preview
+        var previewCard = XonitTheme.CreateCard(new Padding(10));
+        previewCard.Location = new Point(728, 96);
+        previewCard.Size = new Size(280, 446);
+        var prevHdr = new Label { Text = "LIVE STICKER PREVIEW", Dock = DockStyle.Top, Height = 22, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextSecondary };
+        var prevMeta = new Label { Text = "", Dock = DockStyle.Top, Height = 34, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.Primary };
+        var prevPic = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle };
+        var prevNote = new Label { Text = "Select a row to preview.\nProducts without a barcode show '(Missing)'. Click 'Generate Missing' to create & save unique EAN-13 codes.", Dock = DockStyle.Bottom, Height = 56, Font = XonitTheme.SmallFont, ForeColor = XonitTheme.TextSecondary };
+        previewCard.Controls.Add(prevPic);
+        previewCard.Controls.Add(prevNote);
+        previewCard.Controls.Add(prevMeta);
+        previewCard.Controls.Add(prevHdr);
+
+        var loadedProducts = new List<Product>();
+
+        void UpdatePreviewForRow(int rowIdx)
+        {
+            if (rowIdx < 0 || rowIdx >= loadedProducts.Count) return;
+            var p = loadedProducts[rowIdx];
+            var code = string.IsNullOrWhiteSpace(p.PrimaryBarcode) ? p.Sku : p.PrimaryBarcode;
+            prevMeta.Text = $"{labelCfg.WidthMm:0.#}×{labelCfg.HeightMm:0.#}mm · {labelCfg.Dpi} DPI · {labelCfg.LabelsPerRow}-up\n{(InternalBarcodeGenerator.IsValidEan13(code) ? "EAN-13 (GS1)" : "Code 128B")}";
+            var aspect = (float)Math.Max(15m, labelCfg.WidthMm) / (float)Math.Max(10m, labelCfg.HeightMm);
+            var pw = Math.Clamp((int)Math.Round(180 * aspect), 220, 420);
+            var ph = Math.Clamp((int)Math.Round(pw / aspect), 120, 240);
+            var old = prevPic.Image;
+            prevPic.Image = RetailPOS.Desktop.Hardware.BarcodeLabelRenderer.RenderLabelBitmap(
+                p.ProductName, code, p.SellingPriceMinor, pw, ph,
+                sku: p.Sku,
+                storeName: labelCfg.ShowStoreName ? storeName : null,
+                showPrice: labelCfg.ShowPrice,
+                showSku: labelCfg.ShowSku,
+                showBarcodeText: labelCfg.ShowBarcodeText);
+            old?.Dispose();
+        }
+
+        async Task ReloadQueueAsync()
+        {
+            var term = searchBox.Text.Trim();
+            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery
+            {
+                SearchText = string.IsNullOrWhiteSpace(term) ? null : term,
+                IncludeInactive = false,
+                Page = 1,
+                PageSize = 250
+            });
+            var items = missingOnlyChk.Checked
+                ? page.Items.Where(p => string.IsNullOrWhiteSpace(p.PrimaryBarcode)).ToList()
+                : page.Items.ToList();
+
+            loadedProducts.Clear();
+            loadedProducts.AddRange(items);
+            grid.Rows.Clear();
+            var defQty = Math.Clamp(labelCfg.DefaultCopies, 1, 999).ToString();
+            foreach (var p in items)
+            {
+                var hasBarcode = !string.IsNullOrWhiteSpace(p.PrimaryBarcode);
+                grid.Rows.Add(
+                    hasBarcode && !missingOnlyChk.Checked,
+                    p.Sku,
+                    p.ProductName,
+                    hasBarcode ? p.PrimaryBarcode : "(Missing)",
+                    Money.Format(p.SellingPriceMinor),
+                    defQty);
+            }
+            if (loadedProducts.Count > 0) UpdatePreviewForRow(0);
+        }
+
+        grid.SelectionChanged += (_, _) =>
+        {
+            if (grid.CurrentRow is not null)
+                UpdatePreviewForRow(grid.CurrentRow.Index);
+        };
+        searchBtn.Click += async (_, _) => await ReloadQueueAsync();
+        searchBox.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await ReloadQueueAsync(); searchBox.SelectAll(); }
+        };
+        missingOnlyChk.CheckedChanged += async (_, _) => await ReloadQueueAsync();
+        modeCombo.SelectedIndexChanged += (_, _) => sheetCombo.Enabled = modeCombo.SelectedIndex == 1;
+        setAllBtn.Click += (_, _) =>
+        {
+            var q = ((int)setAllQtyBox.Value).ToString();
+            foreach (DataGridViewRow r in grid.Rows) r.Cells["Copies"].Value = q;
+        };
+        settingsBtn.Click += async (_, _) =>
+        {
+            using var sdlg = XonitTheme.CreateModalDialog("Sticker & Barcode Printer Settings", 990, 590);
+            var panel = new StickerPrinterSettingsPanel(_services);
+            sdlg.Controls.Add(panel);
+            sdlg.ShowDialog(dlg);
+            labelCfg = await _services.LoadBarcodeLabelSettingsAsync();
+            targetBox.Text = labelCfg.PrinterTarget;
+            sheetCombo.SelectedItem = sheetCombo.Items.Contains(labelCfg.SheetPreset) ? labelCfg.SheetPreset : BarcodeLabelSettings.SheetA4_3x8;
+            if (grid.CurrentRow is not null) UpdatePreviewForRow(grid.CurrentRow.Index);
+        };
+
+        genMissingBtn.Click += async (_, _) =>
+        {
+            var targets = new List<(int RowIdx, Product Product)>();
+            for (var i = 0; i < grid.Rows.Count && i < loadedProducts.Count; i++)
+            {
+                if (string.IsNullOrWhiteSpace(loadedProducts[i].PrimaryBarcode))
+                    targets.Add((i, loadedProducts[i]));
+            }
+            if (targets.Count == 0)
+            {
+                MessageBox.Show("All listed products already have a barcode.", "Generate Missing", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show($"Generate unique EAN-13 barcodes and save to database for {targets.Count} product(s) without barcodes?", "Confirm Generation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            var generatedCount = 0;
+            foreach (var (rowIdx, p) in targets)
+            {
+                try
+                {
+                    var code = await _services.ProductService.GenerateUniqueInternalBarcodeAsync();
+                    await _services.ProductService.SetPrimaryBarcodeSafeAsync(p.ProductId, code);
+                    p.PrimaryBarcode = code;
+                    grid.Rows[rowIdx].Cells["Barcode"].Value = code;
+                    grid.Rows[rowIdx].Cells["Sel"].Value = true;
+                    generatedCount++;
+                }
+                catch { /* skip failed item and continue */ }
+            }
+            if (grid.CurrentRow is not null) UpdatePreviewForRow(grid.CurrentRow.Index);
+            await LoadProductsAsync();
+            MessageBox.Show($"Generated and saved {generatedCount} unique barcode(s) to database.", "Barcodes Generated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
 
         List<RetailPOS.Desktop.Hardware.BatchLabelEntry> CollectSelected()
         {
             var list = new List<RetailPOS.Desktop.Hardware.BatchLabelEntry>();
-            for (var i = 0; i < grid.Rows.Count && i < _items.Count; i++)
+            for (var i = 0; i < grid.Rows.Count && i < loadedProducts.Count; i++)
             {
                 var row = grid.Rows[i];
                 if (row.Cells["Sel"].Value is not true) continue;
                 int.TryParse(row.Cells["Copies"].Value?.ToString(), out var copies);
                 if (copies <= 0) continue;
-                var p = _items[i];
-                var code = row.Cells["Barcode"].Value?.ToString() ?? p.Sku;
+                var p = loadedProducts[i];
+                var code = !string.IsNullOrWhiteSpace(p.PrimaryBarcode) ? p.PrimaryBarcode : p.Sku;
                 list.Add(new RetailPOS.Desktop.Hardware.BatchLabelEntry(p.ProductName, p.Sku, code, p.SellingPriceMinor, copies));
             }
             return list;
         }
 
-        var printSheetBtn = XonitTheme.CreatePrimaryButton("Print A4 Sticker Sheet", 42);
-        printSheetBtn.Location = new Point(20, 458);
-        printSheetBtn.Width = 220;
-        printSheetBtn.Click += async (_, _) =>
+        var summaryLbl = new Label { Location = new Point(20, 560), AutoSize = true, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextSecondary, Text = "Tip: Products with existing GTIN barcodes keep them unchanged." };
+
+        var printBtn = XonitTheme.CreatePrimaryButton("Print Stickers", 42);
+        printBtn.Location = new Point(664, 554);
+        printBtn.Width = 224;
+        printBtn.Click += async (_, _) =>
         {
             var selected = CollectSelected();
-            if (selected.Count == 0) { MessageBox.Show("Select at least one product with Copies > 0.", "Batch Labels", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-            var (cols, rows) = BarcodeLabelSettings.GetSheetPresetDimensions(sheetCombo.SelectedItem?.ToString() ?? "");
-            var cfg = labelCfg with { PrinterTarget = targetBox.Text.Trim(), SheetColumns = cols, SheetRows = rows };
+            if (selected.Count == 0)
+            {
+                MessageBox.Show("Select at least one product with Qty > 0.", "Print Stickers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var sheetPreset = sheetCombo.SelectedItem?.ToString() ?? labelCfg.SheetPreset;
+            var cfg = labelCfg with { PrinterTarget = targetBox.Text.Trim(), SheetPreset = sheetPreset };
+            if (modeCombo.SelectedIndex == 1 && sheetPreset != BarcodeLabelSettings.SheetCustom)
+            {
+                var (cols, rows, sw, sh) = BarcodeLabelSettings.GetSheetPresetSpec(sheetPreset);
+                cfg = cfg with { SheetColumns = cols, SheetRows = rows, SheetWidthMm = sw, SheetHeightMm = sh };
+            }
             await _services.SaveBarcodeLabelSettingsAsync(cfg);
+
             try
             {
-                var winPrinter = cfg.PrinterTarget.StartsWith("win:", StringComparison.OrdinalIgnoreCase) ? cfg.PrinterTarget[4..].Trim() : string.Empty;
-                await RetailPOS.Desktop.Hardware.BarcodeLabelRenderer.PrintA4StickerSheetAsync(winPrinter, selected, cfg, storeName);
                 var totalLabels = selected.Sum(s => s.Copies);
-                MessageBox.Show($"Sent {totalLabels} label(s) to A4 sheet printer ({cols}x{rows} grid).", "Batch Labels Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (modeCombo.SelectedIndex == 1)
+                {
+                    var winPrinter = cfg.PrinterTarget.StartsWith("win:", StringComparison.OrdinalIgnoreCase) ? cfg.PrinterTarget[4..].Trim() : string.Empty;
+                    await RetailPOS.Desktop.Hardware.BarcodeLabelRenderer.PrintA4StickerSheetAsync(winPrinter, selected, cfg, storeName);
+                    MessageBox.Show($"Sent {totalLabels} sticker(s) to sheet printer ({cfg.SheetColumns}×{cfg.SheetRows}, {cfg.SheetWidthMm:0}×{cfg.SheetHeightMm:0}mm).", "Stickers Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else if (string.IsNullOrWhiteSpace(cfg.PrinterTarget) || cfg.PrinterTarget.StartsWith("win:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var winPrinter = cfg.PrinterTarget.StartsWith("win:", StringComparison.OrdinalIgnoreCase) ? cfg.PrinterTarget[4..].Trim() : string.Empty;
+                    await RetailPOS.Desktop.Hardware.BarcodeLabelRenderer.PrintThermalRollBatchAsync(winPrinter, selected, cfg, storeName);
+                    MessageBox.Show($"Sent {totalLabels} sticker(s) to thermal label printer ({cfg.WidthMm:0.#}×{cfg.HeightMm:0.#}mm, {cfg.LabelsPerRow}-up).", "Stickers Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    var printer = new TsplLabelPrinter(cfg.PrinterTarget);
+                    foreach (var item in selected)
+                    {
+                        await printer.PrintCalibratedLabelAsync(
+                            new BarcodeLabelRequest(item.ProductName, item.Sku, item.Barcode, item.PriceMinor),
+                            item.Copies, cfg, storeName);
+                    }
+                    MessageBox.Show($"Sent {totalLabels} calibrated TSPL sticker(s) to {cfg.PrinterTarget}.", "Stickers Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
             }
-            catch (Exception ex) { MessageBox.Show($"Batch print failed: {ex.Message}", "Print Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Sticker print failed: {ex.Message}", "Print Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         };
 
         var closeBtn = XonitTheme.CreateSecondaryButton("Close", 42);
-        closeBtn.Location = new Point(606, 458);
+        closeBtn.Location = new Point(898, 554);
         closeBtn.Width = 110;
         closeBtn.DialogResult = DialogResult.Cancel;
 
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("SHEET LAYOUT", 20, 22), sheetCombo,
-            XonitTheme.CreateFieldLabel("PRINTER", 318, 22), targetBox,
-            gridHost,
-            printSheetBtn, closeBtn
+            searchBox, searchBtn, missingOnlyChk, genMissingBtn,
+            XonitTheme.CreateFieldLabel("QTY ALL", 730, 22), setAllQtyBox, setAllBtn, settingsBtn,
+            XonitTheme.CreateFieldLabel("PRINT MODE", 20, 60), modeCombo,
+            XonitTheme.CreateFieldLabel("SHEET PRESET", 346, 60), sheetCombo,
+            XonitTheme.CreateFieldLabel("PRINTER", 622, 60), targetBox,
+            gridHost, previewCard,
+            summaryLbl, printBtn, closeBtn
         });
+        dlg.Disposed += (_, _) => prevPic.Image?.Dispose();
+        await ReloadQueueAsync();
         dlg.ShowDialog(this);
     }
 

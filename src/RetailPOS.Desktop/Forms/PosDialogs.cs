@@ -17,6 +17,7 @@ public sealed class PaymentDialog : Form
 {
     public List<CheckoutPaymentInput> Payments { get; } = new();
     public long CardSurchargeMinor { get; private set; }
+    public bool PrintReceipt => _printReceiptCheck.Checked;
 
     private readonly long _totalMinor;
     private readonly decimal _cardSurchargePercent;
@@ -31,6 +32,8 @@ public sealed class PaymentDialog : Form
     private readonly Panel _otherCard;
     private readonly TouchTextBox _refBox;
     private readonly Label _changeLabel;
+    private readonly CheckBox _printReceiptCheck;
+    private readonly TouchButton _confirmBtn;
     private readonly List<TouchButton> _methodButtons = new();
 
     private string _activeMode = "Cash"; // Cash, Card, Bank, Credit, StoreCredit, Split
@@ -115,14 +118,14 @@ public sealed class PaymentDialog : Form
             methodGrid.Controls.Add(btn, col, row);
         }
 
-        AddMethodBtn("Cash", "CASH", 0, 0);
-        AddMethodBtn("Card", "CARD", 1, 0);
-        AddMethodBtn("Bank", "BANK", 2, 0);
-        AddMethodBtn("Credit", "CUST. CREDIT", 0, 1, customer is not null);
-        AddMethodBtn("StoreCredit", "STORE CR.", 1, 1, customer is not null && customer.StoreCreditBalanceMinor > 0);
-        AddMethodBtn("Split", "SPLIT PAY", 2, 1);
+        AddMethodBtn("Cash", "CASH [Alt+1]", 0, 0);
+        AddMethodBtn("Card", "CARD [Alt+2]", 1, 0);
+        AddMethodBtn("Bank", "BANK [Alt+3]", 2, 0);
+        AddMethodBtn("Credit", "CREDIT [Alt+4]", 0, 1, customer is not null);
+        AddMethodBtn("StoreCredit", "STORE CR. [Alt+5]", 1, 1, customer is not null && customer.StoreCreditBalanceMinor > 0);
+        AddMethodBtn("Split", "SPLIT [Alt+6]", 2, 1);
 
-        // Tender Amount Cards (tap any card to direct numeric keypad into it)
+        // Tender Amount Cards (only relevant card(s) shown per mode; Split shows all 3)
         (_cashCard, _cashValueLbl) = CreateTenderCard("CASH TENDERED", 0, 218, () => { if (_activeMode is "Cash" or "Split") SelectField("Cash"); });
         (_cardCard, _cardValueLbl) = CreateTenderCard("CARD AMOUNT", 146, 218, () => { if (_activeMode is "Card" or "Split") SelectField("Card"); });
         (_otherCard, _otherValueLbl) = CreateTenderCard("BANK / CREDIT", 292, 218, () => { if (_activeMode is "Bank" or "Credit" or "StoreCredit" or "Split") SelectField("Other"); });
@@ -133,28 +136,43 @@ public sealed class PaymentDialog : Form
             Width = 428
         };
 
-        var changeCard = XonitTheme.CreateCard(new Padding(12));
-        changeCard.Location = new Point(0, 380);
-        changeCard.Size = new Size(428, 66);
+        var changeCard = XonitTheme.CreateCard(new Padding(10));
+        changeCard.Location = new Point(0, 376);
+        changeCard.Size = new Size(428, 52);
         _changeLabel = new Label
         {
             Text = "Change: Rs. 0.00",
             Dock = DockStyle.Fill,
-            Font = new Font("Segoe UI", 17f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 16f, FontStyle.Bold),
             ForeColor = XonitTheme.SuccessText,
             TextAlign = ContentAlignment.MiddleCenter
         };
         changeCard.Controls.Add(_changeLabel);
 
-        var confirmBtn = TouchButton.Success("CONFIRM PAYMENT", 68);
-        confirmBtn.Location = new Point(0, 464);
-        confirmBtn.Size = new Size(300, 68);
-        confirmBtn.Font = new Font("Segoe UI", 13.5f, FontStyle.Bold);
-        confirmBtn.Click += (_, _) => ConfirmPayment();
+        _printReceiptCheck = new CheckBox
+        {
+            Text = "Print receipt bill automatically  [Alt+P]",
+            Location = new Point(2, 434),
+            AutoSize = true,
+            Checked = true,
+            Font = XonitTheme.SmallBoldFont,
+            ForeColor = XonitTheme.TextPrimary,
+            Cursor = Cursors.Hand
+        };
 
-        var cancelBtn = TouchButton.Secondary("Cancel", 68);
-        cancelBtn.Location = new Point(310, 464);
-        cancelBtn.Size = new Size(118, 68);
+        _confirmBtn = TouchButton.Success("CONFIRM & PRINT [Enter]", 64);
+        _confirmBtn.Location = new Point(0, 466);
+        _confirmBtn.Size = new Size(300, 64);
+        _confirmBtn.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold);
+        _confirmBtn.Click += (_, _) => ConfirmPayment();
+        _printReceiptCheck.CheckedChanged += (_, _) =>
+        {
+            _confirmBtn.Text = _printReceiptCheck.Checked ? "CONFIRM & PRINT [Enter]" : "CONFIRM PAYMENT [Enter]";
+        };
+
+        var cancelBtn = TouchButton.Secondary("Cancel [Esc]", 64);
+        cancelBtn.Location = new Point(310, 466);
+        cancelBtn.Size = new Size(118, 64);
         cancelBtn.DialogResult = DialogResult.Cancel;
 
         left.Controls.AddRange(new Control[]
@@ -163,7 +181,8 @@ public sealed class PaymentDialog : Form
             _cashCard, _cardCard, _otherCard,
             XonitTheme.CreateFieldLabel("REFERENCE (OPTIONAL)", 2, 296), _refBox,
             changeCard,
-            confirmBtn, cancelBtn
+            _printReceiptCheck,
+            _confirmBtn, cancelBtn
         });
 
         // ============================================================
@@ -211,6 +230,21 @@ public sealed class PaymentDialog : Form
         KeyPreview = true;
         KeyDown += (_, e) =>
         {
+            // Keyboard-first mode switching: Alt+1..6 and Alt+P (print receipt toggle)
+            if (e.Alt)
+            {
+                switch (e.KeyCode)
+                {
+                    case Keys.D1: case Keys.NumPad1: SelectMode("Cash"); e.Handled = e.SuppressKeyPress = true; return;
+                    case Keys.D2: case Keys.NumPad2: SelectMode("Card"); e.Handled = e.SuppressKeyPress = true; return;
+                    case Keys.D3: case Keys.NumPad3: SelectMode("Bank"); e.Handled = e.SuppressKeyPress = true; return;
+                    case Keys.D4: case Keys.NumPad4: if (_customer is not null) SelectMode("Credit"); e.Handled = e.SuppressKeyPress = true; return;
+                    case Keys.D5: case Keys.NumPad5: if (_customer is not null && _customer.StoreCreditBalanceMinor > 0) SelectMode("StoreCredit"); e.Handled = e.SuppressKeyPress = true; return;
+                    case Keys.D6: case Keys.NumPad6: SelectMode("Split"); e.Handled = e.SuppressKeyPress = true; return;
+                    case Keys.P: _printReceiptCheck.Checked = !_printReceiptCheck.Checked; e.Handled = e.SuppressKeyPress = true; return;
+                }
+            }
+
             // Allow normal typing inside optional slip/transfer reference box
             if (_refBox.InnerBox.Focused)
             {
@@ -279,6 +313,31 @@ public sealed class PaymentDialog : Form
         }
         else if (mode is "Bank" or "Credit" or "StoreCredit") { _otherText = full; _activeField = "Other"; }
         else if (mode == "Split") { _cashText = full; _activeField = "Cash"; }
+
+        // Show ONLY the tender card(s) relevant to the active mode (no split confusion in Cash/Card!)
+        var isSplit = mode == "Split";
+        _cashCard.Visible = isSplit || mode == "Cash";
+        _cardCard.Visible = isSplit || mode == "Card";
+        _otherCard.Visible = isSplit || mode is "Bank" or "Credit" or "StoreCredit";
+
+        if (isSplit)
+        {
+            _cashCard.Location = new Point(0, 218); _cashCard.Size = new Size(136, 68); _cashValueLbl.Width = 124;
+            _cardCard.Location = new Point(146, 218); _cardCard.Size = new Size(136, 68); _cardValueLbl.Width = 124;
+            _otherCard.Location = new Point(292, 218); _otherCard.Size = new Size(136, 68); _otherValueLbl.Width = 124;
+        }
+        else if (mode == "Cash")
+        {
+            _cashCard.Location = new Point(0, 218); _cashCard.Size = new Size(428, 68); _cashValueLbl.Width = 412;
+        }
+        else if (mode == "Card")
+        {
+            _cardCard.Location = new Point(0, 218); _cardCard.Size = new Size(428, 68); _cardValueLbl.Width = 412;
+        }
+        else
+        {
+            _otherCard.Location = new Point(0, 218); _otherCard.Size = new Size(428, 68); _otherValueLbl.Width = 412;
+        }
 
         _replaceOnNextDigit = true;
         foreach (var b in _methodButtons)

@@ -30,7 +30,8 @@ public static class BarcodeLabelRenderer
         string? sku = null,
         string? storeName = null,
         bool showPrice = true,
-        bool showSku = false)
+        bool showSku = false,
+        bool showBarcodeText = true)
     {
         var bmp = new Bitmap(Math.Max(120, widthPx), Math.Max(70, heightPx));
         using var g = Graphics.FromImage(bmp);
@@ -42,7 +43,7 @@ public static class BarcodeLabelRenderer
         var padY = Math.Max(3f, heightPx * 0.04f);
         DrawLabel(g, productName, barcode, priceMinor,
             new RectangleF(padX, padY, widthPx - padX * 2f, heightPx - padY * 2f),
-            sku, storeName, showPrice, showSku);
+            sku, storeName, showPrice, showSku, showBarcodeText);
         return bmp;
     }
 
@@ -55,7 +56,8 @@ public static class BarcodeLabelRenderer
         string? sku = null,
         string? storeName = null,
         bool showPrice = true,
-        bool showSku = false)
+        bool showSku = false,
+        bool showBarcodeText = true)
     {
         var h = Math.Max(40f, bounds.Height);
         var w = Math.Max(60f, bounds.Width);
@@ -71,7 +73,7 @@ public static class BarcodeLabelRenderer
         var nameH = h * (showPrice ? 0.17f : 0.21f);
         var skuH = showSkuLine ? h * 0.10f : 0f;
         var priceH = showPrice ? h * 0.15f : 0f;
-        var codeH = h * 0.13f;
+        var codeH = showBarcodeText ? h * 0.13f : 0f;
         var gap = Math.Max(1f, h * 0.015f);
         var usedH = storeH + nameH + skuH + priceH + codeH + gap * 4f;
         var barH = Math.Max(h * 0.26f, h - usedH);
@@ -142,8 +144,11 @@ public static class BarcodeLabelRenderer
             g.DrawString(cleanCode, nameFont, black, new RectangleF(bounds.Left, barTop, w, barH), center);
         }
 
-        var humanText = isEan13 ? InternalBarcodeGenerator.FormatEan13HumanReadable(cleanCode) : cleanCode;
-        g.DrawString(humanText, codeFont, black, new RectangleF(bounds.Left, barTop + barH + gap, w, codeH), center);
+        if (showBarcodeText)
+        {
+            var humanText = isEan13 ? InternalBarcodeGenerator.FormatEan13HumanReadable(cleanCode) : cleanCode;
+            g.DrawString(humanText, codeFont, black, new RectangleF(bounds.Left, barTop + barH + gap, w, codeH), center);
+        }
     }
 
     /// <summary>
@@ -212,7 +217,65 @@ public static class BarcodeLabelRenderer
         }, cancellationToken);
 
     /// <summary>
-    /// Prints multiple products across paginated A4 sticker sheets (e.g. 3x8 = 24 or 4x10 = 40 labels per page).
+    /// Prints a queue of barcode stickers onto a thermal roll printer (supports 1-up, 2-up, 3-up, 4-up rows + X/Y offsets).
+    /// </summary>
+    public static Task PrintThermalRollBatchAsync(
+        string printerName,
+        IReadOnlyList<BatchLabelEntry> entries,
+        BarcodeLabelSettings settings,
+        string? storeName = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() =>
+        {
+            var queue = new List<BatchLabelEntry>();
+            foreach (var item in entries)
+                for (var c = 0; c < Math.Clamp(item.Copies, 0, 999); c++)
+                    queue.Add(item);
+            if (queue.Count == 0) return;
+
+            using var doc = new PrintDocument();
+            if (!string.IsNullOrWhiteSpace(printerName))
+                doc.PrinterSettings.PrinterName = printerName;
+            if (!doc.PrinterSettings.IsValid)
+                throw new InvalidOperationException($"Windows printer '{printerName}' is not available or invalid.");
+
+            var cols = Math.Clamp(settings.LabelsPerRow, 1, 4);
+            var cellW = settings.GetWidthHundredthsInch();
+            var colGap = PrinterPrintSettings.MmToHundredthsInch(Math.Clamp(settings.ColumnGapMm, 0m, 20m));
+            var totalW = cols * cellW + (cols - 1) * colGap;
+            var totalH = settings.GetHeightHundredthsInch();
+            var offX = PrinterPrintSettings.MmToHundredthsInch(settings.OffsetXMm);
+            var offY = PrinterPrintSettings.MmToHundredthsInch(settings.OffsetYMm);
+
+            doc.DefaultPageSettings.PaperSize = new PaperSize($"Roll_{cols}x{settings.WidthMm:0}x{settings.HeightMm:0}", totalW, totalH);
+            doc.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
+
+            var index = 0;
+            doc.PrintPage += (_, e) =>
+            {
+                var g = e.Graphics!;
+                g.SmoothingMode = SmoothingMode.None;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                for (var c = 0; c < cols && index < queue.Count; c++)
+                {
+                    var item = queue[index++];
+                    var x = c * (cellW + colGap) + offX + 4;
+                    var y = offY + 3;
+                    DrawLabel(g, item.ProductName, item.Barcode, item.PriceMinor,
+                        new RectangleF(x, y, Math.Max(40, cellW - 8), Math.Max(30, totalH - 6)),
+                        sku: item.Sku,
+                        storeName: settings.ShowStoreName ? storeName : null,
+                        showPrice: settings.ShowPrice,
+                        showSku: settings.ShowSku,
+                        showBarcodeText: settings.ShowBarcodeText);
+                }
+                e.HasMorePages = index < queue.Count;
+            };
+            doc.Print();
+        }, cancellationToken);
+
+    /// <summary>
+    /// Prints multiple products across paginated A4 or custom sticker sheets honoring margins, column/row gaps, and page size.
     /// </summary>
     public static Task PrintA4StickerSheetAsync(
         string printerName,
@@ -225,7 +288,7 @@ public static class BarcodeLabelRenderer
             var queue = new List<BatchLabelEntry>();
             foreach (var item in entries)
             {
-                for (var c = 0; c < Math.Clamp(item.Copies, 0, 500); c++)
+                for (var c = 0; c < Math.Clamp(item.Copies, 0, 999); c++)
                     queue.Add(item);
             }
             if (queue.Count == 0) return;
@@ -236,11 +299,22 @@ public static class BarcodeLabelRenderer
             if (!doc.PrinterSettings.IsValid)
                 throw new InvalidOperationException($"Windows printer '{printerName}' is not available or invalid.");
 
-            doc.DefaultPageSettings.PaperSize = new PaperSize("A4", 827, 1169);
-            doc.DefaultPageSettings.Margins = new Margins(28, 28, 32, 32);
+            doc.DefaultPageSettings.PaperSize = new PaperSize(
+                $"Sheet_{settings.SheetWidthMm:0}x{settings.SheetHeightMm:0}",
+                settings.GetSheetWidthHundredthsInch(),
+                settings.GetSheetHeightHundredthsInch());
+            doc.DefaultPageSettings.Margins = new Margins(
+                PrinterPrintSettings.MmToHundredthsInch(Math.Clamp(settings.MarginLeftMm, 0m, 40m)),
+                PrinterPrintSettings.MmToHundredthsInch(Math.Clamp(settings.MarginRightMm, 0m, 40m)),
+                PrinterPrintSettings.MmToHundredthsInch(Math.Clamp(settings.MarginTopMm, 0m, 40m)),
+                PrinterPrintSettings.MmToHundredthsInch(Math.Clamp(settings.MarginBottomMm, 0m, 40m)));
 
-            var cols = Math.Clamp(settings.SheetColumns, 1, 6);
-            var rows = Math.Clamp(settings.SheetRows, 1, 16);
+            var cols = Math.Clamp(settings.SheetColumns, 1, 8);
+            var rows = Math.Clamp(settings.SheetRows, 1, 20);
+            var colGap = (float)PrinterPrintSettings.MmToHundredthsInch(Math.Clamp(settings.ColumnGapMm, 0m, 20m));
+            var rowGap = (float)PrinterPrintSettings.MmToHundredthsInch(Math.Clamp(settings.RowGapMm, 0m, 20m));
+            var offX = (float)PrinterPrintSettings.MmToHundredthsInch(settings.OffsetXMm);
+            var offY = (float)PrinterPrintSettings.MmToHundredthsInch(settings.OffsetYMm);
             var index = 0;
 
             doc.PrintPage += (_, e) =>
@@ -248,26 +322,26 @@ public static class BarcodeLabelRenderer
                 var g = e.Graphics!;
                 g.SmoothingMode = SmoothingMode.None;
                 var m = e.MarginBounds;
-                const float cellGap = 10f;
-                var cellW = (m.Width - cellGap * (cols - 1)) / cols;
-                var cellH = (m.Height - cellGap * (rows - 1)) / rows;
-                using var cutPen = new Pen(Color.FromArgb(225, 225, 230), 0.7f) { DashStyle = DashStyle.Dot };
+                var cellW = (m.Width - colGap * (cols - 1)) / cols;
+                var cellH = (m.Height - rowGap * (rows - 1)) / rows;
+                using var cutPen = new Pen(Color.FromArgb(220, 220, 226), 0.7f) { DashStyle = DashStyle.Dot };
 
                 for (var r = 0; r < rows && index < queue.Count; r++)
                 {
                     for (var c = 0; c < cols && index < queue.Count; c++)
                     {
                         var item = queue[index++];
-                        var x = m.Left + c * (cellW + cellGap);
-                        var y = m.Top + r * (cellH + cellGap);
+                        var x = m.Left + offX + c * (cellW + colGap);
+                        var y = m.Top + offY + r * (cellH + rowGap);
                         var cellRect = new RectangleF(x, y, cellW, cellH);
                         g.DrawRectangle(cutPen, x, y, cellW, cellH);
                         DrawLabel(g, item.ProductName, item.Barcode, item.PriceMinor,
-                            RectangleF.Inflate(cellRect, -6f, -4f),
+                            RectangleF.Inflate(cellRect, -5f, -3f),
                             sku: item.Sku,
                             storeName: settings.ShowStoreName ? storeName : null,
                             showPrice: settings.ShowPrice,
-                            showSku: settings.ShowSku);
+                            showSku: settings.ShowSku,
+                            showBarcodeText: settings.ShowBarcodeText);
                     }
                 }
                 e.HasMorePages = index < queue.Count;

@@ -58,6 +58,7 @@ public sealed class CheckoutService
         DateTime? localNow = null,
         long? customerId = null,
         long? cashSessionId = null,
+        bool printReceipt = true,
         CancellationToken ct = default)
     {
         if (cart.Lines.Count == 0)
@@ -133,7 +134,7 @@ public sealed class CheckoutService
         string? printError = null;
 
         // Rule: Printing failure MUST NEVER reverse a completed sale!
-        if (_printer is not null)
+        if (printReceipt && _printer is not null)
         {
             try
             {

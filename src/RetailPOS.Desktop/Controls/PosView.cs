@@ -1464,7 +1464,8 @@ public sealed class PosView : UserControl
             {
                 result = await _services.CheckoutService.CompleteCheckoutAsync(
                     _cart, payDlg.Payments, _cashier.UserId, _cashier.DisplayName,
-                    customerId: _selectedCustomer?.CustomerId, cashSessionId: _openSession?.CashSessionId);
+                    customerId: _selectedCustomer?.CustomerId, cashSessionId: _openSession?.CashSessionId,
+                    printReceipt: payDlg.PrintReceipt);
             }
             catch
             {

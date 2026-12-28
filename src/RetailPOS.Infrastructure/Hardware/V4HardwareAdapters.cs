@@ -1,4 +1,5 @@
 using System.Text;
+using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Interfaces;
 using RetailPOS.Core.ValueObjects;
 
@@ -92,6 +93,74 @@ public static class BarcodeLabelFormatter
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Full calibrated TSPL generator honoring DPI (203/300), density, speed, X/Y offsets, and multi-up thermal rolls.
+    /// </summary>
+    public static string BuildCalibratedTsplCommand(
+        BarcodeLabelRequest request,
+        int copies,
+        BarcodeLabelSettings settings,
+        string? storeName = null)
+    {
+        var safeCopies = Math.Clamp(copies, 1, 999);
+        var cleanName = SanitizeTspl(request.ProductName);
+        var cleanSku = SanitizeTspl(request.Sku);
+        var cleanBarcode = SanitizeTspl(request.Barcode);
+        var priceText = SanitizeTspl(Money.Format(request.UnitPriceMinor, request.CurrencySymbol));
+        var dotsPerMm = settings.Dpi >= 280 ? 12m : 8m;
+        var cols = Math.Clamp(settings.LabelsPerRow, 1, 4);
+        var singleW = Math.Clamp(settings.WidthMm, 15m, 210m);
+        var totalW = cols == 1 ? singleW : (singleW * cols + Math.Clamp(settings.ColumnGapMm, 0m, 20m) * (cols - 1));
+        var h = Math.Clamp(settings.HeightMm, 10m, 297m);
+        var gap = Math.Clamp(settings.GapMm, 0m, 20m);
+        var colGapDots = (int)Math.Round(Math.Clamp(settings.ColumnGapMm, 0m, 20m) * dotsPerMm);
+        var cellDotsW = (int)Math.Round(singleW * dotsPerMm);
+        var dotsH = (int)Math.Round(h * dotsPerMm);
+        var offX = (int)Math.Round(settings.OffsetXMm * dotsPerMm);
+        var offY = (int)Math.Round(settings.OffsetYMm * dotsPerMm);
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"SIZE {totalW:0.#} mm, {h:0.#} mm");
+        sb.AppendLine($"GAP {gap:0.#} mm, 0 mm");
+        sb.AppendLine($"SPEED {Math.Clamp(settings.PrintSpeed, 1, 6)}");
+        sb.AppendLine($"DENSITY {Math.Clamp(settings.Darkness, 1, 15)}");
+        sb.AppendLine("DIRECTION 1");
+
+        var remaining = safeCopies;
+        while (remaining > 0)
+        {
+            var batch = Math.Min(cols, remaining);
+            sb.AppendLine("CLS");
+            for (var c = 0; c < batch; c++)
+            {
+                var x = c * (cellDotsW + colGapDots) + Math.Max(0, 12 + offX);
+                var y = Math.Max(0, 12 + offY);
+                if (settings.ShowStoreName && !string.IsNullOrWhiteSpace(storeName))
+                {
+                    sb.AppendLine($"TEXT {x},{y},\"1\",0,1,1,\"{Truncate(SanitizeTspl(storeName), 28)}\"");
+                    y += (int)Math.Round(2.5m * dotsPerMm);
+                }
+                sb.AppendLine($"TEXT {x},{y},\"2\",0,1,1,\"{Truncate(cleanName, 24)}\"");
+                y += (int)Math.Round(3.5m * dotsPerMm);
+                if (settings.ShowSku && !string.IsNullOrWhiteSpace(cleanSku))
+                {
+                    sb.AppendLine($"TEXT {x},{y},\"1\",0,1,1,\"SKU: {Truncate(cleanSku, 20)}\"");
+                    y += (int)Math.Round(2.8m * dotsPerMm);
+                }
+                var priceReserve = settings.ShowPrice ? (int)Math.Round(5.5m * dotsPerMm) : (int)Math.Round(3m * dotsPerMm);
+                var barH = Math.Clamp(dotsH - y - priceReserve, 32, 120);
+                var humanFlag = settings.ShowBarcodeText ? 1 : 0;
+                sb.AppendLine($"BARCODE {x},{y},\"128\",{barH},{humanFlag},0,2,2,\"{cleanBarcode}\"");
+                y += barH + (settings.ShowBarcodeText ? (int)Math.Round(3.2m * dotsPerMm) : (int)Math.Round(1.2m * dotsPerMm));
+                if (settings.ShowPrice)
+                    sb.AppendLine($"TEXT {x},{y},\"3\",0,1,1,\"{priceText}\"");
+            }
+            sb.AppendLine("PRINT 1,1");
+            remaining -= batch;
+        }
+        return sb.ToString();
+    }
+
     private static string SanitizeTspl(string s) =>
         (s ?? string.Empty)
             .Replace("\r", " ", StringComparison.Ordinal)
@@ -126,6 +195,25 @@ public sealed class TsplLabelPrinter : ILabelPrinter
             throw new InvalidOperationException("Label printer target is not configured.");
 
         var cmd = BarcodeLabelFormatter.BuildTsplCommand(label, copies, widthMm, heightMm, gapMm, showPrice, showSku, storeName);
+        await SendRawTsplAsync(cmd, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task PrintCalibratedLabelAsync(
+        BarcodeLabelRequest label,
+        int copies,
+        BarcodeLabelSettings settings,
+        string? storeName = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_outputTarget))
+            throw new InvalidOperationException("Label printer target is not configured.");
+
+        var cmd = BarcodeLabelFormatter.BuildCalibratedTsplCommand(label, copies, settings, storeName);
+        await SendRawTsplAsync(cmd, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SendRawTsplAsync(string cmd, CancellationToken cancellationToken)
+    {
         var bytes = Encoding.ASCII.GetBytes(cmd);
         var trimmed = _outputTarget.Trim();
 
