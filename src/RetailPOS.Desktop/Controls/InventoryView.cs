@@ -21,6 +21,7 @@ public sealed class InventoryView : UserControl
     private readonly User _user;
     private readonly DataGridView _grid;
     private readonly ComboBox _expiryFilterCombo;
+    private readonly TextBox _scanSearchBox;
     private readonly Label _expiredValueLabel;
     private readonly Label _alertCountLabel;
     private IReadOnlyList<StockBatch> _batches = Array.Empty<StockBatch>();
@@ -100,7 +101,33 @@ public sealed class InventoryView : UserControl
         _expiryFilterCombo.SelectedIndex = initialMode == InventoryInitialMode.ExpiryAlerts ? 1 : 0;
         _expiryFilterCombo.SelectedIndexChanged += async (_, _) => await LoadExpiryAlertsAsync();
 
-        toolbar.Controls.AddRange(new Control[] { refreshBtn, receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, transferBtn, countBtn, _expiryFilterCombo });
+        _scanSearchBox = new TextBox
+        {
+            Location = new Point(10, 52),
+            Width = 340,
+            PlaceholderText = "Scan barcode or search batch / product name..."
+        };
+        _scanSearchBox.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await LoadExpiryAlertsAsync();
+                _scanSearchBox.SelectAll();
+            }
+        };
+        var scanSearchBtn = XonitTheme.CreatePrimaryButton("Search", 30);
+        scanSearchBtn.Location = new Point(358, 49);
+        scanSearchBtn.Width = 86;
+        scanSearchBtn.Click += async (_, _) => { await LoadExpiryAlertsAsync(); _scanSearchBox.SelectAll(); };
+
+        var scanClearBtn = XonitTheme.CreateSecondaryButton("Clear", 30);
+        scanClearBtn.Location = new Point(450, 49);
+        scanClearBtn.Width = 72;
+        scanClearBtn.Click += async (_, _) => { _scanSearchBox.Clear(); await LoadExpiryAlertsAsync(); };
+
+        toolbar.Height = 90;
+        toolbar.Controls.AddRange(new Control[] { refreshBtn, receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, transferBtn, countBtn, _expiryFilterCombo, _scanSearchBox, scanSearchBtn, scanClearBtn });
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
         gridCard.Dock = DockStyle.Fill;
@@ -148,6 +175,22 @@ public sealed class InventoryView : UserControl
         _batches = await _services.InventoryService.SearchBatchesAsync(
             new BatchFilterQuery { ExpiryFilter = filterOption, IncludeDepleted = false },
             DateTime.Today);
+
+        var rawSearch = _scanSearchBox?.Text.Trim() ?? string.Empty;
+        if (!string.IsNullOrEmpty(rawSearch))
+        {
+            var effective = rawSearch;
+            var analysis = RetailPOS.Application.Services.BarcodeIntelligenceEngine.Analyze(rawSearch);
+            if (!string.IsNullOrEmpty(analysis.LookupBarcode) && analysis.Format is Core.Enums.BarcodeFormat.Gs1128 or Core.Enums.BarcodeFormat.Gtin14)
+                effective = analysis.LookupBarcode;
+
+            var matchedProduct = await _services.Products.GetByBarcodeAsync(effective);
+            _batches = matchedProduct is not null
+                ? _batches.Where(b => b.ProductId == matchedProduct.ProductId).ToList()
+                : _batches.Where(b =>
+                    (b.ProductName?.Contains(effective, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (b.BatchNumber?.Contains(effective, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+        }
 
         _grid.SuspendLayout();
         _grid.Rows.Clear();

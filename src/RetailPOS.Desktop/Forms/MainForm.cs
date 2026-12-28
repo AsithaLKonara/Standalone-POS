@@ -27,6 +27,7 @@ public sealed class MainForm : Form, IMessageFilter
     private readonly System.Windows.Forms.Timer _dailyBackupTimer;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private PosView? _activePosView;
+    private ProductsView? _activeProductsView;
     private string _activeKey = "dashboard";
     private string _activeTitle = "Dashboard";
     private bool _isFullscreen;
@@ -239,8 +240,8 @@ public sealed class MainForm : Form, IMessageFilter
         if (m.Msg is WM_KEYDOWN or WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MOUSEMOVE)
             _lastActivityUtc = DateTime.UtcNow;
 
-        // Always-ready barcode scanner forwarding when POS screen is active (never interferes with modal dialogs or text inputs)
-        if (m.Msg == WM_CHAR && _activePosView is not null && ActiveForm == this && (ModifierKeys & (Keys.Control | Keys.Alt)) == 0)
+        // Always-ready barcode scanner forwarding on POS and Products screens (never interferes with modal dialogs or text inputs)
+        if (m.Msg == WM_CHAR && (_activePosView is not null || _activeProductsView is not null) && ActiveForm == this && (ModifierKeys & (Keys.Control | Keys.Alt)) == 0)
         {
             var ch = (char)m.WParam.ToInt32();
             if (ch >= 33 && ch <= 126) // Printable non-space ASCII (leaves Space for buttons)
@@ -248,7 +249,10 @@ public sealed class MainForm : Form, IMessageFilter
                 var target = Control.FromHandle(m.HWnd);
                 if (target is not TextBoxBase and not ComboBox and not UpDownBase and not DataGridViewTextBoxEditingControl)
                 {
-                    _activePosView.ForwardScanChar(ch);
+                    if (_activePosView is not null)
+                        _activePosView.ForwardScanChar(ch);
+                    else
+                        _activeProductsView?.ForwardScanChar(ch);
                     return true;
                 }
             }
@@ -349,12 +353,13 @@ public sealed class MainForm : Form, IMessageFilter
         _contentPanel.SuspendLayout();
         _contentPanel.Controls.Clear();
         _activePosView = null;
+        _activeProductsView = null;
 
         Control view = key switch
         {
             "dashboard" => new DashboardView(_services, OpenInventoryWithMode),
             "pos" => _activePosView = new PosView(_services, _currentUser),
-            "products" => new ProductsView(_services, currentUserId: _currentUser.UserId),
+            "products" => _activeProductsView = new ProductsView(_services, currentUserId: _currentUser.UserId),
             "inventory" => new InventoryView(_services, _currentUser),
             "purchasing" => new RestockingView(_services, _currentUser),
             "suppliers" => new RestockingView(_services, _currentUser),

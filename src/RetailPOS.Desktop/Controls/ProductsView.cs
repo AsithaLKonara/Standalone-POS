@@ -101,6 +101,7 @@ public sealed class ProductsView : UserControl
                 e.SuppressKeyPress = true;
                 _currentPage = 1;
                 await LoadProductsAsync();
+                _searchBox.SelectAll();
             }
         };
 
@@ -353,6 +354,16 @@ public sealed class ProductsView : UserControl
         if (_grid.SelectedRows.Count == 0) return null;
         var idx = _grid.SelectedRows[0].Index;
         return idx >= 0 && idx < _items.Count ? _items[idx] : null;
+    }
+
+    /// <summary>
+    /// Allows USB barcode scanners to scan directly into the Products search box even if focus is elsewhere.
+    /// </summary>
+    public void ForwardScanChar(char ch)
+    {
+        _searchBox.Focus();
+        _searchBox.AppendText(ch.ToString());
+        _searchBox.SelectionStart = _searchBox.TextLength;
     }
 
     private async Task LoadProductsAsync()

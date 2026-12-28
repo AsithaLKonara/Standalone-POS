@@ -517,7 +517,11 @@ public sealed class ProductPickerDialog : Form
         };
         _searchBox.InnerBox.KeyDown += async (_, e) =>
         {
-            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await LoadAsync(); }
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await LoadAsync(autoSelectSingleBarcode: true);
+            }
         };
 
         var searchBtn = TouchButton.Primary("Search", TouchMetrics.InputHeight);
@@ -550,9 +554,10 @@ public sealed class ProductPickerDialog : Form
         Controls.AddRange(new Control[] { _searchBox, searchBtn, gridCard, selectBtn, cancelBtn });
         CancelButton = cancelBtn;
         Load += async (_, _) => await LoadAsync();
+        Shown += (_, _) => _searchBox.InnerBox.Focus();
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool autoSelectSingleBarcode = false)
     {
         var raw = _searchBox.Text.Trim();
         var effective = raw;
@@ -572,6 +577,16 @@ public sealed class ProductPickerDialog : Form
         _grid.ResumeLayout();
         if (_results.Count > 0)
             _grid.Rows[0].Selected = true;
+
+        if (autoSelectSingleBarcode && !string.IsNullOrEmpty(raw))
+        {
+            if (_results.Count == 1)
+            {
+                ConfirmSelection();
+                return;
+            }
+            _searchBox.InnerBox.SelectAll();
+        }
     }
 
     private void ConfirmSelection()
