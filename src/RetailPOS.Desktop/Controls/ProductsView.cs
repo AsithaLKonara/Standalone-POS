@@ -455,7 +455,11 @@ public sealed class ProductsView : UserControl
         if (categories.Count == 0 || units.Count == 0) return;
 
         using var dlg = XonitTheme.CreateModalDialog(existing is null ? "New Product — Rapid Scan & Auto-Fill" : $"Edit Product — {existing.Sku}", 568, 586);
-        var barcodeBox = new TextBox { Location = new Point(155, 22), Width = 230, Text = existing?.PrimaryBarcode ?? "", PlaceholderText = "Scan EAN-13 / UPC-A / EAN-8 + Enter" };
+        var barcodeBox = new TextBox { Location = new Point(155, 22), Width = 178, Text = existing?.PrimaryBarcode ?? "", PlaceholderText = "Scan or Generate EAN-13" };
+        var genBarcodeBtn = XonitTheme.CreateSecondaryButton("Gen", 30);
+        genBarcodeBtn.Location = new Point(338, 19);
+        genBarcodeBtn.Width = 48;
+        new ToolTip().SetToolTip(genBarcodeBtn, "Generate internal store EAN-13 barcode");
         var lookupBtn = XonitTheme.CreateSecondaryButton("Smart Lookup", 30);
         lookupBtn.Location = new Point(392, 19);
         lookupBtn.Width = 104;
@@ -964,9 +968,19 @@ public sealed class ProductsView : UserControl
         saveCloseBtn.Width = existing is null ? 144 : 381;
         saveCloseBtn.Click += async (_, _) => await SaveProductAsync(scanNext: false);
 
+        genBarcodeBtn.Click += (_, _) =>
+        {
+            var generated = existing is not null
+                ? InternalBarcodeGenerator.GenerateEan13(existing.ProductId > 0 ? existing.ProductId : DateTime.UtcNow.Ticks)
+                : InternalBarcodeGenerator.GenerateUniqueEan13();
+            barcodeBox.Text = generated;
+            lookupStatusLabel.Text = $"Generated internal EAN-13: {generated} (use Print Label to print/save sticker)";
+            lookupStatusLabel.ForeColor = XonitTheme.SuccessText;
+        };
+
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("Primary Barcode", 24, 26), barcodeBox, lookupBtn, retryBtn,
+            XonitTheme.CreateFieldLabel("Primary Barcode", 24, 26), barcodeBox, genBarcodeBtn, lookupBtn, retryBtn,
             lookupStatusLabel,
             XonitTheme.CreateFieldLabel("Product Name", 24, 86), nameBox,
             XonitTheme.CreateFieldLabel("SKU", 24, 122), skuBox,
@@ -990,10 +1004,13 @@ public sealed class ProductsView : UserControl
     {
         using var dlg = XonitTheme.CreateModalDialog($"Barcodes — {product.ProductName}", 420, 320);
         var list = new ListBox { Location = new Point(20, 20), Size = new Size(376, 170), Font = XonitTheme.MonoFont };
-        var newBox = new TextBox { Location = new Point(20, 206), Width = 260, PlaceholderText = "Scan or enter barcode..." };
+        var newBox = new TextBox { Location = new Point(20, 206), Width = 200, PlaceholderText = "Scan or enter barcode..." };
+        var genBtn = XonitTheme.CreateSecondaryButton("Generate", 30);
+        genBtn.Location = new Point(226, 202);
+        genBtn.Width = 82;
         var addBtn = XonitTheme.CreatePrimaryButton("Add", 30);
-        addBtn.Location = new Point(288, 202);
-        addBtn.Width = 108;
+        addBtn.Location = new Point(314, 202);
+        addBtn.Width = 82;
         var delBtn = XonitTheme.CreateDangerButton("Remove Selected", 34);
         delBtn.Location = new Point(20, 250);
         delBtn.Width = 160;
@@ -1028,7 +1045,20 @@ public sealed class ProductsView : UserControl
             await RefreshList();
         };
 
-        dlg.Controls.AddRange(new Control[] { list, newBox, addBtn, delBtn, closeBtn });
+        genBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                var generated = InternalBarcodeGenerator.GenerateUniqueEan13();
+                await _services.ProductService.AddBarcodeAsync(product.ProductId, generated, isPrimary: barcodes.Count == 0);
+                newBox.Text = generated;
+                await RefreshList();
+                MessageBox.Show($"Generated & saved internal EAN-13 barcode:\n{generated}", "Barcode Generated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+
+        dlg.Controls.AddRange(new Control[] { list, newBox, genBtn, addBtn, delBtn, closeBtn });
         await RefreshList();
         dlg.ShowDialog(this);
         await LoadProductsAsync();
@@ -1155,51 +1185,103 @@ public sealed class ProductsView : UserControl
 
     private void OpenPrintLabelDialog(Product product)
     {
-        var defaultBarcode = !string.IsNullOrWhiteSpace(product.PrimaryBarcode) ? product.PrimaryBarcode : product.Sku;
-        var req = new BarcodeLabelRequest(product.ProductName, product.Sku, defaultBarcode, product.SellingPriceMinor);
+        var activeBarcode = !string.IsNullOrWhiteSpace(product.PrimaryBarcode)
+            ? product.PrimaryBarcode
+            : InternalBarcodeGenerator.GenerateEan13(product.ProductId > 0 ? product.ProductId : DateTime.UtcNow.Ticks);
+        var isGenerated = string.IsNullOrWhiteSpace(product.PrimaryBarcode);
 
-        using var dlg = XonitTheme.CreateModalDialog($"Print Barcode Label — {product.Sku}", 480, 400);
-        var copiesBox = new NumericUpDown { Location = new Point(155, 22), Width = 100, Minimum = 1, Maximum = 500, Value = 1 };
-        var targetBox = new TextBox { Location = new Point(155, 62), Width = 296, PlaceholderText = @"e.g. \\.\USB001  or  COM4  (blank = save .tspl)" };
-        var previewBox = new TextBox
+        using var dlg = XonitTheme.CreateModalDialog($"Barcode Generator & Label Print — {product.Sku}", 520, 470);
+        var barcodeBox = new TextBox { Location = new Point(155, 22), Width = 212, Text = activeBarcode, Font = XonitTheme.MonoFont };
+        var genBtn = XonitTheme.CreateSecondaryButton("Generate EAN-13", 30);
+        genBtn.Location = new Point(374, 19);
+        genBtn.Width = 120;
+
+        var saveToProductBtn = XonitTheme.CreateSecondaryButton("Save to Product", 28);
+        saveToProductBtn.Location = new Point(374, 58);
+        saveToProductBtn.Width = 120;
+        saveToProductBtn.Enabled = isGenerated;
+
+        var copiesBox = new NumericUpDown { Location = new Point(155, 60), Width = 80, Minimum = 1, Maximum = 500, Value = 1 };
+        var targetBox = new TextBox { Location = new Point(155, 98), Width = 339, PlaceholderText = "win:Printer Name  or  \\\\.\\USB001  (blank = default Windows printer)" };
+
+        var previewHost = XonitTheme.CreateCard(new Padding(6));
+        previewHost.Location = new Point(24, 140);
+        previewHost.Size = new Size(470, 240);
+        var previewPic = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
+        previewHost.Controls.Add(previewPic);
+
+        void RefreshPreview()
         {
-            Location = new Point(24, 108),
-            Size = new Size(428, 180),
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Font = XonitTheme.MonoFont,
-            BackColor = XonitTheme.SurfaceMuted,
-            Text = BarcodeLabelFormatter.BuildTsplCommand(req, 1)
+            var code = barcodeBox.Text.Trim();
+            if (string.IsNullOrEmpty(code)) code = product.Sku;
+            var old = previewPic.Image;
+            previewPic.Image = RetailPOS.Desktop.Hardware.BarcodeLabelRenderer.RenderLabelBitmap(product.ProductName, code, product.SellingPriceMinor, 456, 226);
+            old?.Dispose();
+        }
+        RefreshPreview();
+
+        barcodeBox.TextChanged += (_, _) => { saveToProductBtn.Enabled = true; RefreshPreview(); };
+        genBtn.Click += (_, _) =>
+        {
+            barcodeBox.Text = InternalBarcodeGenerator.GenerateUniqueEan13();
+            saveToProductBtn.Enabled = true;
+            RefreshPreview();
         };
-        copiesBox.ValueChanged += (_, _) => previewBox.Text = BarcodeLabelFormatter.BuildTsplCommand(req, (int)copiesBox.Value);
-
-        var printBtn = XonitTheme.CreatePrimaryButton("Send to Label Printer", 42);
-        printBtn.Location = new Point(24, 306);
-        printBtn.Width = 220;
-        printBtn.Click += async (_, _) =>
+        saveToProductBtn.Click += async (_, _) =>
         {
-            var target = targetBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(target))
-            {
-                MessageBox.Show("Enter a raw TSPL printer target (e.g. \\\\.\\USB001 or COM4), or click 'Save .TSPL'.", "Printer Target Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
             try
             {
-                await new TsplLabelPrinter(target).PrintLabelAsync(req, (int)copiesBox.Value);
-                MessageBox.Show($"Sent {(int)copiesBox.Value} label(s) to '{target}'.", "Label Sent", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                dlg.DialogResult = DialogResult.OK;
-                dlg.Close();
+                var code = barcodeBox.Text.Trim();
+                await _services.ProductService.AddBarcodeAsync(product.ProductId, code, isPrimary: true);
+                saveToProductBtn.Enabled = false;
+                MessageBox.Show($"Barcode '{code}' saved as primary for '{product.ProductName}'.", "Barcode Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await LoadProductsAsync();
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Save Barcode Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
+
+        var printBtn = XonitTheme.CreatePrimaryButton("Print Label", 42);
+        printBtn.Location = new Point(24, 396);
+        printBtn.Width = 148;
+        printBtn.Click += async (_, _) =>
+        {
+            var code = barcodeBox.Text.Trim();
+            var target = targetBox.Text.Trim();
+            try
+            {
+                if (string.IsNullOrWhiteSpace(target) || target.StartsWith("win:", StringComparison.OrdinalIgnoreCase))
+                {
+                    var winPrinter = target.StartsWith("win:", StringComparison.OrdinalIgnoreCase) ? target[4..].Trim() : string.Empty;
+                    await RetailPOS.Desktop.Hardware.BarcodeLabelRenderer.PrintWindowsLabelAsync(winPrinter, product.ProductName, code, product.SellingPriceMinor, (int)copiesBox.Value);
+                }
+                else
+                {
+                    var req = new BarcodeLabelRequest(product.ProductName, product.Sku, code, product.SellingPriceMinor);
+                    await new TsplLabelPrinter(target).PrintLabelAsync(req, (int)copiesBox.Value);
+                }
+                MessageBox.Show($"Printed {(int)copiesBox.Value} barcode label(s).", "Label Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex) { MessageBox.Show($"Label print failed: {ex.Message}", "Print Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
         };
 
-        var saveBtn = XonitTheme.CreateSecondaryButton("Save .TSPL", 42);
-        saveBtn.Location = new Point(256, 306);
-        saveBtn.Width = 112;
-        saveBtn.Click += (_, _) =>
+        var savePngBtn = XonitTheme.CreateSecondaryButton("Save PNG", 42);
+        savePngBtn.Location = new Point(182, 396);
+        savePngBtn.Width = 112;
+        savePngBtn.Click += (_, _) =>
         {
+            var code = barcodeBox.Text.Trim();
+            using var sfd = new SaveFileDialog { Filter = "PNG Barcode Image (*.png)|*.png", FileName = $"Barcode_{product.Sku}.png" };
+            if (sfd.ShowDialog(dlg) != DialogResult.OK) return;
+            RetailPOS.Desktop.Hardware.BarcodeLabelRenderer.SaveLabelPng(sfd.FileName, product.ProductName, code, product.SellingPriceMinor);
+            MessageBox.Show($"Barcode image saved to:\n{sfd.FileName}", "Saved PNG", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+
+        var saveTsplBtn = XonitTheme.CreateSecondaryButton("Save .TSPL", 42);
+        saveTsplBtn.Location = new Point(304, 396);
+        saveTsplBtn.Width = 104;
+        saveTsplBtn.Click += (_, _) =>
+        {
+            var req = new BarcodeLabelRequest(product.ProductName, product.Sku, barcodeBox.Text.Trim(), product.SellingPriceMinor);
             using var sfd = new SaveFileDialog { Filter = "TSPL Label File (*.tspl)|*.tspl", FileName = $"Label_{product.Sku}.tspl" };
             if (sfd.ShowDialog(dlg) != DialogResult.OK) return;
             File.WriteAllText(sfd.FileName, BarcodeLabelFormatter.BuildTsplCommand(req, (int)copiesBox.Value));
@@ -1207,17 +1289,19 @@ public sealed class ProductsView : UserControl
         };
 
         var closeBtn = XonitTheme.CreateSecondaryButton("Close", 42);
-        closeBtn.Location = new Point(376, 306);
+        closeBtn.Location = new Point(418, 396);
         closeBtn.Width = 76;
         closeBtn.DialogResult = DialogResult.Cancel;
 
         dlg.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("COPIES", 24, 26), copiesBox,
-            XonitTheme.CreateFieldLabel("LABEL PRINTER", 24, 66), targetBox,
-            previewBox,
-            printBtn, saveBtn, closeBtn
+            XonitTheme.CreateFieldLabel("BARCODE", 24, 26), barcodeBox, genBtn,
+            XonitTheme.CreateFieldLabel("COPIES", 24, 64), copiesBox, saveToProductBtn,
+            XonitTheme.CreateFieldLabel("LABEL PRINTER", 24, 102), targetBox,
+            previewHost,
+            printBtn, savePngBtn, saveTsplBtn, closeBtn
         });
+        dlg.Disposed += (_, _) => previewPic.Image?.Dispose();
         dlg.ShowDialog(this);
     }
 
