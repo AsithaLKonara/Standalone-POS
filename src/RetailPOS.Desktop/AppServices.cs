@@ -568,6 +568,45 @@ public sealed class AppServices : IDisposable
         await Settings.SetValueAsync("payment.card_surcharge_percent", clamped.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<BarcodeLabelSettings> LoadBarcodeLabelSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        static decimal ParseDec(string? raw, decimal fallback) =>
+            decimal.TryParse(raw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+        static int ParseInt(string? raw, int fallback) =>
+            int.TryParse(raw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+        static bool ParseBool(string? raw, bool fallback) =>
+            bool.TryParse(raw, out var v) ? v : fallback;
+
+        return new BarcodeLabelSettings
+        {
+            PrinterTarget = await Settings.GetValueAsync("label.printer_target", cancellationToken).ConfigureAwait(false) ?? string.Empty,
+            SizePreset = await Settings.GetValueAsync("label.size_preset", cancellationToken).ConfigureAwait(false) ?? BarcodeLabelSettings.Preset50x25,
+            WidthMm = ParseDec(await Settings.GetValueAsync("label.width_mm", cancellationToken).ConfigureAwait(false), 50m),
+            HeightMm = ParseDec(await Settings.GetValueAsync("label.height_mm", cancellationToken).ConfigureAwait(false), 25m),
+            GapMm = ParseDec(await Settings.GetValueAsync("label.gap_mm", cancellationToken).ConfigureAwait(false), 2m),
+            ShowStoreName = ParseBool(await Settings.GetValueAsync("label.show_store_name", cancellationToken).ConfigureAwait(false), false),
+            ShowPrice = ParseBool(await Settings.GetValueAsync("label.show_price", cancellationToken).ConfigureAwait(false), true),
+            ShowSku = ParseBool(await Settings.GetValueAsync("label.show_sku", cancellationToken).ConfigureAwait(false), true),
+            SheetColumns = Math.Clamp(ParseInt(await Settings.GetValueAsync("label.sheet_columns", cancellationToken).ConfigureAwait(false), 3), 1, 6),
+            SheetRows = Math.Clamp(ParseInt(await Settings.GetValueAsync("label.sheet_rows", cancellationToken).ConfigureAwait(false), 8), 1, 16)
+        };
+    }
+
+    public async Task SaveBarcodeLabelSettingsAsync(BarcodeLabelSettings s, CancellationToken cancellationToken = default)
+    {
+        var ic = System.Globalization.CultureInfo.InvariantCulture;
+        await Settings.SetValueAsync("label.printer_target", s.PrinterTarget.Trim(), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.size_preset", s.SizePreset, cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.width_mm", s.WidthMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.height_mm", s.HeightMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.gap_mm", s.GapMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.show_store_name", s.ShowStoreName ? "true" : "false", cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.show_price", s.ShowPrice ? "true" : "false", cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.show_sku", s.ShowSku ? "true" : "false", cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.sheet_columns", s.SheetColumns.ToString(ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.sheet_rows", s.SheetRows.ToString(ic), cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<string?> GetStoreTinAsync(CancellationToken cancellationToken = default) =>
         await Settings.GetValueAsync("store.tin", cancellationToken).ConfigureAwait(false);
 

@@ -2,98 +2,275 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Printing;
+using RetailPOS.Core.DTOs;
 using RetailPOS.Core.ValueObjects;
 
 namespace RetailPOS.Desktop.Hardware;
 
+public sealed record BatchLabelEntry(
+    string ProductName,
+    string Sku,
+    string Barcode,
+    long PriceMinor,
+    int Copies);
+
 /// <summary>
-/// Renders and prints crisp graphical EAN-13 barcode labels for items without manufacturer barcodes.
+/// Renders and prints crisp, proportionally scaled EAN-13 &amp; Code 128B barcode labels.
+/// Supports configurable mm sizes (50x25, 50x30, 40x30, 38x25, Custom), 300-DPI PNG export,
+/// visibility toggles (Store Name, SKU, Price), GS1 EAN-13 grouping, and A4 sticker sheet grids.
 /// </summary>
 public static class BarcodeLabelRenderer
 {
-    public static Bitmap RenderLabelBitmap(string productName, string barcode, long priceMinor, int widthPx = 420, int heightPx = 220)
+    public static Bitmap RenderLabelBitmap(
+        string productName,
+        string barcode,
+        long priceMinor,
+        int widthPx = 420,
+        int heightPx = 220,
+        string? sku = null,
+        string? storeName = null,
+        bool showPrice = true,
+        bool showSku = false)
     {
-        var bmp = new Bitmap(widthPx, heightPx);
+        var bmp = new Bitmap(Math.Max(120, widthPx), Math.Max(70, heightPx));
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.None;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         g.Clear(Color.White);
 
-        DrawLabel(g, productName, barcode, priceMinor, new RectangleF(10, 8, widthPx - 20, heightPx - 16));
+        var padX = Math.Max(4f, widthPx * 0.03f);
+        var padY = Math.Max(3f, heightPx * 0.04f);
+        DrawLabel(g, productName, barcode, priceMinor,
+            new RectangleF(padX, padY, widthPx - padX * 2f, heightPx - padY * 2f),
+            sku, storeName, showPrice, showSku);
         return bmp;
     }
 
-    public static void DrawLabel(Graphics g, string productName, string barcode, long priceMinor, RectangleF bounds)
+    public static void DrawLabel(
+        Graphics g,
+        string productName,
+        string barcode,
+        long priceMinor,
+        RectangleF bounds,
+        string? sku = null,
+        string? storeName = null,
+        bool showPrice = true,
+        bool showSku = false)
     {
+        var h = Math.Max(40f, bounds.Height);
+        var w = Math.Max(60f, bounds.Width);
         using var black = new SolidBrush(Color.Black);
-        using var borderPen = new Pen(Color.FromArgb(220, 220, 225), 1f);
-        using var nameFont = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-        using var priceFont = new Font("Segoe UI", 12f, FontStyle.Bold);
-        using var codeFont = new Font("Consolas", 10f, FontStyle.Bold);
-        using var center = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+        using var muted = new SolidBrush(Color.FromArgb(60, 60, 66));
+        using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+
+        // Proportional heights guarantee ZERO clipping at 50x25mm, 38x25mm, or 300 DPI PNG!
+        var showStoreLine = !string.IsNullOrWhiteSpace(storeName);
+        var showSkuLine = showSku && !string.IsNullOrWhiteSpace(sku);
+
+        var storeH = showStoreLine ? h * 0.11f : 0f;
+        var nameH = h * (showPrice ? 0.17f : 0.21f);
+        var skuH = showSkuLine ? h * 0.10f : 0f;
+        var priceH = showPrice ? h * 0.15f : 0f;
+        var codeH = h * 0.13f;
+        var gap = Math.Max(1f, h * 0.015f);
+        var usedH = storeH + nameH + skuH + priceH + codeH + gap * 4f;
+        var barH = Math.Max(h * 0.26f, h - usedH);
+
+        // Compute readable font sizes scaled strictly to line slot heights (GraphicsUnit.Pixel works identically on screen & 300 DPI!)
+        using var storeFont = new Font("Segoe UI", Math.Max(5f, storeH * 0.72f), FontStyle.Bold, GraphicsUnit.Pixel);
+        using var nameFont = new Font("Segoe UI", Math.Max(6f, nameH * 0.68f), FontStyle.Bold, GraphicsUnit.Pixel);
+        using var skuFont = new Font("Segoe UI", Math.Max(5f, skuH * 0.72f), FontStyle.Regular, GraphicsUnit.Pixel);
+        using var priceFont = new Font("Segoe UI", Math.Max(6f, priceH * 0.72f), FontStyle.Bold, GraphicsUnit.Pixel);
+        using var codeFont = new Font("Consolas", Math.Max(5.5f, codeH * 0.74f), FontStyle.Bold, GraphicsUnit.Pixel);
 
         var y = bounds.Top;
-        var nameRect = new RectangleF(bounds.Left, y, bounds.Width, 28f);
-        g.DrawString(productName, nameFont, black, nameRect, center);
-        y += 28f;
+        if (showStoreLine)
+        {
+            g.DrawString(storeName!, storeFont, muted, new RectangleF(bounds.Left, y, w, storeH), center);
+            y += storeH;
+        }
 
-        var priceRect = new RectangleF(bounds.Left, y, bounds.Width, 24f);
-        g.DrawString(Money.Format(priceMinor), priceFont, black, priceRect, center);
-        y += 28f;
+        g.DrawString(productName, nameFont, black, new RectangleF(bounds.Left, y, w, nameH), center);
+        y += nameH;
+
+        if (showSkuLine)
+        {
+            g.DrawString($"SKU: {sku}", skuFont, muted, new RectangleF(bounds.Left, y, w, skuH), center);
+            y += skuH;
+        }
+
+        if (showPrice)
+        {
+            g.DrawString(Money.Format(priceMinor), priceFont, black, new RectangleF(bounds.Left, y, w, priceH), center);
+            y += priceH;
+        }
+        y += gap;
 
         var barTop = y;
-        var barHeight = Math.Max(48f, bounds.Bottom - y - 24f);
-
-        if (InternalBarcodeGenerator.IsValidEan13(barcode))
+        var cleanCode = (barcode ?? string.Empty).Trim();
+        var isEan13 = InternalBarcodeGenerator.IsValidEan13(cleanCode);
+        bool[]? modules = null;
+        if (isEan13)
         {
-            var modules = InternalBarcodeGenerator.EncodeEan13Modules(barcode);
-            var quietModules = 18; // left + right quiet zone
+            modules = InternalBarcodeGenerator.EncodeEan13Modules(cleanCode);
+        }
+        else if (!string.IsNullOrWhiteSpace(cleanCode))
+        {
+            try { modules = InternalBarcodeGenerator.EncodeCode128BModules(cleanCode); }
+            catch { modules = null; }
+        }
+
+        if (modules is not null && modules.Length > 0)
+        {
+            var quietModules = isEan13 ? 18 : 20;
             var totalModules = modules.Length + quietModules;
-            var modW = bounds.Width / totalModules;
+            var modW = w / totalModules;
             var startX = bounds.Left + (quietModules / 2f) * modW;
 
             for (var i = 0; i < modules.Length; i++)
             {
                 if (!modules[i]) continue;
-                var isGuard = i < 3 || (i >= 45 && i < 50) || i >= 92;
-                var h = isGuard ? barHeight + 6f : barHeight;
-                g.FillRectangle(black, startX + i * modW, barTop, Math.Max(1f, modW + 0.05f), h);
+                var isGuard = isEan13 && (i < 3 || (i >= 45 && i < 50) || i >= 92);
+                var rectH = isGuard ? barH + gap * 1.6f : barH;
+                g.FillRectangle(black, startX + i * modW, barTop, Math.Max(0.8f, modW + 0.04f), rectH);
             }
         }
         else
         {
-            // Fallback clean human-readable box for non-EAN13 codes (SKU / custom)
-            var boxRect = new RectangleF(bounds.Left + 24f, barTop + 8f, bounds.Width - 48f, barHeight - 16f);
-            g.DrawRectangle(borderPen, boxRect.X, boxRect.Y, boxRect.Width, boxRect.Height);
-            g.DrawString(barcode, priceFont, black, boxRect, new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
+            using var borderPen = new Pen(Color.FromArgb(200, 200, 208), 1f);
+            g.DrawRectangle(borderPen, bounds.Left + w * 0.1f, barTop, w * 0.8f, barH);
+            g.DrawString(cleanCode, nameFont, black, new RectangleF(bounds.Left, barTop, w, barH), center);
         }
 
-        var codeRect = new RectangleF(bounds.Left, barTop + barHeight + 4f, bounds.Width, 20f);
-        g.DrawString(barcode, codeFont, black, codeRect, center);
+        var humanText = isEan13 ? InternalBarcodeGenerator.FormatEan13HumanReadable(cleanCode) : cleanCode;
+        g.DrawString(humanText, codeFont, black, new RectangleF(bounds.Left, barTop + barH + gap, w, codeH), center);
     }
 
-    public static void SaveLabelPng(string filePath, string productName, string barcode, long priceMinor)
+    /// <summary>
+    /// Saves a crisp print-ready 300-DPI PNG barcode label scaled to the exact physical mm size.
+    /// </summary>
+    public static void SaveLabelPng(
+        string filePath,
+        string productName,
+        string barcode,
+        long priceMinor,
+        BarcodeLabelSettings? settings = null,
+        string? sku = null,
+        string? storeName = null,
+        int dpi = 300)
     {
-        using var bmp = RenderLabelBitmap(productName, barcode, priceMinor, 560, 290);
+        var cfg = settings ?? new BarcodeLabelSettings();
+        var pxW = cfg.GetWidthPixelsAtDpi(dpi);
+        var pxH = cfg.GetHeightPixelsAtDpi(dpi);
+        using var bmp = RenderLabelBitmap(productName, barcode, priceMinor, pxW, pxH,
+            sku: sku,
+            storeName: cfg.ShowStoreName ? storeName : null,
+            showPrice: cfg.ShowPrice,
+            showSku: cfg.ShowSku);
+        bmp.SetResolution(dpi, dpi);
         bmp.Save(filePath, ImageFormat.Png);
     }
 
-    public static Task PrintWindowsLabelAsync(string printerName, string productName, string barcode, long priceMinor, int copies = 1, CancellationToken cancellationToken = default) =>
+    public static Task PrintWindowsLabelAsync(
+        string printerName,
+        string productName,
+        string barcode,
+        long priceMinor,
+        int copies = 1,
+        BarcodeLabelSettings? settings = null,
+        string? sku = null,
+        string? storeName = null,
+        CancellationToken cancellationToken = default) =>
         Task.Run(() =>
         {
+            var cfg = settings ?? new BarcodeLabelSettings();
             using var doc = new PrintDocument();
             if (!string.IsNullOrWhiteSpace(printerName))
                 doc.PrinterSettings.PrinterName = printerName;
             if (!doc.PrinterSettings.IsValid)
                 throw new InvalidOperationException($"Windows printer '{printerName}' is not available or invalid.");
 
-            doc.PrinterSettings.Copies = (short)Math.Clamp(copies, 1, 100);
-            doc.DefaultPageSettings.PaperSize = new PaperSize("Label50x25", 197, 98); // ~50mm x 25mm
-            doc.DefaultPageSettings.Margins = new Margins(4, 4, 4, 4);
+            var wH = cfg.GetWidthHundredthsInch();
+            var hH = cfg.GetHeightHundredthsInch();
+            doc.PrinterSettings.Copies = (short)Math.Clamp(copies, 1, 200);
+            doc.DefaultPageSettings.PaperSize = new PaperSize($"Label_{cfg.WidthMm:0}x{cfg.HeightMm:0}", wH, hH);
+            doc.DefaultPageSettings.Margins = new Margins(6, 6, 4, 4);
             doc.PrintPage += (_, e) =>
             {
-                DrawLabel(e.Graphics!, productName, barcode, priceMinor, new RectangleF(0, 0, e.MarginBounds.Width, e.MarginBounds.Height));
+                var g = e.Graphics!;
+                g.SmoothingMode = SmoothingMode.None;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                DrawLabel(g, productName, barcode, priceMinor,
+                    new RectangleF(0, 0, Math.Max(40, e.MarginBounds.Width), Math.Max(30, e.MarginBounds.Height)),
+                    sku: sku,
+                    storeName: cfg.ShowStoreName ? storeName : null,
+                    showPrice: cfg.ShowPrice,
+                    showSku: cfg.ShowSku);
                 e.HasMorePages = false;
+            };
+            doc.Print();
+        }, cancellationToken);
+
+    /// <summary>
+    /// Prints multiple products across paginated A4 sticker sheets (e.g. 3x8 = 24 or 4x10 = 40 labels per page).
+    /// </summary>
+    public static Task PrintA4StickerSheetAsync(
+        string printerName,
+        IReadOnlyList<BatchLabelEntry> entries,
+        BarcodeLabelSettings settings,
+        string? storeName = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() =>
+        {
+            var queue = new List<BatchLabelEntry>();
+            foreach (var item in entries)
+            {
+                for (var c = 0; c < Math.Clamp(item.Copies, 0, 500); c++)
+                    queue.Add(item);
+            }
+            if (queue.Count == 0) return;
+
+            using var doc = new PrintDocument();
+            if (!string.IsNullOrWhiteSpace(printerName))
+                doc.PrinterSettings.PrinterName = printerName;
+            if (!doc.PrinterSettings.IsValid)
+                throw new InvalidOperationException($"Windows printer '{printerName}' is not available or invalid.");
+
+            doc.DefaultPageSettings.PaperSize = new PaperSize("A4", 827, 1169);
+            doc.DefaultPageSettings.Margins = new Margins(28, 28, 32, 32);
+
+            var cols = Math.Clamp(settings.SheetColumns, 1, 6);
+            var rows = Math.Clamp(settings.SheetRows, 1, 16);
+            var index = 0;
+
+            doc.PrintPage += (_, e) =>
+            {
+                var g = e.Graphics!;
+                g.SmoothingMode = SmoothingMode.None;
+                var m = e.MarginBounds;
+                const float cellGap = 10f;
+                var cellW = (m.Width - cellGap * (cols - 1)) / cols;
+                var cellH = (m.Height - cellGap * (rows - 1)) / rows;
+                using var cutPen = new Pen(Color.FromArgb(225, 225, 230), 0.7f) { DashStyle = DashStyle.Dot };
+
+                for (var r = 0; r < rows && index < queue.Count; r++)
+                {
+                    for (var c = 0; c < cols && index < queue.Count; c++)
+                    {
+                        var item = queue[index++];
+                        var x = m.Left + c * (cellW + cellGap);
+                        var y = m.Top + r * (cellH + cellGap);
+                        var cellRect = new RectangleF(x, y, cellW, cellH);
+                        g.DrawRectangle(cutPen, x, y, cellW, cellH);
+                        DrawLabel(g, item.ProductName, item.Barcode, item.PriceMinor,
+                            RectangleF.Inflate(cellRect, -6f, -4f),
+                            sku: item.Sku,
+                            storeName: settings.ShowStoreName ? storeName : null,
+                            showPrice: settings.ShowPrice,
+                            showSku: settings.ShowSku);
+                    }
+                }
+                e.HasMorePages = index < queue.Count;
             };
             doc.Print();
         }, cancellationToken);

@@ -103,6 +103,45 @@ public sealed class ProductService
         return _products.AddBarcodeAsync(productId, barcode.Trim(), isPrimary, ct);
     }
 
+    /// <summary>
+    /// Generates a valid GS1 in-store EAN-13 barcode guaranteed not to collide with any existing
+    /// barcode in ProductBarcodes.
+    /// </summary>
+    public async Task<string> GenerateUniqueInternalBarcodeAsync(string prefix = "200", CancellationToken ct = default)
+    {
+        for (var attempt = 0; attempt < 25; attempt++)
+        {
+            var candidate = Core.ValueObjects.InternalBarcodeGenerator.GenerateUniqueEan13(prefix);
+            if (!await _products.BarcodeExistsAsync(candidate, null, ct).ConfigureAwait(false))
+                return candidate;
+        }
+        throw new DomainException("Unable to generate a unique internal barcode after 25 attempts.");
+    }
+
+    /// <summary>
+    /// Safely attaches a barcode as primary for a product: if already owned by the same product it
+    /// promotes it to primary; if owned by another product it throws a clear DuplicateKeyException.
+    /// </summary>
+    public async Task SetPrimaryBarcodeSafeAsync(long productId, string barcode, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(barcode))
+            throw new ValidationException("Barcode cannot be empty.");
+
+        var clean = barcode.Trim();
+        if (await _products.BarcodeExistsAsync(clean, productId, ct).ConfigureAwait(false))
+            throw new DuplicateKeyException($"Barcode '{clean}' is already assigned to another product.");
+
+        var existing = await _products.GetBarcodesAsync(productId, ct).ConfigureAwait(false);
+        var match = existing.FirstOrDefault(b => string.Equals(b.Barcode, clean, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            if (match.IsPrimary) return;
+            await _products.RemoveBarcodeAsync(match.BarcodeId, ct).ConfigureAwait(false);
+        }
+
+        await _products.AddBarcodeAsync(productId, clean, isPrimary: true, ct).ConfigureAwait(false);
+    }
+
     public Task SoftDeleteAsync(long productId, CancellationToken ct = default) =>
         _products.SetActiveAsync(productId, false, ct);
 

@@ -117,4 +117,81 @@ public static class InternalBarcodeGenerator
         Append("101");
         return bits;
     }
+
+    /// <summary>
+    /// Formats a 13-digit EAN-13 barcode in standard GS1 visual grouping: "2 001234 567890".
+    /// </summary>
+    public static string FormatEan13HumanReadable(string ean13)
+    {
+        if (string.IsNullOrEmpty(ean13) || ean13.Length != 13 || !ean13.All(char.IsDigit))
+            return ean13 ?? string.Empty;
+        return $"{ean13[0]} {ean13[1..7]} {ean13[7..13]}";
+    }
+
+    public static bool HasNonAscii(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (var ch in text)
+        {
+            if (ch > 127) return true;
+        }
+        return false;
+    }
+
+    // Standard ISO/IEC 15417 Code 128 bar/space width patterns (indices 0..106)
+    private static readonly string[] Code128Patterns =
+    {
+        "212222","222122","222221","121223","121322","131222","122213","122312","132212","221213",
+        "221312","231212","112232","122132","122231","113222","123122","123221","223211","221132",
+        "221231","213212","223112","312131","311222","321122","321221","312212","322112","322211",
+        "212123","212321","232121","111323","131123","131321","112313","132113","132311","211313",
+        "231113","231311","112133","112331","132131","113123","113321","133121","313121","211331",
+        "231131","213113","213311","213131","311123","311321","331121","312113","312311","332111",
+        "314111","221411","431111","111224","111422","121124","121421","141122","141221","112214",
+        "112412","122114","122411","142112","142211","241211","221114","413111","241112","134111",
+        "111242","121142","121241","114212","124112","124211","411212","421112","421211","212141",
+        "214121","412121","111143","111341","131141","114113","114311","411113","411311","113141",
+        "114131","311141","411131","211412","211214","211232","2331112"
+    };
+
+    /// <summary>
+    /// Encodes printable ASCII text (32..126) as Code 128B module bits (true = dark bar).
+    /// Supports arbitrary SKUs, alphanumeric internal codes, UPC-A, and EAN-8 fallback rendering.
+    /// </summary>
+    public static bool[] EncodeCode128BModules(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            throw new ArgumentException("Code 128B payload cannot be empty.", nameof(text));
+
+        var values = new List<int> { 104 }; // Start Code B
+        var checksum = 104;
+        var position = 1;
+        foreach (var ch in text)
+        {
+            if (ch < 32 || ch > 126) continue;
+            var v = ch - 32;
+            values.Add(v);
+            checksum += v * position++;
+        }
+        if (values.Count == 1)
+            throw new ArgumentException("Code 128B payload contains no printable ASCII characters.", nameof(text));
+
+        values.Add(checksum % 103);
+        values.Add(106); // Stop pattern
+
+        var bits = new List<bool>();
+        foreach (var val in values)
+        {
+            var pattern = Code128Patterns[val];
+            var isBar = true;
+            foreach (var wChar in pattern)
+            {
+                var width = wChar - '0';
+                for (var i = 0; i < width; i++)
+                    bits.Add(isBar);
+                isBar = !isBar;
+            }
+        }
+        return bits.ToArray();
+    }
 }

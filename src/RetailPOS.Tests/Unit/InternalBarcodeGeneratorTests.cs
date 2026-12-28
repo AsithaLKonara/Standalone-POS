@@ -49,4 +49,53 @@ public sealed class InternalBarcodeGeneratorTests
         Assert.False(bits[93]);
         Assert.True(bits[94]);
     }
+
+    [Fact]
+    public void FormatEan13HumanReadable_UsesGs1Spacing()
+    {
+        Assert.Equal("2 001234 567890", InternalBarcodeGenerator.FormatEan13HumanReadable("2001234567890"));
+        Assert.Equal("ABC-123", InternalBarcodeGenerator.FormatEan13HumanReadable("ABC-123"));
+    }
+
+    [Fact]
+    public void EncodeCode128BModules_ProducesValidBarsWithStartAndStop()
+    {
+        var bits = InternalBarcodeGenerator.EncodeCode128BModules("SKU-1042");
+        Assert.NotEmpty(bits);
+        // Starts with bar (true) and ends with stop bar pattern (2331112 = 13 modules)
+        Assert.True(bits[0]);
+        Assert.True(bits[^1]);
+        Assert.True(bits.Length > 40);
+    }
+
+    [Fact]
+    public void HasNonAscii_DetectsUnicodeProductNames()
+    {
+        Assert.False(InternalBarcodeGenerator.HasNonAscii("Coca-Cola 500ml"));
+        Assert.True(InternalBarcodeGenerator.HasNonAscii("කිරි 400g"));
+    }
+
+    [Fact]
+    public void BarcodeLabelSettings_ComputesExact300DpiDimensionsAndSheetPresets()
+    {
+        var s = new RetailPOS.Core.DTOs.BarcodeLabelSettings { WidthMm = 50m, HeightMm = 25m };
+        Assert.Equal(591, s.GetWidthPixelsAtDpi(300));
+        Assert.Equal(295, s.GetHeightPixelsAtDpi(300));
+        Assert.Equal((4, 10), RetailPOS.Core.DTOs.BarcodeLabelSettings.GetSheetPresetDimensions("A4 4x10 (40/page)"));
+        Assert.Equal((2, 7), RetailPOS.Core.DTOs.BarcodeLabelSettings.GetSheetPresetDimensions("A4 2x7 (14/page)"));
+        Assert.Equal((3, 8), RetailPOS.Core.DTOs.BarcodeLabelSettings.GetSheetPresetDimensions("A4 3x8 (24/page)"));
+    }
+
+    [Fact]
+    public void BuildTsplCommand_HonorsDynamicSizeAndSanitizesNewlinesAndQuotes()
+    {
+        var req = new RetailPOS.Core.Interfaces.BarcodeLabelRequest("Tea \"Gold\"\r\n250g", "TEA-1", "2001234567890", 45000);
+        var tspl = RetailPOS.Infrastructure.Hardware.BarcodeLabelFormatter.BuildTsplCommand(
+            req, copies: 3, widthMm: 40m, heightMm: 30m, gapMm: 3m, showPrice: true, showSku: true, storeName: "XONIT Store");
+        Assert.Contains("SIZE 40 mm, 30 mm", tspl);
+        Assert.Contains("GAP 3 mm, 0 mm", tspl);
+        Assert.Contains("Tea 'Gold'  250g", tspl);
+        Assert.Contains("XONIT Store", tspl);
+        Assert.Contains("PRINT 3,1", tspl);
+    }
 }
