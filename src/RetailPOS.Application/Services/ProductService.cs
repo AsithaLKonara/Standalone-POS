@@ -30,6 +30,25 @@ public sealed class ProductService
     public Task<PagedResult<Product>> SearchAsync(ProductSearchQuery query, CancellationToken ct = default) =>
         _products.SearchAsync(query, ct);
 
+    public Task<IReadOnlyList<Product>> GetAllForExportAsync(bool includeInactive = false, CancellationToken ct = default) =>
+        _products.GetAllForExportAsync(includeInactive, ct);
+
+    public Task<IReadOnlyList<Product>> SearchAllForPickerAsync(
+        string? searchText = null,
+        bool missingBarcodeOnly = false,
+        bool includeInactive = false,
+        CancellationToken ct = default) =>
+        _products.SearchAllForPickerAsync(searchText, missingBarcodeOnly, includeInactive, ct);
+
+    public Task<int> BulkImportProductsAsync(
+        IReadOnlyList<Product> products,
+        IReadOnlyList<string>? newCategoryNames = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(products);
+        return _products.BulkImportProductsAsync(products, newCategoryNames, ct);
+    }
+
     public async Task<long> CreateCategoryAsync(string name, string? description = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(name))

@@ -65,7 +65,7 @@ public class OpenFactsApiProvider : IBarcodeLookupProvider, IDisposable
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
 
-        if ((int)response.StatusCode >= 500)
+        if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
             throw new HttpRequestException($"Transient server error {(int)response.StatusCode} from {Name}.");
 
         if (!response.IsSuccessStatusCode)

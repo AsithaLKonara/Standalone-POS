@@ -90,8 +90,8 @@ public sealed class BarcodeIntelligenceRepository : IBarcodeIntelligenceReposito
 
         // Rule: Never overwrite manually verified/locked metadata automatically
         var existingLocked = await conn.ExecuteScalarAsync<long?>(
-            "SELECT IsManuallyLocked FROM ProductExternalMetadata WHERE ProductId = @ProductId AND Provider = @Provider;",
-            new { record.ProductId, record.Provider }).ConfigureAwait(false);
+            "SELECT 1 FROM ProductExternalMetadata WHERE ProductId = @ProductId AND IsManuallyLocked = 1 LIMIT 1;",
+            new { record.ProductId }).ConfigureAwait(false);
 
         if (existingLocked == 1 && !record.IsManuallyLocked)
             return;

@@ -7,13 +7,6 @@ using RetailPOS.Core.ValueObjects;
 
 namespace RetailPOS.Desktop.Hardware;
 
-public sealed record BatchLabelEntry(
-    string ProductName,
-    string Sku,
-    string Barcode,
-    long PriceMinor,
-    int Copies);
-
 /// <summary>
 /// Renders and prints crisp, proportionally scaled EAN-13 &amp; Code 128B barcode labels.
 /// Supports configurable mm sizes (50x25, 50x30, 40x30, 38x25, Custom), 300-DPI PNG export,
@@ -136,6 +129,13 @@ public static class BarcodeLabelRenderer
                 var rectH = isGuard ? barH + gap * 1.6f : barH;
                 g.FillRectangle(black, startX + i * modW, barTop, Math.Max(0.8f, modW + 0.04f), rectH);
             }
+        }
+        else if (string.IsNullOrWhiteSpace(cleanCode))
+        {
+            using var borderPen = new Pen(Color.FromArgb(200, 200, 208), 1f);
+            using var placeholderFont = new Font("Segoe UI", Math.Max(6f, h * 0.068f), FontStyle.Italic, GraphicsUnit.Pixel);
+            g.DrawRectangle(borderPen, bounds.Left + w * 0.08f, barTop, w * 0.84f, barH);
+            g.DrawString("No barcode — generate first", placeholderFont, muted, new RectangleF(bounds.Left + w * 0.08f, barTop, w * 0.84f, barH), center);
         }
         else
         {

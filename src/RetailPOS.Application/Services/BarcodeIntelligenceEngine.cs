@@ -172,35 +172,39 @@ public static class BarcodeIntelligenceEngine
         else
         {
             // Minimal raw FNC1 / unparenthesized parser for common retail AIs: 01, 17, 10, 21, 310x
-            var cleaned = raw.Replace(Fnc1.ToString(), string.Empty, StringComparison.Ordinal);
             var pos = 0;
-            while (pos + 2 <= cleaned.Length)
+            while (pos < raw.Length)
             {
-                var ai2 = cleaned.Substring(pos, 2);
-                if (ai2 == "01" && pos + 16 <= cleaned.Length)
+                while (pos < raw.Length && raw[pos] == Fnc1)
+                    pos++;
+
+                if (pos + 2 > raw.Length)
+                    break;
+
+                var ai2 = raw.Substring(pos, 2);
+                if (ai2 == "01" && pos + 16 <= raw.Length)
                 {
-                    ais["01"] = cleaned.Substring(pos + 2, 14);
+                    ais["01"] = raw.Substring(pos + 2, 14);
                     pos += 16;
                 }
-                else if (ai2 == "17" && pos + 8 <= cleaned.Length)
+                else if (ai2 == "17" && pos + 8 <= raw.Length)
                 {
-                    ais["17"] = cleaned.Substring(pos + 2, 6);
+                    ais["17"] = raw.Substring(pos + 2, 6);
                     pos += 8;
                 }
-                else if (pos + 4 <= cleaned.Length && cleaned.Substring(pos, 3) == "310" && char.IsAsciiDigit(cleaned[pos + 3]) && pos + 10 <= cleaned.Length)
+                else if (pos + 10 <= raw.Length && raw.Substring(pos, 3) == "310" && char.IsAsciiDigit(raw[pos + 3]))
                 {
-                    ais[cleaned.Substring(pos, 4)] = cleaned.Substring(pos + 4, 6);
+                    ais[raw.Substring(pos, 4)] = raw.Substring(pos + 4, 6);
                     pos += 10;
                 }
                 else if (ai2 is "10" or "21")
                 {
                     // Variable-length AI ends at next FNC1 or end of string
-                    var start = raw.IndexOf(ai2, pos, StringComparison.Ordinal);
-                    if (start < 0) break;
-                    var fncIdx = raw.IndexOf(Fnc1, start + 2);
-                    var val = fncIdx >= 0 ? raw[(start + 2)..fncIdx] : raw[(start + 2)..];
-                    ais[ai2] = val.Trim();
-                    pos += 2 + val.Length;
+                    var valueStart = pos + 2;
+                    var fncIdx = raw.IndexOf(Fnc1, valueStart);
+                    var valueEnd = fncIdx >= 0 ? fncIdx : raw.Length;
+                    ais[ai2] = raw[valueStart..valueEnd].Trim();
+                    pos = fncIdx >= 0 ? fncIdx + 1 : raw.Length;
                 }
                 else
                 {

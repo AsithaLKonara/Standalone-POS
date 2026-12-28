@@ -1142,63 +1142,100 @@ public sealed class ProductsView : UserControl
         if (ofd.ShowDialog(this) != DialogResult.OK) return;
 
         var content = await File.ReadAllTextAsync(ofd.FileName);
-        var existingPage = await _services.ProductService.SearchAsync(new ProductSearchQuery { IncludeInactive = true, Page = 1, PageSize = 10_000 });
-        var existingSkus = existingPage.Items.Select(p => p.Sku).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var existingBarcodes = existingPage.Items.Where(p => !string.IsNullOrWhiteSpace(p.PrimaryBarcode)).Select(p => p.PrimaryBarcode!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var existingProducts = await _services.ProductService.GetAllForExportAsync(includeInactive: true);
+        var existingSkus = existingProducts.Select(p => p.Sku).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var existingBarcodes = existingProducts
+            .Where(p => !string.IsNullOrWhiteSpace(p.PrimaryBarcode))
+            .Select(p => p.PrimaryBarcode!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var res = CsvProductImportService.ParseAndValidate(content, existingSkus, existingBarcodes);
-        var summary = $"CSV Dry-Run Validation Complete:\n\nValid rows ready to import: {res.ValidRows.Count}\nValidation errors: {res.Errors.Count}";
-        if (res.Errors.Count > 0)
-            summary += "\n\nFirst errors:\n" + string.Join("\n", res.Errors.Take(8));
-
-        if (res.ValidRows.Count == 0 || MessageBox.Show(summary + "\n\nImport valid rows now?", "CSV Import Preview", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        var errors = res.Errors.ToList();
+        var validRows = new List<CsvProductRow>(res.ValidRows.Count);
+        foreach (var row in res.ValidRows)
         {
-            if (res.ValidRows.Count == 0)
+            var rowFailed = false;
+            if (await _services.Products.SkuExistsAsync(row.Sku))
+            {
+                errors.Add($"Row {row.RowNumber}: SKU '{row.Sku}' already exists in the database.");
+                rowFailed = true;
+            }
+            if (!string.IsNullOrWhiteSpace(row.Barcode) && await _services.Products.BarcodeExistsAsync(row.Barcode))
+            {
+                errors.Add($"Row {row.RowNumber}: Barcode '{row.Barcode}' already exists in the database.");
+                rowFailed = true;
+            }
+            if (!rowFailed)
+                validRows.Add(row);
+        }
+
+        var summary = $"CSV Dry-Run Validation Complete:\n\nValid rows ready to import: {validRows.Count}\nValidation errors: {errors.Count}";
+        if (errors.Count > 0)
+            summary += "\n\nFirst errors:\n" + string.Join("\n", errors.Take(8));
+
+        if (validRows.Count == 0 || MessageBox.Show(summary + "\n\nImport valid rows now?", "CSV Import Preview", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            if (validRows.Count == 0)
                 MessageBox.Show(summary, "CSV Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var cats = (await _services.ProductService.GetCategoriesAsync()).ToList();
+        var cats = (await _services.ProductService.GetCategoriesAsync(includeInactive: true)).ToList();
         var units = (await _services.ProductService.GetUnitsAsync()).ToList();
-        var imported = 0;
-        var createdCats = 0;
-        foreach (var row in res.ValidRows)
+        if (units.Count == 0)
         {
-            Category? cat = null;
-            if (!string.IsNullOrWhiteSpace(row.CategoryName))
-            {
-                cat = cats.FirstOrDefault(c => string.Equals(c.Name, row.CategoryName.Trim(), StringComparison.OrdinalIgnoreCase));
-                if (cat is null)
-                {
-                    var newCatId = await _services.ProductService.CreateCategoryAsync(row.CategoryName.Trim());
-                    cat = new Category { CategoryId = newCatId, Name = row.CategoryName.Trim() };
-                    cats.Add(cat);
-                    createdCats++;
-                }
-            }
-            cat ??= cats[0];
+            MessageBox.Show("No units are configured in the database.", "CSV Import Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var existingCatNames = cats.Select(c => c.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var newCategoryNames = new List<string>();
+        var newCatSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var productsToImport = new List<Product>(validRows.Count);
+
+        foreach (var row in validRows)
+        {
+            var catName = string.IsNullOrWhiteSpace(row.CategoryName)
+                ? (cats.Count > 0 ? cats[0].Name : "General")
+                : row.CategoryName.Trim();
+
+            var existingCat = cats.FirstOrDefault(c => string.Equals(c.Name.Trim(), catName, StringComparison.OrdinalIgnoreCase));
+            if (existingCat is null && !existingCatNames.Contains(catName) && newCatSet.Add(catName))
+                newCategoryNames.Add(catName);
+
             var unit = units.FirstOrDefault(u => string.Equals(u.Code, row.UnitCode, StringComparison.OrdinalIgnoreCase)) ?? units[0];
-            await _services.ProductService.CreateProductAsync(new Product
+            productsToImport.Add(new Product
             {
                 Sku = row.Sku,
                 ProductName = row.ProductName,
                 PrimaryBarcode = row.Barcode,
-                CategoryId = cat.CategoryId,
+                CategoryId = existingCat?.CategoryId ?? 0,
+                CategoryName = existingCat is null ? catName : existingCat.Name,
                 UnitId = unit.UnitId,
+                UnitCode = unit.Code,
                 CostPriceMinor = Money.ToMinorUnits(row.CostPrice),
                 SellingPriceMinor = Money.ToMinorUnits(row.SellingPrice),
-                ReorderLevelMilli = Quantity.ToMilliUnits(row.ReorderLevel)
+                ReorderLevelMilli = Quantity.ToMilliUnits(row.ReorderLevel),
+                IsActive = true
             });
-            imported++;
         }
 
-        if (createdCats > 0) await LoadCategoryDropdownAsync();
-        MessageBox.Show(
-            createdCats > 0
-                ? $"Imported {imported} product(s) and auto-created {createdCats} new category(ies)."
-                : $"Imported {imported} product(s) successfully.",
-            "CSV Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        await LoadProductsAsync();
+        try
+        {
+            var imported = await _services.Products.BulkImportProductsAsync(productsToImport, newCategoryNames);
+            var createdCats = newCategoryNames.Count;
+            if (createdCats > 0) await LoadCategoryDropdownAsync();
+            MessageBox.Show(
+                createdCats > 0
+                    ? $"Imported {imported} product(s) and auto-created {createdCats} new category(ies)."
+                    : $"Imported {imported} product(s) successfully.",
+                "CSV Import Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            await LoadProductsAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"CSV import failed (no partial rows were saved):\n\n{ex.Message}", "CSV Import Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void DownloadSampleCsvTemplate()
@@ -1358,8 +1395,8 @@ public sealed class ProductsView : UserControl
                             return;
                     }
                     var req = new BarcodeLabelRequest(product.ProductName, product.Sku, code, product.SellingPriceMinor);
-                    await new TsplLabelPrinter(cfg.PrinterTarget).PrintLabelAsync(
-                        req, (int)copiesBox.Value, cfg.WidthMm, cfg.HeightMm, cfg.GapMm, cfg.ShowPrice, cfg.ShowSku, cfg.ShowStoreName ? storeName : null);
+                    await new TsplLabelPrinter(cfg.PrinterTarget).PrintCalibratedLabelAsync(
+                        req, (int)copiesBox.Value, cfg, storeName);
                 }
                 MessageBox.Show($"Printed {(int)copiesBox.Value} barcode label(s).", "Label Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
@@ -1389,7 +1426,7 @@ public sealed class ProductsView : UserControl
             var req = new BarcodeLabelRequest(product.ProductName, product.Sku, barcodeBox.Text.Trim(), product.SellingPriceMinor);
             using var sfd = new SaveFileDialog { Filter = "TSPL Label File (*.tspl)|*.tspl", FileName = $"Label_{product.Sku}.tspl" };
             if (sfd.ShowDialog(dlg) != DialogResult.OK) return;
-            File.WriteAllText(sfd.FileName, BarcodeLabelFormatter.BuildTsplCommand(req, (int)copiesBox.Value, cfg.WidthMm, cfg.HeightMm, cfg.GapMm, cfg.ShowPrice, cfg.ShowSku, cfg.ShowStoreName ? storeName : null));
+            File.WriteAllText(sfd.FileName, BarcodeLabelFormatter.BuildCalibratedTsplCommand(req, (int)copiesBox.Value, cfg, storeName));
             MessageBox.Show($"TSPL label command saved to:\n{sfd.FileName}", "Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
 
@@ -1487,8 +1524,11 @@ public sealed class ProductsView : UserControl
         {
             if (rowIdx < 0 || rowIdx >= loadedProducts.Count) return;
             var p = loadedProducts[rowIdx];
-            var code = string.IsNullOrWhiteSpace(p.PrimaryBarcode) ? p.Sku : p.PrimaryBarcode;
-            prevMeta.Text = $"{labelCfg.WidthMm:0.#}×{labelCfg.HeightMm:0.#}mm · {labelCfg.Dpi} DPI · {labelCfg.LabelsPerRow}-up\n{(InternalBarcodeGenerator.IsValidEan13(code) ? "EAN-13 (GS1)" : "Code 128B")}";
+            var hasBarcode = !string.IsNullOrWhiteSpace(p.PrimaryBarcode);
+            var code = hasBarcode ? p.PrimaryBarcode!.Trim() : string.Empty;
+            prevMeta.Text = hasBarcode
+                ? $"{labelCfg.WidthMm:0.#}×{labelCfg.HeightMm:0.#}mm · {labelCfg.Dpi} DPI · {labelCfg.LabelsPerRow}-up\n{(InternalBarcodeGenerator.IsValidEan13(code) ? "EAN-13 (GS1)" : "Code 128B")}"
+                : $"{labelCfg.WidthMm:0.#}×{labelCfg.HeightMm:0.#}mm · {labelCfg.Dpi} DPI · {labelCfg.LabelsPerRow}-up\nNo barcode — generate first";
             var aspect = (float)Math.Max(15m, labelCfg.WidthMm) / (float)Math.Max(10m, labelCfg.HeightMm);
             var pw = Math.Clamp((int)Math.Round(180 * aspect), 220, 420);
             var ph = Math.Clamp((int)Math.Round(pw / aspect), 120, 240);
@@ -1499,23 +1539,17 @@ public sealed class ProductsView : UserControl
                 storeName: labelCfg.ShowStoreName ? storeName : null,
                 showPrice: labelCfg.ShowPrice,
                 showSku: labelCfg.ShowSku,
-                showBarcodeText: labelCfg.ShowBarcodeText);
+                showBarcodeText: hasBarcode && labelCfg.ShowBarcodeText);
             old?.Dispose();
         }
 
         async Task ReloadQueueAsync()
         {
             var term = searchBox.Text.Trim();
-            var page = await _services.ProductService.SearchAsync(new ProductSearchQuery
-            {
-                SearchText = string.IsNullOrWhiteSpace(term) ? null : term,
-                IncludeInactive = false,
-                Page = 1,
-                PageSize = 250
-            });
-            var items = missingOnlyChk.Checked
-                ? page.Items.Where(p => string.IsNullOrWhiteSpace(p.PrimaryBarcode)).ToList()
-                : page.Items.ToList();
+            var items = (await _services.ProductService.SearchAllForPickerAsync(
+                searchText: string.IsNullOrWhiteSpace(term) ? null : term,
+                missingBarcodeOnly: missingOnlyChk.Checked,
+                includeInactive: false)).ToList();
 
             loadedProducts.Clear();
             loadedProducts.AddRange(items);
@@ -1532,7 +1566,17 @@ public sealed class ProductsView : UserControl
                     Money.Format(p.SellingPriceMinor),
                     defQty);
             }
-            if (loadedProducts.Count > 0) UpdatePreviewForRow(0);
+            if (loadedProducts.Count > 0)
+            {
+                UpdatePreviewForRow(0);
+            }
+            else
+            {
+                var old = prevPic.Image;
+                prevPic.Image = null;
+                old?.Dispose();
+                prevMeta.Text = "No matching products.";
+            }
         }
 
         grid.SelectionChanged += (_, _) =>
@@ -1599,9 +1643,10 @@ public sealed class ProductsView : UserControl
             MessageBox.Show($"Generated and saved {generatedCount} unique barcode(s) to database.", "Barcodes Generated", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
 
-        List<RetailPOS.Desktop.Hardware.BatchLabelEntry> CollectSelected()
+        List<BatchLabelEntry> CollectSelected(out int skippedMissingBarcode)
         {
-            var list = new List<RetailPOS.Desktop.Hardware.BatchLabelEntry>();
+            var list = new List<BatchLabelEntry>();
+            skippedMissingBarcode = 0;
             for (var i = 0; i < grid.Rows.Count && i < loadedProducts.Count; i++)
             {
                 var row = grid.Rows[i];
@@ -1609,8 +1654,12 @@ public sealed class ProductsView : UserControl
                 int.TryParse(row.Cells["Copies"].Value?.ToString(), out var copies);
                 if (copies <= 0) continue;
                 var p = loadedProducts[i];
-                var code = !string.IsNullOrWhiteSpace(p.PrimaryBarcode) ? p.PrimaryBarcode : p.Sku;
-                list.Add(new RetailPOS.Desktop.Hardware.BatchLabelEntry(p.ProductName, p.Sku, code, p.SellingPriceMinor, copies));
+                if (string.IsNullOrWhiteSpace(p.PrimaryBarcode))
+                {
+                    skippedMissingBarcode++;
+                    continue;
+                }
+                list.Add(new BatchLabelEntry(p.ProductName, p.Sku, p.PrimaryBarcode.Trim(), p.SellingPriceMinor, copies));
             }
             return list;
         }
@@ -1622,7 +1671,23 @@ public sealed class ProductsView : UserControl
         printBtn.Width = 224;
         printBtn.Click += async (_, _) =>
         {
-            var selected = CollectSelected();
+            var selected = CollectSelected(out var skippedMissingBarcode);
+            if (skippedMissingBarcode > 0)
+            {
+                var msg = selected.Count == 0
+                    ? $"{skippedMissingBarcode} selected product(s) have no barcode and were skipped.\nClick 'Generate Missing' first to assign EAN-13 barcodes before printing."
+                    : $"{skippedMissingBarcode} selected product(s) have no barcode and were skipped.\nClick 'Generate Missing' first if you want to include them.\n\nContinue printing the remaining {selected.Count} product(s)?";
+
+                if (selected.Count == 0)
+                {
+                    MessageBox.Show(msg, "Missing Barcodes", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (MessageBox.Show(msg, "Missing Barcodes Skipped", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    return;
+            }
+
             if (selected.Count == 0)
             {
                 MessageBox.Show("Select at least one product with Qty > 0.", "Print Stickers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1655,13 +1720,20 @@ public sealed class ProductsView : UserControl
                 }
                 else
                 {
-                    var printer = new TsplLabelPrinter(cfg.PrinterTarget);
-                    foreach (var item in selected)
+                    if (selected.Any(x => InternalBarcodeGenerator.HasNonAscii(x.ProductName)))
                     {
-                        await printer.PrintCalibratedLabelAsync(
-                            new BarcodeLabelRequest(item.ProductName, item.Sku, item.Barcode, item.PriceMinor),
-                            item.Copies, cfg, storeName);
+                        if (MessageBox.Show(
+                            "One or more selected product names contain non-ASCII characters (Sinhala/Tamil). TSPL printers print ASCII only and may show '???'.\nContinue anyway? (Tip: use 'win:<Printer>' for full Unicode labels.)",
+                            "Unicode Warning",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Warning) != DialogResult.Yes)
+                        {
+                            return;
+                        }
                     }
+
+                    var printer = new TsplLabelPrinter(cfg.PrinterTarget);
+                    await printer.PrintCalibratedBatchAsync(selected, cfg, storeName);
                     MessageBox.Show($"Sent {totalLabels} calibrated TSPL sticker(s) to {cfg.PrinterTarget}.", "Stickers Printed", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
@@ -1694,7 +1766,7 @@ public sealed class ProductsView : UserControl
     private async Task OpenUnitsAndBundlesDialogAsync(Product product)
     {
         var units = (await _services.ProductService.GetUnitsAsync()).ToList();
-        var allProducts = (await _services.ProductService.SearchAsync(new ProductSearchQuery { Page = 1, PageSize = 500 })).Items
+        var allProducts = (await _services.ProductService.SearchAllForPickerAsync(includeInactive: false))
             .Where(p => p.ProductId != product.ProductId)
             .ToList();
 

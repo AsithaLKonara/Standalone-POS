@@ -87,3 +87,10 @@ public sealed record BarcodeLabelSettings
     public int GetWidthPixelsAtDpi(int dpi = 300) => Math.Max(120, (int)Math.Round(Math.Clamp(WidthMm, 15m, 210m) / 25.4m * dpi));
     public int GetHeightPixelsAtDpi(int dpi = 300) => Math.Max(70, (int)Math.Round(Math.Clamp(HeightMm, 10m, 297m) / 25.4m * dpi));
 }
+
+public sealed record BatchLabelEntry(
+    string ProductName,
+    string Sku,
+    string Barcode,
+    long PriceMinor,
+    int Copies);
