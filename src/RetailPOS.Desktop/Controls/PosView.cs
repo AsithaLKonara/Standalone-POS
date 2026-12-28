@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.Globalization;
+using RetailPOS.Application.Authorization;
 using RetailPOS.Application.Services;
 using RetailPOS.Core.DTOs;
 using RetailPOS.Core.Entities;
@@ -211,7 +213,7 @@ public sealed class PosView : UserControl
         discBtn.Font = XonitTheme.SmallBoldFont;
         discBtn.Dock = DockStyle.Fill;
         discBtn.Margin = new Padding(0, 0, 4, 0);
-        discBtn.Click += (_, _) => { OpenDiscountDialog(); FocusScanBox(); };
+        discBtn.Click += async (_, _) => { await OpenDiscountDialogAsync(); FocusScanBox(); };
 
         var overrideBtn = TouchButton.Secondary("Price", 44);
         overrideBtn.MinimumSize = new Size(44, 44);
@@ -584,7 +586,7 @@ public sealed class PosView : UserControl
         {
             case Keys.F1: FocusScanBox(); return true;
             case Keys.F2: OpenQuantityDialog(); FocusScanBox(); return true;
-            case Keys.F3: OpenDiscountDialog(); FocusScanBox(); return true;
+            case Keys.F3: await OpenDiscountDialogAsync(); FocusScanBox(); return true;
             case Keys.F4: await HoldCartAsync(); FocusScanBox(); return true;
             case Keys.F5: await OpenHeldCartsDialogAsync(); FocusScanBox(); return true;
             case Keys.F6:
@@ -1351,8 +1353,11 @@ public sealed class PosView : UserControl
             await RefreshShiftStatusAsync();
     }
 
-    private void OpenDiscountDialog()
+    private async Task OpenDiscountDialogAsync()
     {
+        var authorizingUser = await EnsurePermissionAsync(PermissionKeys.PosDiscount, "Apply Discount");
+        if (authorizingUser is null) return;
+
         var line = GetSelectedLine();
         using var dlg = TouchDialog.Create("Apply Discount", 440, 326);
         var scopeTiles = new TouchTabs(line is null ? new[] { "Entire Bill" } : new[] { "Selected Item", "Entire Bill" }) { Location = new Point(18, 12), Width = 404 };
@@ -1373,14 +1378,111 @@ public sealed class PosView : UserControl
         var applyBtn = TouchButton.Primary("Apply Discount", TouchMetrics.DialogButtonHeight);
         applyBtn.Location = new Point(22, 240);
         applyBtn.Width = 266;
-        applyBtn.Click += (_, _) =>
+        applyBtn.Click += async (_, _) =>
         {
-            decimal.TryParse(valBox.Text, out var val);
             var type = selectedType switch { 0 => DiscountType.Percentage, 1 => DiscountType.FixedAmount, _ => DiscountType.None };
-            if (line is null || selectedScope == 1)
-                _cart.SetBillDiscount(type, Math.Max(0m, val));
+            decimal val = 0m;
+            if (type != DiscountType.None)
+            {
+                var rawText = valBox.Text.Trim();
+                if (!decimal.TryParse(rawText, NumberStyles.Any, CultureInfo.CurrentCulture, out val) &&
+                    !decimal.TryParse(rawText, NumberStyles.Any, CultureInfo.InvariantCulture, out val))
+                {
+                    MessageBox.Show("Enter a valid numeric discount value.", "Invalid Discount", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (val < 0m)
+                {
+                    MessageBox.Show("Discount value cannot be negative.", "Invalid Discount", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+
+            var isBillDiscount = line is null || selectedScope == 1;
+            decimal effectivePercent = 0m;
+            if (type == DiscountType.Percentage)
+            {
+                effectivePercent = val;
+            }
+            else if (type == DiscountType.FixedAmount)
+            {
+                var grossMinor = isBillDiscount ? _cart.CalculateTotals().SubtotalMinor : line!.GrossTotalMinor;
+                var fixedMinor = Money.ToMinorUnits(val);
+                if (grossMinor <= 0)
+                {
+                    if (fixedMinor > 0)
+                    {
+                        MessageBox.Show("Cannot apply a fixed discount to a zero-amount item or bill.", "Discount Limit Exceeded", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    effectivePercent = 0m;
+                }
+                else
+                {
+                    effectivePercent = (decimal)fixedMinor / grossMinor * 100m;
+                }
+            }
+
+            if (type != DiscountType.None && effectivePercent > authorizingUser.MaxDiscountPercent)
+            {
+                MessageBox.Show(
+                    $"Discount ({effectivePercent:0.##}%) exceeds maximum allowed discount ({authorizingUser.MaxDiscountPercent:0.##}%) for {authorizingUser.DisplayName}.",
+                    "Discount Limit Exceeded",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            long appliedMinor;
+            if (isBillDiscount)
+            {
+                _cart.SetBillDiscount(type, type == DiscountType.None ? 0m : val);
+                appliedMinor = _cart.CalculateTotals().BillDiscountMinor;
+            }
             else
-                _cart.SetItemDiscount(line.ProductId, type, Math.Max(0m, val));
+            {
+                _cart.SetItemDiscount(line!.ProductId, type, type == DiscountType.None ? 0m : val);
+                appliedMinor = line.DiscountMinor;
+            }
+
+            var scopeName = isBillDiscount ? "Bill" : "Item";
+            var refId = isBillDiscount ? "BILL" : line!.Sku;
+            var entityType = isBillDiscount ? "Cart" : "Product";
+            var entityId = isBillDiscount ? "BILL" : line!.ProductId.ToString();
+            var reason = type == DiscountType.None
+                ? $"Removed {scopeName.ToLowerInvariant()} discount"
+                : $"Applied {scopeName.ToLowerInvariant()} discount ({type}: {val:0.##}, {effectivePercent:0.##}%)" +
+                  (authorizingUser.UserId != _cashier.UserId ? $" [Approved by {authorizingUser.Username}]" : string.Empty);
+
+            await _services.ElectronicJournal.AppendAsync(
+                "Discount",
+                _services.ActiveTerminalId,
+                _cashier.UserId,
+                refId,
+                new
+                {
+                    Scope = scopeName,
+                    DiscountType = type.ToString(),
+                    DiscountValue = type == DiscountType.None ? 0m : val,
+                    DiscountMinor = appliedMinor,
+                    EffectivePercent = Math.Round(effectivePercent, 2),
+                    ProductId = isBillDiscount ? (long?)null : line!.ProductId,
+                    AuthorizedByUserId = authorizingUser.UserId,
+                    AuthorizedByUsername = authorizingUser.Username
+                });
+
+            await _services.LossPrevention.RecordEventAsync(new SecurityEvent
+            {
+                EventType = "Discount",
+                UserId = _cashier.UserId,
+                TerminalId = _services.ActiveTerminalId,
+                RelatedEntityType = entityType,
+                RelatedEntityId = entityId,
+                AmountMinor = appliedMinor,
+                Reason = reason,
+                Severity = SecurityEventSeverity.Low
+            });
+
             SaveRecoverySnapshot();
             RefreshCart();
             dlg.DialogResult = DialogResult.OK;
@@ -1397,7 +1499,7 @@ public sealed class PosView : UserControl
 
     private async Task OpenPriceOverrideDialogAsync()
     {
-        if (!await EnsurePermissionAsync(RetailPOS.Application.Authorization.PermissionKeys.PosPriceOverride, "Price Override")) return;
+        if (await EnsurePermissionAsync(PermissionKeys.PosPriceOverride, "Price Override") is null) return;
         var line = GetSelectedLine();
         if (line is null) { _statusLabel.Text = "Select a cart line first."; return; }
 
@@ -1546,7 +1648,7 @@ public sealed class PosView : UserControl
 
     private async Task OpenVoidSaleDialogAsync()
     {
-        if (!await EnsurePermissionAsync(RetailPOS.Application.Authorization.PermissionKeys.PosVoidSale, "Void Sale")) return;
+        if (await EnsurePermissionAsync(PermissionKeys.PosVoidSale, "Void Sale") is null) return;
 
         using var dlg = TouchDialog.Create("Void Completed Sale", 460, 290);
         var recBox = new TouchTextBox("Receipt number", showKeyboardButton: true) { Location = new Point(24, 44), Width = 292 };
@@ -1600,21 +1702,21 @@ public sealed class PosView : UserControl
         dlg.ShowDialog(this);
     }
 
-    private async Task<bool> EnsurePermissionAsync(string permissionKey, string actionName)
+    private async Task<User?> EnsurePermissionAsync(string permissionKey, string actionName)
     {
-        if (await _services.PermissionService.HasPermissionAsync(_cashier.UserId, permissionKey)) return true;
+        if (await _services.PermissionService.HasPermissionAsync(_cashier.UserId, permissionKey)) return _cashier;
 
         var ask = MessageBox.Show(
             $"Your role ({_cashier.RoleName ?? "Unknown"}) needs approval for '{actionName}'.\n\nAuthorize with manager login now?",
             "Manager Approval Required", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (ask != DialogResult.Yes) return false;
+        if (ask != DialogResult.Yes) return null;
 
         using var dlg = new ManagerApprovalDialog(_services, permissionKey, actionName);
-        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ApprovedByUser is null) return false;
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.ApprovedByUser is null) return null;
 
         await _services.ElectronicJournal.AppendAsync("ManagerApproval", _services.ActiveTerminalId, dlg.ApprovedByUser.UserId, permissionKey,
             new { Action = actionName, RequestedByUserId = _cashier.UserId, ApprovedBy = dlg.ApprovedByUser.Username });
-        return true;
+        return dlg.ApprovedByUser;
     }
 
     private async void OpenReprintDialog()

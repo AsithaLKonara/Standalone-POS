@@ -66,6 +66,18 @@ public sealed class UserRepository : IUserRepository
     public async Task<long> CreateAsync(User user, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var roleId = user.RoleId;
+        if (!roleId.HasValue)
+        {
+            var userCount = await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM Users;").ConfigureAwait(false);
+            if (userCount == 0)
+            {
+                roleId = await conn.ExecuteScalarAsync<long?>(
+                    "SELECT RoleId FROM Roles WHERE Name = 'Owner' LIMIT 1;").ConfigureAwait(false);
+                user.RoleId = roleId;
+            }
+        }
+
         return await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO Users (
@@ -96,7 +108,7 @@ public sealed class UserRepository : IUserRepository
                 CreatedAtUtc = user.CreatedAtUtc.ToUniversalTime().ToString("O"),
                 UpdatedAtUtc = user.UpdatedAtUtc.ToUniversalTime().ToString("O"),
                 LastLoginAtUtc = user.LastLoginAtUtc?.ToUniversalTime().ToString("O"),
-                user.RoleId,
+                RoleId = roleId,
                 user.EmployeeCode,
                 user.Phone,
                 user.Email,

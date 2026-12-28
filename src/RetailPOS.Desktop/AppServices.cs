@@ -101,7 +101,7 @@ public sealed class AppServices : IDisposable
         StockControl = new StockControlRepository(ConnectionFactory);
         StockControlService = new StockControlService(StockControl);
         Finance = new FinanceRepository(ConnectionFactory);
-        FinanceService = new FinanceService(Finance);
+        FinanceService = new FinanceService(Finance, PermissionService);
         BarcodeRules = new BarcodeRuleRepository(ConnectionFactory);
         Promotions = new PromotionRepository(ConnectionFactory);
         HardwareDevices = new HardwareDeviceRepository(ConnectionFactory);
@@ -118,8 +118,8 @@ public sealed class AppServices : IDisposable
         Updates = new UpdateClientService(ConnectionFactory);
         GoogleDrive = new RetailPOS.Infrastructure.Backup.GoogleDriveBackupService();
         PasswordHasher = new Pbkdf2PasswordHasher();
-        Auth = new AuthService(Users, PasswordHasher, AuditLogs);
-        EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs);
+        Auth = new AuthService(Users, PasswordHasher, AuditLogs, roles: RolePermissions);
+        EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs, PermissionService);
         ProductService = new ProductService(Products, Categories, Units);
         InventoryService = new InventoryService(Inventory, Products);
         SalesReturnService = new SalesReturnService(Sales, Inventory);

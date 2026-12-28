@@ -1,4 +1,5 @@
 using System.Drawing;
+using RetailPOS.Application.Authorization;
 using RetailPOS.Core.Entities;
 using RetailPOS.Desktop.Components;
 using RetailPOS.Desktop.Controls;
@@ -7,14 +8,45 @@ namespace RetailPOS.Desktop.Forms;
 
 public sealed class MainForm : Form, IMessageFilter
 {
-    private static readonly HashSet<string> CashierAllowedKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "pos",
-        "dashboard"
-    };
+    private static readonly IReadOnlyDictionary<string, string[]> NavPermissions =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["pos"] = new[] { PermissionKeys.PosSell },
+            ["dashboard"] = new[] { PermissionKeys.PosSell, PermissionKeys.ReportsView },
+            ["products"] = new[] { PermissionKeys.InventoryView },
+            ["inventory"] = new[] { PermissionKeys.InventoryView },
+            ["purchasing"] = new[] { PermissionKeys.InventoryPurchase },
+            ["suppliers"] = new[] { PermissionKeys.InventoryPurchase },
+            ["customers"] = new[] { PermissionKeys.CustomersManage },
+            ["promotions"] = new[] { PermissionKeys.SettingsManage },
+            ["finance"] = new[] { PermissionKeys.FinanceExpenses, PermissionKeys.FinanceCashSession, PermissionKeys.FinanceViewProfit },
+            ["reports"] = new[] { PermissionKeys.ReportsView },
+            ["lossprevention"] = new[] { PermissionKeys.UsersManage, PermissionKeys.SettingsManage },
+            ["employees"] = new[] { PermissionKeys.UsersManage },
+            ["hardware"] = new[] { PermissionKeys.SettingsManage },
+            ["settings"] = new[] { PermissionKeys.SettingsManage },
+            ["admin"] = new[] { PermissionKeys.UsersManage, PermissionKeys.SettingsManage }
+        };
 
-    private static bool IsCashierOnly(User user) =>
-        string.Equals(user.RoleName?.Trim(), "Cashier", StringComparison.OrdinalIgnoreCase);
+    private static readonly IReadOnlyDictionary<string, string> NavTitles =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["pos"] = "Point of Sale",
+            ["dashboard"] = "Dashboard",
+            ["products"] = "Products",
+            ["inventory"] = "Inventory",
+            ["purchasing"] = "Purchasing",
+            ["suppliers"] = "Suppliers",
+            ["customers"] = "Customers",
+            ["promotions"] = "Promotions",
+            ["finance"] = "Finance",
+            ["reports"] = "Reports",
+            ["lossprevention"] = "Security",
+            ["employees"] = "Employees",
+            ["hardware"] = "Hardware",
+            ["settings"] = "Settings",
+            ["admin"] = "Admin"
+        };
 
     private readonly AppServices _services;
     private User _currentUser;
@@ -34,9 +66,12 @@ public sealed class MainForm : Form, IMessageFilter
     private bool _isFullscreen;
     private FormWindowState _prevWindowState = FormWindowState.Normal;
     private FormBorderStyle _prevBorderStyle = FormBorderStyle.Sizable;
+    private readonly TouchButton _quickSaleBtn;
+    private readonly TouchButton _closeShiftBtn;
     private readonly TouchButton _fullscreenBtn;
     private readonly TouchButton _notifBtn;
     private int _notifCount;
+    private HashSet<string> _allowedKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public MainForm(AppServices services, User currentUser, bool kioskMode = false)
     {
@@ -116,19 +151,19 @@ public sealed class MainForm : Form, IMessageFilter
             BackColor = XonitTheme.Surface
         };
 
-        var quickSaleBtn = TouchButton.Success("+ NEW SALE", 36);
-        quickSaleBtn.Width = 128;
-        quickSaleBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-        quickSaleBtn.Margin = new Padding(6, 0, 0, 0);
-        quickSaleBtn.AccessibleName = "New Sale";
-        quickSaleBtn.Click += (_, _) => Navigate("pos", "Point of Sale");
+        _quickSaleBtn = TouchButton.Success("+ NEW SALE", 36);
+        _quickSaleBtn.Width = 128;
+        _quickSaleBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        _quickSaleBtn.Margin = new Padding(6, 0, 0, 0);
+        _quickSaleBtn.AccessibleName = "New Sale";
+        _quickSaleBtn.Click += (_, _) => Navigate("pos", "Point of Sale");
 
-        var closeShiftBtn = TouchButton.Danger("CLOSE SHIFT", 36);
-        closeShiftBtn.Width = 116;
-        closeShiftBtn.Font = new Font("Segoe UI", 8.75f, FontStyle.Bold);
-        closeShiftBtn.Margin = new Padding(6, 0, 0, 0);
-        closeShiftBtn.AccessibleName = "Close Shift";
-        closeShiftBtn.Click += async (_, _) => await CloseShiftFromHeaderAsync();
+        _closeShiftBtn = TouchButton.Danger("CLOSE SHIFT", 36);
+        _closeShiftBtn.Width = 116;
+        _closeShiftBtn.Font = new Font("Segoe UI", 8.75f, FontStyle.Bold);
+        _closeShiftBtn.Margin = new Padding(6, 0, 0, 0);
+        _closeShiftBtn.AccessibleName = "Close Shift";
+        _closeShiftBtn.Click += async (_, _) => await CloseShiftFromHeaderAsync();
 
         _fullscreenBtn = TouchButton.Secondary("FULL", 36);
         _fullscreenBtn.Width = 68;
@@ -158,8 +193,8 @@ public sealed class MainForm : Form, IMessageFilter
         var versionBadge = XonitTheme.CreateStatusBadge($"v{XonitTheme.AppVersion}", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
         versionBadge.Margin = new Padding(0, 8, 6, 0);
 
-        rightBar.Controls.Add(quickSaleBtn);
-        rightBar.Controls.Add(closeShiftBtn);
+        rightBar.Controls.Add(_quickSaleBtn);
+        rightBar.Controls.Add(_closeShiftBtn);
         rightBar.Controls.Add(_fullscreenBtn);
         rightBar.Controls.Add(_notifBtn);
         rightBar.Controls.Add(_userLabel);
@@ -245,8 +280,9 @@ public sealed class MainForm : Form, IMessageFilter
             System.Windows.Forms.Application.RemoveMessageFilter(this);
         };
 
-        _sidebar.ApplyAllowedKeys(IsCashierOnly(_currentUser) ? CashierAllowedKeys : null);
-        Navigate("pos", "Point of Sale");
+        var initialPerms = _services.PermissionService.GetPermissionsForUserAsync(_currentUser.UserId).GetAwaiter().GetResult();
+        ApplyUserPermissions(initialPerms);
+        NavigateToDefaultView();
 
         var backupHealth = _services.CheckBackupHealth(24.0);
         if (!backupHealth.IsHealthy)
@@ -433,6 +469,12 @@ public sealed class MainForm : Form, IMessageFilter
 
     private async Task CloseShiftFromHeaderAsync()
     {
+        if (!await _services.PermissionService.HasPermissionAsync(_currentUser.UserId, PermissionKeys.FinanceCashSession))
+        {
+            Notify("Access denied: you do not have permission to manage cash shifts.", isError: true);
+            return;
+        }
+
         var session = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
         if (session is null)
         {
@@ -469,7 +511,8 @@ public sealed class MainForm : Form, IMessageFilter
         var userChanged = _currentUser.UserId != login.AuthenticatedUser.UserId;
         _currentUser = login.AuthenticatedUser;
         _userLabel.Text = _currentUser.DisplayName;
-        _sidebar.ApplyAllowedKeys(IsCashierOnly(_currentUser) ? CashierAllowedKeys : null);
+        var perms = await _services.PermissionService.GetPermissionsForUserAsync(_currentUser.UserId);
+        ApplyUserPermissions(perms);
 
         var shiftReady = await ShiftWorkflow.EnsureShiftOpenAsync(_services, _currentUser, this);
         if (!shiftReady)
@@ -478,20 +521,64 @@ public sealed class MainForm : Form, IMessageFilter
             return;
         }
 
-        if (userChanged || (IsCashierOnly(_currentUser) && !CashierAllowedKeys.Contains(_activeKey)))
-            Navigate(IsCashierOnly(_currentUser) ? "pos" : _activeKey, IsCashierOnly(_currentUser) ? "Point of Sale" : _activeTitle);
+        if (userChanged || !_allowedKeys.Contains(_activeKey))
+            NavigateToDefaultView();
 
         _lastActivityUtc = DateTime.UtcNow;
         _inactivityTimer.Start();
     }
 
+    private void ApplyUserPermissions(IReadOnlySet<string> perms)
+    {
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (navKey, requiredPerms) in NavPermissions)
+        {
+            if (requiredPerms.Any(perms.Contains))
+                allowed.Add(navKey);
+        }
+
+        _allowedKeys = allowed;
+        _sidebar.ApplyAllowedKeys(_allowedKeys);
+        _quickSaleBtn.Visible = _allowedKeys.Contains("pos");
+        _closeShiftBtn.Visible = perms.Contains(PermissionKeys.FinanceCashSession);
+    }
+
+    private void NavigateToDefaultView()
+    {
+        var preferredOrder = new[] { "pos", "dashboard", "inventory", "products", "finance", "reports" };
+        var targetKey = preferredOrder.FirstOrDefault(k => _allowedKeys.Contains(k))
+            ?? _allowedKeys.FirstOrDefault();
+
+        if (targetKey is not null)
+        {
+            var title = NavTitles.GetValueOrDefault(targetKey, targetKey);
+            Navigate(targetKey, title);
+            return;
+        }
+
+        _activeKey = string.Empty;
+        _activeTitle = "Access Restricted";
+        _headerTitle.Text = _activeTitle;
+        _contentPanel.SuspendLayout();
+        _contentPanel.Controls.Clear();
+        _activePosView = null;
+        _activeProductsView = null;
+        _activeInventoryView = null;
+        _contentPanel.Controls.Add(new EmptyState(
+            "No Modules Assigned",
+            "Your current role does not have access to any navigation modules. Contact an administrator."));
+        _contentPanel.ResumeLayout();
+    }
+
     private void Navigate(string key, string title)
     {
-        if (IsCashierOnly(_currentUser) && !CashierAllowedKeys.Contains(key))
+        if (!_allowedKeys.Contains(key))
         {
-            Notify("Access restricted: Cashier role can only access Point of Sale and Dashboard.", isError: true);
-            key = "pos";
-            title = "Point of Sale";
+            Notify($"Access restricted: your role does not have permission to open {title}.", isError: true);
+            if (_allowedKeys.Contains(_activeKey))
+                return;
+            NavigateToDefaultView();
+            return;
         }
 
         _activeKey = key;
@@ -531,6 +618,12 @@ public sealed class MainForm : Form, IMessageFilter
 
     private void OpenInventoryWithMode(InventoryInitialMode mode)
     {
+        if (!_services.PermissionService.HasPermissionAsync(_currentUser.UserId, PermissionKeys.InventoryView).GetAwaiter().GetResult())
+        {
+            Notify("Access restricted: your role does not have permission to view Inventory.", isError: true);
+            return;
+        }
+
         _activeKey = "inventory";
         _activeTitle = "Inventory";
         _headerTitle.Text = _activeTitle;
@@ -539,7 +632,9 @@ public sealed class MainForm : Form, IMessageFilter
         _contentPanel.SuspendLayout();
         _contentPanel.Controls.Clear();
         _activePosView = null;
-        _contentPanel.Controls.Add(new InventoryView(_services, _currentUser, mode));
+        _activeProductsView = null;
+        _activeInventoryView = new InventoryView(_services, _currentUser, mode);
+        _contentPanel.Controls.Add(_activeInventoryView);
         _contentPanel.ResumeLayout();
     }
 }

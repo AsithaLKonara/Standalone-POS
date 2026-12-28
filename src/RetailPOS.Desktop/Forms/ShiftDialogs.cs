@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Printing;
 using System.Net;
 using System.Text;
+using RetailPOS.Application.Authorization;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Core.ValueObjects;
@@ -498,11 +499,23 @@ public sealed class ShiftCloseDialog : Form
             Width = 424
         };
 
+        var canCashSession = services.PermissionService
+            .HasPermissionAsync(user.UserId, PermissionKeys.FinanceCashSession)
+            .GetAwaiter()
+            .GetResult();
+
         var cashInBtn = TouchButton.Secondary("Cash In / Out", TouchMetrics.DialogButtonHeight);
         cashInBtn.Location = new Point(22, 276);
         cashInBtn.Size = new Size(166, TouchMetrics.DialogButtonHeight);
+        cashInBtn.Enabled = canCashSession;
+        cashInBtn.Visible = canCashSession;
         cashInBtn.Click += async (_, _) =>
         {
+            if (!await services.PermissionService.HasPermissionAsync(user.UserId, PermissionKeys.FinanceCashSession))
+            {
+                MessageBox.Show("Permission denied: 'finance.cash_session' is required.", "Access Denied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             using var adj = new TouchNumericDialog("Cash In / Out Amount (Rs.)", "0.00", allowDecimal: true);
             if (adj.ShowDialog(this) != DialogResult.OK) return;
             decimal.TryParse(adj.ValueText, out var amt);

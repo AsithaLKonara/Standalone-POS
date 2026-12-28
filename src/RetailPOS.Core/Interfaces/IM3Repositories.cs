@@ -11,6 +11,7 @@ public interface IPurchasingRepository
     Task<IReadOnlyList<PurchaseOrder>> GetPurchaseOrdersAsync(PurchaseOrderStatus? status = null, int limit = 100, CancellationToken cancellationToken = default);
     Task<PurchaseOrder?> GetPurchaseOrderByIdAsync(long purchaseId, CancellationToken cancellationToken = default);
     Task<long> ReceiveGoodsAsync(long purchaseId, string? supplierInvoiceNumber, IReadOnlyList<GoodsReceiptItemInput> items, long? userId, string? notes = null, CancellationToken cancellationToken = default);
+    Task ReverseGoodsReceiptAsync(long goodsReceiptId, string reason, long userId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<SupplierInvoice>> GetSupplierInvoicesAsync(long? supplierId = null, bool unpaidOnly = false, CancellationToken cancellationToken = default);
     Task<long> GetSupplierOutstandingBalanceAsync(long supplierId, CancellationToken cancellationToken = default);
     Task<long> RecordSupplierPaymentAsync(long invoiceId, long amountMinor, PaymentMethod method, string? reference, string? notes, long userId, long? cashSessionId = null, CancellationToken cancellationToken = default);

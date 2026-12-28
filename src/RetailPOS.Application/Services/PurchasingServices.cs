@@ -26,8 +26,26 @@ public sealed class PurchasingService
     public Task<PurchaseOrder?> GetOrderByIdAsync(long purchaseId, CancellationToken ct = default) =>
         _purchasing.GetPurchaseOrderByIdAsync(purchaseId, ct);
 
-    public Task<long> ReceiveGoodsAsync(long purchaseId, string? supplierInvoiceNumber, IReadOnlyList<GoodsReceiptItemInput> items, long? userId, string? notes = null, CancellationToken ct = default) =>
-        _purchasing.ReceiveGoodsAsync(purchaseId, supplierInvoiceNumber, items, userId, notes, ct);
+    public Task<long> ReceiveGoodsAsync(long purchaseId, string? supplierInvoiceNumber, IReadOnlyList<GoodsReceiptItemInput> items, long? userId, string? notes = null, CancellationToken ct = default)
+    {
+        if (items is null || items.Count == 0)
+            throw new ValidationException("At least one item must be received.");
+        foreach (var item in items)
+        {
+            if (item.ReceivedQuantityMilli <= 0)
+                throw new ValidationException("Received quantity must be greater than zero.");
+            if (item.UnitCostMinor < 0)
+                throw new ValidationException("Unit cost cannot be negative.");
+        }
+        return _purchasing.ReceiveGoodsAsync(purchaseId, supplierInvoiceNumber, items, userId, notes, ct);
+    }
+
+    public Task ReverseGoodsReceiptAsync(long goodsReceiptId, string reason, long userId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ValidationException("Void reason is required.");
+        return _purchasing.ReverseGoodsReceiptAsync(goodsReceiptId, reason.Trim(), userId, ct);
+    }
 
     public Task<IReadOnlyList<SupplierInvoice>> GetInvoicesAsync(long? supplierId = null, bool unpaidOnly = false, CancellationToken ct = default) =>
         _purchasing.GetSupplierInvoicesAsync(supplierId, unpaidOnly, ct);

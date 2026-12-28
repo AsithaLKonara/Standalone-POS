@@ -342,7 +342,7 @@ public sealed class InventoryView : UserControl
 
     private async Task OpenCustomerReturnDialogAsync()
     {
-        using var dlg = XonitTheme.CreateModalDialog("Customer Return", 480, 320);
+        using var dlg = XonitTheme.CreateModalDialog("Customer Return", 480, 374);
         var receiptBox = new TextBox { Location = new Point(20, 42), Width = 320, PlaceholderText = "Original receipt number..." };
         var findBtn = XonitTheme.CreateSecondaryButton("Find", 28);
         findBtn.Location = new Point(348, 39);
@@ -352,9 +352,12 @@ public sealed class InventoryView : UserControl
         var inspectCombo = new ComboBox { Location = new Point(246, 150), Width = 210, DropDownStyle = ComboBoxStyle.DropDownList };
         inspectCombo.Items.AddRange(new object[] { "Acceptable (Restock)", "Damaged (No Restock)", "Expired (No Restock)" });
         inspectCombo.SelectedIndex = 0;
-        var reasonBox = new TextBox { Location = new Point(20, 202), Width = 436, Text = "Customer return" };
+        var refundMethodCombo = new ComboBox { Location = new Point(20, 202), Width = 436, DropDownStyle = ComboBoxStyle.DropDownList };
+        refundMethodCombo.Items.AddRange(new object[] { "Cash", "Store Credit", "Customer Credit" });
+        refundMethodCombo.SelectedIndex = 0;
+        var reasonBox = new TextBox { Location = new Point(20, 254), Width = 436, Text = "Customer return" };
         var saveBtn = XonitTheme.CreatePrimaryButton("Record Return", 38);
-        saveBtn.Location = new Point(20, 250);
+        saveBtn.Location = new Point(20, 304);
         saveBtn.Width = 436;
 
         Sale? foundSale = null;
@@ -386,8 +389,23 @@ public sealed class InventoryView : UserControl
                 }
                 var qtyMilli = Quantity.ToMilliUnits(qty);
                 var inspect = (ItemInspectionStatus)(inspectCombo.SelectedIndex + 1);
+                var refundMethod = refundMethodCombo.SelectedIndex switch
+                {
+                    1 => PaymentMethod.StoreCredit,
+                    2 => PaymentMethod.CustomerCredit,
+                    _ => PaymentMethod.Cash
+                };
+                var openSession = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
                 await _services.SalesReturnService.ProcessCustomerReturnAsync(
-                    foundSale, it, qtyMilli, inspect, reasonBox.Text.Trim(), _user.UserId, DateTime.Today);
+                    foundSale,
+                    it,
+                    qtyMilli,
+                    inspect,
+                    reasonBox.Text.Trim(),
+                    _user.UserId,
+                    DateTime.Today,
+                    refundMethod,
+                    openSession?.CashSessionId);
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
@@ -403,7 +421,8 @@ public sealed class InventoryView : UserControl
             XonitTheme.CreateFieldLabel("Select Item", 20, 78), itemCombo,
             XonitTheme.CreateFieldLabel("Return Qty", 20, 130), qtyBox,
             XonitTheme.CreateFieldLabel("Inspection Status", 246, 130), inspectCombo,
-            XonitTheme.CreateFieldLabel("Reason", 20, 182), reasonBox,
+            XonitTheme.CreateFieldLabel("Refund Method", 20, 182), refundMethodCombo,
+            XonitTheme.CreateFieldLabel("Reason", 20, 234), reasonBox,
             saveBtn
         });
         if (dlg.ShowDialog(this) == DialogResult.OK) await LoadExpiryAlertsAsync();

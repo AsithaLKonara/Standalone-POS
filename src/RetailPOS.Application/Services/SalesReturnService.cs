@@ -37,8 +37,13 @@ public sealed class SalesReturnService
         string reason,
         long userId,
         DateTime? localDate = null,
+        PaymentMethod refundMethod = PaymentMethod.Cash,
+        long? cashSessionId = null,
         CancellationToken ct = default)
     {
+        if (sale.Status == SaleStatus.Voided)
+            throw new DomainException("Cannot return a voided sale.");
+
         if (returnQtyMilli <= 0)
             throw new ValidationException("Return quantity must be greater than zero.");
 
@@ -71,6 +76,8 @@ public sealed class SalesReturnService
             ReturnDateLocal = (localDate ?? DateTime.Today).ToString("yyyy-MM-dd"),
             CreatedByUserId = userId,
             TotalRefundMinor = lineNetRefund,
+            RefundMethod = refundMethod,
+            CashSessionId = cashSessionId,
             Reason = string.IsNullOrWhiteSpace(reason) ? "Customer return" : reason.Trim(),
             Items = new List<ReturnItem>
             {

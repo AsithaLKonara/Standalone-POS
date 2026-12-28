@@ -1,3 +1,4 @@
+using RetailPOS.Application.Authorization;
 using RetailPOS.Core.Entities;
 using RetailPOS.Core.Exceptions;
 using RetailPOS.Core.Interfaces;
@@ -10,17 +11,20 @@ public sealed class EmployeeService
     private readonly IRolePermissionRepository _roles;
     private readonly IPasswordHasher _hasher;
     private readonly IAuditLogRepository? _audit;
+    private readonly PermissionService _permissions;
 
     public EmployeeService(
         IUserRepository users,
         IRolePermissionRepository roles,
         IPasswordHasher hasher,
-        IAuditLogRepository? audit = null)
+        IAuditLogRepository? audit = null,
+        PermissionService? permissions = null)
     {
         _users = users;
         _roles = roles;
         _hasher = hasher;
         _audit = audit;
+        _permissions = permissions ?? new PermissionService(roles);
     }
 
     public Task<IReadOnlyList<User>> GetEmployeesAsync(bool includeInactive = true, CancellationToken ct = default) =>
@@ -37,6 +41,7 @@ public sealed class EmployeeService
 
     public async Task SaveRolePermissionsAsync(long roleId, IEnumerable<string> permissionKeys, long actorUserId, CancellationToken ct = default)
     {
+        await _permissions.EnsurePermissionAsync(actorUserId, PermissionKeys.UsersManage, ct).ConfigureAwait(false);
         await _roles.SetRolePermissionsAsync(roleId, permissionKeys, ct).ConfigureAwait(false);
         await LogAsync(actorUserId, "role.permissions_updated", "Role", roleId.ToString(), "Updated role permissions.", ct).ConfigureAwait(false);
     }
@@ -53,6 +58,8 @@ public sealed class EmployeeService
         long actorUserId,
         CancellationToken ct = default)
     {
+        await _permissions.EnsurePermissionAsync(actorUserId, PermissionKeys.UsersManage, ct).ConfigureAwait(false);
+
         if (string.IsNullOrWhiteSpace(username) || username.Trim().Length < 3)
             throw new ValidationException("Username must be at least 3 characters.");
         if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
@@ -90,6 +97,8 @@ public sealed class EmployeeService
 
     public async Task UpdateEmployeeAsync(User employee, long actorUserId, CancellationToken ct = default)
     {
+        await _permissions.EnsurePermissionAsync(actorUserId, PermissionKeys.UsersManage, ct).ConfigureAwait(false);
+
         if (string.IsNullOrWhiteSpace(employee.DisplayName))
             throw new ValidationException("Display name is required.");
         if (employee.MaxDiscountPercent < 0m || employee.MaxDiscountPercent > 100m)
@@ -101,6 +110,8 @@ public sealed class EmployeeService
 
     public async Task SetEmployeeActiveAsync(long targetUserId, bool isActive, long actorUserId, CancellationToken ct = default)
     {
+        await _permissions.EnsurePermissionAsync(actorUserId, PermissionKeys.UsersManage, ct).ConfigureAwait(false);
+
         if (!isActive)
         {
             var all = await _users.GetAllAsync(includeInactive: false, ct).ConfigureAwait(false);
@@ -114,6 +125,8 @@ public sealed class EmployeeService
 
     public async Task ResetPasswordByAdminAsync(long targetUserId, string newPassword, long actorUserId, CancellationToken ct = default)
     {
+        await _permissions.EnsurePermissionAsync(actorUserId, PermissionKeys.UsersManage, ct).ConfigureAwait(false);
+
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
             throw new ValidationException("New password must be at least 6 characters.");
 

@@ -195,8 +195,15 @@ public sealed class PurchasingRepository : IPurchasingRepository
         string? notes = null,
         CancellationToken cancellationToken = default)
     {
-        if (items.Count == 0)
+        if (items is null || items.Count == 0)
             throw new ValidationException("At least one item must be received.");
+        foreach (var item in items)
+        {
+            if (item.ReceivedQuantityMilli <= 0)
+                throw new ValidationException("Received quantity must be greater than zero.");
+            if (item.UnitCostMinor < 0)
+                throw new ValidationException("Unit cost cannot be negative.");
+        }
 
         var now = DateTime.UtcNow;
         var nowStr = now.ToString("O");
@@ -225,9 +232,9 @@ public sealed class PurchasingRepository : IPurchasingRepository
                 """
                 INSERT INTO GoodsReceipts (
                     GrnNumber, PurchaseId, SupplierId, SupplierInvoiceNumber,
-                    ReceivedDateUtc, TotalCostMinor, ReceivedByUserId, Notes
+                    ReceivedDateUtc, TotalCostMinor, ReceivedByUserId, Notes, Status
                 ) VALUES (
-                    @GrnNo, @PoId, @SupId, @InvNo, @Now, 0, @UserId, @Notes
+                    @GrnNo, @PoId, @SupId, @InvNo, @Now, 0, @UserId, @Notes, 1
                 );
                 SELECT last_insert_rowid();
                 """,
@@ -242,6 +249,8 @@ public sealed class PurchasingRepository : IPurchasingRepository
             {
                 if (input.ReceivedQuantityMilli <= 0)
                     throw new ValidationException("Received quantity must be greater than zero.");
+                if (input.UnitCostMinor < 0)
+                    throw new ValidationException("Unit cost cannot be negative.");
 
                 var poItem = await conn.QuerySingleOrDefaultAsync<dynamic>(
                     "SELECT * FROM PurchaseItems WHERE PurchaseItemId = @ItemId AND PurchaseId = @PoId;",
@@ -380,6 +389,159 @@ public sealed class PurchasingRepository : IPurchasingRepository
         }
     }
 
+    public async Task ReverseGoodsReceiptAsync(long goodsReceiptId, string reason, long userId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ValidationException("Void reason is required.");
+
+        var trimmedReason = reason.Trim();
+        var nowStr = DateTime.UtcNow.ToString("O");
+
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        using var tx = conn.BeginTransaction(deferred: false);
+        try
+        {
+            var grn = await conn.QuerySingleOrDefaultAsync<dynamic>(
+                "SELECT * FROM GoodsReceipts WHERE GoodsReceiptId = @Id;",
+                new { Id = goodsReceiptId },
+                transaction: tx).ConfigureAwait(false)
+                ?? throw new EntityNotFoundException("GoodsReceipt", goodsReceiptId);
+
+            if ((long)grn.Status != 1)
+                throw new DomainException("Goods receipt has already been voided.");
+
+            long purchaseId = (long)grn.PurchaseId;
+            string grnNumber = (string)grn.GrnNumber;
+
+            var invoices = (await conn.QueryAsync<dynamic>(
+                "SELECT InvoiceId, PaidAmountMinor FROM SupplierInvoices WHERE GoodsReceiptId = @GrnId;",
+                new { GrnId = goodsReceiptId },
+                transaction: tx).ConfigureAwait(false)).ToList();
+
+            foreach (var inv in invoices)
+            {
+                if ((long)inv.PaidAmountMinor != 0)
+                    throw new DomainException("Cannot void a goods receipt whose supplier invoice has payments recorded.");
+            }
+
+            var grnItems = (await conn.QueryAsync<dynamic>(
+                "SELECT * FROM GoodsReceiptItems WHERE GoodsReceiptId = @GrnId;",
+                new { GrnId = goodsReceiptId },
+                transaction: tx).ConfigureAwait(false)).ToList();
+
+            foreach (var item in grnItems)
+            {
+                long? batchId = (long?)item.BatchId;
+                if (batchId.HasValue)
+                {
+                    var batch = await conn.QuerySingleOrDefaultAsync<dynamic>(
+                        "SELECT BatchId, ReceivedQuantityMilli, RemainingQuantityMilli FROM StockBatches WHERE BatchId = @BatchId;",
+                        new { BatchId = batchId.Value },
+                        transaction: tx).ConfigureAwait(false)
+                        ?? throw new EntityNotFoundException("StockBatch", batchId.Value);
+
+                    if ((long)batch.RemainingQuantityMilli != (long)batch.ReceivedQuantityMilli ||
+                        (long)batch.RemainingQuantityMilli != (long)item.ReceivedQuantityMilli)
+                    {
+                        throw new DomainException("Cannot void goods receipt because stock from one or more batches has already been sold, adjusted, or transferred.");
+                    }
+                }
+            }
+
+            foreach (var item in grnItems)
+            {
+                long receivedQty = (long)item.ReceivedQuantityMilli;
+                long unitCost = (long)item.UnitCostMinor;
+                long productId = (long)item.ProductId;
+                long? batchId = (long?)item.BatchId;
+                long? purchaseItemId = (long?)item.PurchaseItemId;
+
+                if (batchId.HasValue)
+                {
+                    await conn.ExecuteAsync(
+                        """
+                        UPDATE StockBatches
+                        SET RemainingQuantityMilli = 0,
+                            Status = 4
+                        WHERE BatchId = @BatchId;
+                        """,
+                        new { BatchId = batchId.Value },
+                        transaction: tx).ConfigureAwait(false);
+
+                    await conn.ExecuteAsync(
+                        """
+                        INSERT INTO StockMovements (
+                            ProductId, BatchId, MovementType, QuantityChangeMilli, UnitCostMinor,
+                            ReferenceType, ReferenceId, Reason, CreatedAtUtc, CreatedByUserId
+                        ) VALUES (
+                            @ProductId, @BatchId, @Type, @Qty, @Cost,
+                            'GrnVoid', @RefId, @Reason, @Now, @UserId
+                        );
+                        """,
+                        new
+                        {
+                            ProductId = productId,
+                            BatchId = batchId.Value,
+                            Type = (int)StockMovementType.ManualAdjustment,
+                            Qty = -receivedQty,
+                            Cost = unitCost,
+                            RefId = grnNumber,
+                            Reason = $"GRN void: {trimmedReason}",
+                            Now = nowStr,
+                            UserId = userId
+                        },
+                        transaction: tx).ConfigureAwait(false);
+                }
+
+                if (purchaseItemId.HasValue)
+                {
+                    await conn.ExecuteAsync(
+                        "UPDATE PurchaseItems SET ReceivedQuantityMilli = MAX(0, ReceivedQuantityMilli - @Qty) WHERE PurchaseItemId = @Id;",
+                        new { Qty = receivedQty, Id = purchaseItemId.Value },
+                        transaction: tx).ConfigureAwait(false);
+                }
+            }
+
+            var totalReceived = await conn.ExecuteScalarAsync<long>(
+                "SELECT COALESCE(SUM(ReceivedQuantityMilli), 0) FROM PurchaseItems WHERE PurchaseId = @PoId;",
+                new { PoId = purchaseId },
+                transaction: tx).ConfigureAwait(false);
+
+            var newPoStatus = totalReceived == 0
+                ? (int)PurchaseOrderStatus.Approved
+                : (int)PurchaseOrderStatus.PartiallyReceived;
+
+            await conn.ExecuteAsync(
+                "UPDATE Purchases SET Status = @Status, UpdatedAtUtc = @Now WHERE PurchaseId = @PoId;",
+                new { Status = newPoStatus, Now = nowStr, PoId = purchaseId },
+                transaction: tx).ConfigureAwait(false);
+
+            await conn.ExecuteAsync(
+                "UPDATE SupplierInvoices SET TotalAmountMinor = 0, Status = @Status WHERE GoodsReceiptId = @GrnId;",
+                new { Status = (int)SupplierPaymentStatus.Paid, GrnId = goodsReceiptId },
+                transaction: tx).ConfigureAwait(false);
+
+            await conn.ExecuteAsync(
+                """
+                UPDATE GoodsReceipts
+                SET Status = 2,
+                    VoidedAtUtc = @Now,
+                    VoidedByUserId = @UserId,
+                    VoidReason = @Reason
+                WHERE GoodsReceiptId = @Id;
+                """,
+                new { Now = nowStr, UserId = userId, Reason = trimmedReason, Id = goodsReceiptId },
+                transaction: tx).ConfigureAwait(false);
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     public async Task<IReadOnlyList<SupplierInvoice>> GetSupplierInvoicesAsync(long? supplierId = null, bool unpaidOnly = false, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -457,6 +619,36 @@ public sealed class PurchasingRepository : IPurchasingRepository
                 new { Paid = newPaid, Status = newStatus, Id = invoiceId },
                 transaction: tx).ConfigureAwait(false);
 
+            long? purchaseId = (long?)inv.PurchaseId;
+            if (purchaseId.HasValue)
+            {
+                var poRow = await conn.QuerySingleOrDefaultAsync<dynamic>(
+                    "SELECT PaidAmountMinor, TotalCostMinor FROM Purchases WHERE PurchaseId = @PoId;",
+                    new { PoId = purchaseId.Value },
+                    transaction: tx).ConfigureAwait(false);
+                if (poRow is not null)
+                {
+                    var poNewPaid = (long)poRow.PaidAmountMinor + amountMinor;
+                    var poTotal = (long)poRow.TotalCostMinor;
+                    var poPayStatus = poNewPaid <= 0
+                        ? (int)SupplierPaymentStatus.Unpaid
+                        : poNewPaid >= poTotal
+                            ? (int)SupplierPaymentStatus.Paid
+                            : (int)SupplierPaymentStatus.Partial;
+
+                    await conn.ExecuteAsync(
+                        """
+                        UPDATE Purchases
+                        SET PaidAmountMinor = @Paid,
+                            PaymentStatus = @PayStatus,
+                            UpdatedAtUtc = @Now
+                        WHERE PurchaseId = @PoId;
+                        """,
+                        new { Paid = poNewPaid, PayStatus = poPayStatus, Now = now, PoId = purchaseId.Value },
+                        transaction: tx).ConfigureAwait(false);
+                }
+            }
+
             var payId = await conn.ExecuteScalarAsync<long>(
                 """
                 INSERT INTO SupplierPayments (
@@ -487,31 +679,31 @@ public sealed class PurchasingRepository : IPurchasingRepository
                 new { Type = acctType },
                 transaction: tx).ConfigureAwait(false);
 
-            if (acctId.HasValue)
-            {
-                await conn.ExecuteAsync(
-                    """
-                    INSERT INTO CashMovements (
-                        CashSessionId, AccountId, MovementType, AmountMinor,
-                        ReferenceType, ReferenceId, Reason, CreatedByUserId, CreatedAtUtc
-                    ) VALUES (
-                        @SessionId, @AcctId, @MoveType, @Amount,
-                        'SupplierPayment', @RefId, @Reason, @UserId, @Now
-                    );
-                    """,
-                    new
-                    {
-                        SessionId = method == PaymentMethod.Cash ? cashSessionId : null,
-                        AcctId = acctId.Value,
-                        MoveType = (int)CashMovementType.SupplierPayment,
-                        Amount = -amountMinor,
-                        RefId = (string)inv.InvoiceNumber,
-                        Reason = notes ?? $"Supplier payment ({method})",
-                        UserId = userId,
-                        Now = now
-                    },
-                    transaction: tx).ConfigureAwait(false);
-            }
+            if (!acctId.HasValue)
+                throw new DomainException($"No active financial account found for payment method '{method}'.");
+
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO CashMovements (
+                    CashSessionId, AccountId, MovementType, AmountMinor,
+                    ReferenceType, ReferenceId, Reason, CreatedByUserId, CreatedAtUtc
+                ) VALUES (
+                    @SessionId, @AcctId, @MoveType, @Amount,
+                    'SupplierPayment', @RefId, @Reason, @UserId, @Now
+                );
+                """,
+                new
+                {
+                    SessionId = method == PaymentMethod.Cash ? cashSessionId : null,
+                    AcctId = acctId.Value,
+                    MoveType = (int)CashMovementType.SupplierPayment,
+                    Amount = -amountMinor,
+                    RefId = (string)inv.InvoiceNumber,
+                    Reason = notes ?? $"Supplier payment ({method})",
+                    UserId = userId,
+                    Now = now
+                },
+                transaction: tx).ConfigureAwait(false);
 
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             return payId;
@@ -857,6 +1049,10 @@ public sealed class StockControlRepository : IStockControlRepository
                 transaction: tx).ConfigureAwait(false)
                 ?? throw new EntityNotFoundException("StockBatch", sourceBatchId);
 
+            long srcStatus = (long)src.Status;
+            if (srcStatus is (long)BatchStatus.Blocked or (long)BatchStatus.Expired or (long)BatchStatus.Depleted)
+                throw new DomainException($"Cannot transfer stock from a {(BatchStatus)srcStatus} batch.");
+
             long remaining = (long)src.RemainingQuantityMilli;
             if (quantityMilli > remaining)
                 throw new InsufficientStockException((long)src.ProductId, (string)src.BatchNumber, quantityMilli, remaining);
@@ -884,7 +1080,7 @@ public sealed class StockControlRepository : IStockControlRepository
                     ExpiryDate, ReceivedAtUtc, Status, LocationId
                 ) VALUES (
                     @BatchNo, @ProductId, @SupId, @PoId, @PoRef,
-                    @Qty, @Qty, @Cost, @Expiry, @Now, 1, @ToLoc
+                    @Qty, @Qty, @Cost, @Expiry, @Now, @Status, @ToLoc
                 );
                 SELECT last_insert_rowid();
                 """,
@@ -899,6 +1095,7 @@ public sealed class StockControlRepository : IStockControlRepository
                     Cost = (long)src.UnitCostMinor,
                     Expiry = (string?)src.ExpiryDate,
                     Now = nowStr,
+                    Status = srcStatus,
                     ToLoc = toLocationId
                 },
                 transaction: tx).ConfigureAwait(false);

@@ -89,6 +89,8 @@ public sealed class ReturnRecord
     public DateTime CreatedAtUtc { get; set; }
     public long CreatedByUserId { get; set; }
     public long TotalRefundMinor { get; set; }
+    public PaymentMethod RefundMethod { get; set; } = PaymentMethod.Cash;
+    public long? CashSessionId { get; set; }
     public string? Reason { get; set; }
 
     public List<ReturnItem> Items { get; set; } = new();

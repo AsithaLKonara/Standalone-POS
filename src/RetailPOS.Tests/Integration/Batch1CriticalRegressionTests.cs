@@ -340,7 +340,10 @@ public sealed class Batch1CriticalRegressionTests : IDisposable
         var (adminId, product, _, salesRepo) = await SeedCatalogAsync(sellingPrice: 500m, initialQty: 50m);
         var userRepo = new UserRepository(_factory);
         var rpRepo = new RolePermissionRepository(_factory);
-        var managerRole = Assert.Single(await rpRepo.GetRolesAsync(), r => r.Name == "Manager");
+        var roles = await rpRepo.GetRolesAsync();
+        var ownerRole = Assert.Single(roles, r => r.Name == "Owner");
+        await rpRepo.AssignUserRoleAsync(adminId, ownerRole.RoleId);
+        var managerRole = Assert.Single(roles, r => r.Name == "Manager");
         var empSvc = new EmployeeService(userRepo, rpRepo, new Pbkdf2PasswordHasher(10_000));
         var secondUserId = await empSvc.CreateEmployeeAsync(
             "supervisor",

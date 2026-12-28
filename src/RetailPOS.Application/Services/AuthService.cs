@@ -15,17 +15,20 @@ public sealed class AuthService
     private readonly IPasswordHasher _hasher;
     private readonly IAuditLogRepository? _auditLogs;
     private readonly Func<DateTime> _utcNow;
+    private readonly IRolePermissionRepository? _roles;
 
     public AuthService(
         IUserRepository users,
         IPasswordHasher hasher,
         IAuditLogRepository? auditLogs = null,
-        Func<DateTime>? utcNow = null)
+        Func<DateTime>? utcNow = null,
+        IRolePermissionRepository? roles = null)
     {
         _users = users;
         _hasher = hasher;
         _auditLogs = auditLogs;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _roles = roles;
     }
 
     public async Task<bool> RequiresInitialSetupAsync(CancellationToken cancellationToken = default) =>
@@ -48,6 +51,13 @@ public sealed class AuthService
         var recoveryHash = _hasher.HashSecret(NormalizeRecoveryCode(recoveryCode));
         var now = _utcNow();
 
+        long? ownerRoleId = null;
+        if (_roles is not null)
+        {
+            var allRoles = await _roles.GetRolesAsync(cancellationToken).ConfigureAwait(false);
+            ownerRoleId = allRoles.FirstOrDefault(r => string.Equals(r.Name, "Owner", StringComparison.OrdinalIgnoreCase))?.RoleId;
+        }
+
         var user = new User
         {
             Username = username.Trim(),
@@ -57,6 +67,7 @@ public sealed class AuthService
             HashIterations = pwHash.Iterations,
             RecoveryCodeHash = recoveryHash.HashBase64,
             RecoveryCodeSalt = recoveryHash.SaltBase64,
+            RoleId = ownerRoleId,
             IsActive = true,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
