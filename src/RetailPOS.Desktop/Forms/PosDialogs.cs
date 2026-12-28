@@ -16,9 +16,13 @@ namespace RetailPOS.Desktop.Forms;
 public sealed class PaymentDialog : Form
 {
     public List<CheckoutPaymentInput> Payments { get; } = new();
+    public long CardSurchargeMinor { get; private set; }
 
     private readonly long _totalMinor;
+    private readonly decimal _cardSurchargePercent;
     private readonly Customer? _customer;
+    private readonly Label _dueAmountLbl;
+    private readonly Label _surchargeLbl;
     private readonly Label _cashValueLbl;
     private readonly Label _cardValueLbl;
     private readonly Label _otherValueLbl;
@@ -36,9 +40,10 @@ public sealed class PaymentDialog : Form
     private string _otherText = "0";
     private bool _replaceOnNextDigit = true;
 
-    public PaymentDialog(long totalMinor, Customer? customer = null)
+    public PaymentDialog(long totalMinor, Customer? customer = null, decimal cardSurchargePercent = 0m)
     {
         _totalMinor = totalMinor;
+        _cardSurchargePercent = Math.Clamp(cardSurchargePercent, 0m, 20m);
         _customer = customer;
         _cashText = Money.FromMinorUnits(totalMinor).ToString("0.00");
 
@@ -61,14 +66,24 @@ public sealed class PaymentDialog : Form
         totalCard.Size = new Size(428, 86);
         totalCard.BackColor = XonitTheme.PrimarySoft;
         totalCard.Controls.Add(XonitTheme.CreateFieldLabel("TOTAL AMOUNT DUE", 14, 10));
-        totalCard.Controls.Add(new Label
+        _dueAmountLbl = new Label
         {
             Text = Money.Format(totalMinor),
-            Font = new Font("Segoe UI", 26f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 24f, FontStyle.Bold),
             ForeColor = XonitTheme.Primary,
-            Location = new Point(12, 28),
+            Location = new Point(12, 26),
             AutoSize = true
-        });
+        };
+        _surchargeLbl = new Label
+        {
+            Text = string.Empty,
+            Font = new Font("Segoe UI", 8.25f, FontStyle.Bold),
+            ForeColor = XonitTheme.Warning,
+            Location = new Point(14, 64),
+            Size = new Size(400, 18)
+        };
+        totalCard.Controls.Add(_dueAmountLbl);
+        totalCard.Controls.Add(_surchargeLbl);
         if (customer is not null)
         {
             totalCard.Controls.Add(new Label
@@ -256,7 +271,12 @@ public sealed class PaymentDialog : Form
         _otherText = "0";
 
         if (mode == "Cash") { _cashText = full; _activeField = "Cash"; }
-        else if (mode == "Card") { _cardText = full; _activeField = "Card"; }
+        else if (mode == "Card")
+        {
+            var fee = Money.CalculatePercentageMinor(_totalMinor, _cardSurchargePercent);
+            _cardText = Money.FromMinorUnits(_totalMinor + fee).ToString("0.00");
+            _activeField = "Card";
+        }
         else if (mode is "Bank" or "Credit" or "StoreCredit") { _otherText = full; _activeField = "Other"; }
         else if (mode == "Split") { _cashText = full; _activeField = "Cash"; }
 
@@ -331,8 +351,27 @@ public sealed class PaymentDialog : Form
         decimal.TryParse(_cashText, out var cash);
         decimal.TryParse(_cardText, out var card);
         decimal.TryParse(_otherText, out var other);
-        var paid = Money.ToMinorUnits(Math.Max(0m, cash)) + Money.ToMinorUnits(Math.Max(0m, card)) + Money.ToMinorUnits(Math.Max(0m, other));
-        var diff = paid - _totalMinor;
+        var cashMinor = Money.ToMinorUnits(Math.Max(0m, cash));
+        var cardMinor = Money.ToMinorUnits(Math.Max(0m, card));
+        var otherMinor = Money.ToMinorUnits(Math.Max(0m, other));
+
+        // Calculate card surcharge/interest fee when paying by card (Card mode or Split with card portion)
+        var cardFeeMinor = 0L;
+        if (_cardSurchargePercent > 0m && (_activeMode == "Card" || cardMinor > 0))
+        {
+            var baseForCard = _activeMode == "Card" ? _totalMinor : Math.Min(cardMinor, Math.Max(0L, _totalMinor - cashMinor - otherMinor));
+            cardFeeMinor = Money.CalculatePercentageMinor(baseForCard, _cardSurchargePercent);
+        }
+        CardSurchargeMinor = cardFeeMinor;
+        var effectiveDue = _totalMinor + cardFeeMinor;
+
+        _dueAmountLbl.Text = Money.Format(effectiveDue);
+        _surchargeLbl.Text = cardFeeMinor > 0
+            ? $"Includes {_cardSurchargePercent:0.##}% card fee: +{Money.Format(cardFeeMinor)} (Bill: {Money.Format(_totalMinor)})"
+            : string.Empty;
+
+        var paid = cashMinor + cardMinor + otherMinor;
+        var diff = paid - effectiveDue;
         if (diff >= 0)
         {
             _changeLabel.ForeColor = XonitTheme.SuccessText;
@@ -354,9 +393,10 @@ public sealed class PaymentDialog : Form
         var cardMinor = Money.ToMinorUnits(Math.Max(0m, card));
         var otherMinor = Money.ToMinorUnits(Math.Max(0m, other));
 
-        if (cashMinor + cardMinor + otherMinor < _totalMinor)
+        var effectiveDue = _totalMinor + CardSurchargeMinor;
+        if (cashMinor + cardMinor + otherMinor < effectiveDue)
         {
-            MessageBox.Show("Total payment is less than the amount due.", "Insufficient Payment", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show($"Total payment is less than the amount due ({Money.Format(effectiveDue)}).", "Insufficient Payment", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -374,9 +414,12 @@ public sealed class PaymentDialog : Form
         }
 
         var refText = string.IsNullOrWhiteSpace(_refBox.Text) ? null : _refBox.Text.Trim();
+        var cardRef = CardSurchargeMinor > 0
+            ? (string.IsNullOrWhiteSpace(refText) ? $"Card Fee {_cardSurchargePercent:0.##}%: {Money.Format(CardSurchargeMinor)}" : $"{refText} | Card Fee {_cardSurchargePercent:0.##}%: {Money.Format(CardSurchargeMinor)}")
+            : refText;
         Payments.Clear();
         if (cashMinor > 0) Payments.Add(new CheckoutPaymentInput(PaymentMethod.Cash, cashMinor));
-        if (cardMinor > 0) Payments.Add(new CheckoutPaymentInput(PaymentMethod.Card, cardMinor, refText));
+        if (cardMinor > 0) Payments.Add(new CheckoutPaymentInput(PaymentMethod.Card, cardMinor, cardRef));
         if (otherMinor > 0) Payments.Add(new CheckoutPaymentInput(otherMethod, otherMinor, refText));
 
         DialogResult = DialogResult.OK;

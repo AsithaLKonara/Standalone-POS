@@ -554,6 +554,20 @@ public sealed class AppServices : IDisposable
         return !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
     }
 
+    public async Task<decimal> GetCardSurchargePercentAsync(CancellationToken cancellationToken = default)
+    {
+        var raw = await Settings.GetValueAsync("payment.card_surcharge_percent", cancellationToken).ConfigureAwait(false);
+        return decimal.TryParse(raw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var pct)
+            ? Math.Clamp(pct, 0m, 20m)
+            : 0m;
+    }
+
+    public async Task SetCardSurchargePercentAsync(decimal percent, CancellationToken cancellationToken = default)
+    {
+        var clamped = Math.Clamp(percent, 0m, 20m);
+        await Settings.SetValueAsync("payment.card_surcharge_percent", clamped.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<string?> GetStoreTinAsync(CancellationToken cancellationToken = default) =>
         await Settings.GetValueAsync("store.tin", cancellationToken).ConfigureAwait(false);
 

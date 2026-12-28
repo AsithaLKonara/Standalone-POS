@@ -1446,7 +1446,8 @@ public sealed class PosView : UserControl
         var autoPromoDiscount = _cart.BillDiscountType == DiscountType.None ? _lastPromoEval.TotalDiscountMinor : 0L;
         var payableTotal = Math.Max(0L, _cart.CalculateTotals().TotalMinor - autoPromoDiscount);
 
-        using var payDlg = new PaymentDialog(payableTotal, _selectedCustomer);
+        var cardFeePct = await _services.GetCardSurchargePercentAsync();
+        using var payDlg = new PaymentDialog(payableTotal, _selectedCustomer, cardFeePct);
         if (payDlg.ShowDialog(this) != DialogResult.OK) return;
 
         try

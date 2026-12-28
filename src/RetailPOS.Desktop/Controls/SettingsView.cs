@@ -40,6 +40,7 @@ public sealed class SettingsView : UserControl
     private readonly ComboBox _scalePortCombo;
     private readonly ComboBox _drawerTargetCombo;
     private readonly CheckBox _autoOpenDisplayCheck;
+    private readonly NumericUpDown _cardFeeBox;
     private readonly TextBox _backupDirBox;
     private readonly TextBox _dailyBackupPathBox;
     private readonly CheckBox _autoDailyBackupCheck;
@@ -224,7 +225,7 @@ public sealed class SettingsView : UserControl
         var hardwareTab = new TabPage("Hardware & Display") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
         var hardwareCard = XonitTheme.CreateCard(new Padding(20));
         hardwareCard.Location = new Point(12, 12);
-        hardwareCard.Size = new Size(760, 290);
+        hardwareCard.Size = new Size(760, 344);
 
         _scalePortCombo = new ComboBox { Location = new Point(175, 24), Width = 200, DropDownStyle = ComboBoxStyle.DropDown };
         var refreshPortsBtn = XonitTheme.CreateSecondaryButton("Refresh Ports", 30);
@@ -252,17 +253,36 @@ public sealed class SettingsView : UserControl
         barcodeApiBtn.Width = 280;
         barcodeApiBtn.Click += async (_, _) => await OpenBarcodeApiSettingsDialogAsync();
 
+        _cardFeeBox = new NumericUpDown
+        {
+            Location = new Point(175, 204),
+            Width = 110,
+            Minimum = 0m,
+            Maximum = 20m,
+            DecimalPlaces = 2,
+            Increment = 0.25m,
+            Value = 0m
+        };
+        var cardFeeHint = new Label
+        {
+            Text = "% added automatically when paying by Card (0 = no fee)",
+            Location = new Point(296, 207),
+            AutoSize = true,
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
+
         var hwHint = new Label
         {
             Text = "Drawer Target uses a raw port (e.g. COM3 or \\\\.\\USB001). Leave blank to share the Printer Target.\nBarcode APIs configure optional non-food (UPCitemdb), books (Open Library), and Verified by GS1 lookups.",
-            Location = new Point(24, 206),
+            Location = new Point(24, 246),
             Size = new Size(700, 38),
             ForeColor = XonitTheme.TextSecondary,
             Font = XonitTheme.SmallFont
         };
 
         var saveHwBtn = XonitTheme.CreatePrimaryButton("Save Hardware Settings", 42);
-        saveHwBtn.Location = new Point(24, 238);
+        saveHwBtn.Location = new Point(24, 290);
         saveHwBtn.Width = 210;
         saveHwBtn.Click += async (_, _) => await SaveSettingsAsync();
 
@@ -272,6 +292,7 @@ public sealed class SettingsView : UserControl
             XonitTheme.CreateFieldLabel("DRAWER TARGET", 24, 72), _drawerTargetCombo, testDrawerBtn,
             _autoOpenDisplayCheck,
             XonitTheme.CreateFieldLabel("BARCODE APIS", 24, 162), barcodeApiBtn,
+            XonitTheme.CreateFieldLabel("CARD FEE / INTEREST", 24, 207), _cardFeeBox, cardFeeHint,
             hwHint,
             saveHwBtn
         });
@@ -522,6 +543,7 @@ public sealed class SettingsView : UserControl
         _scalePortCombo.Text = await _services.Settings.GetValueAsync("scale.port") ?? "COM3";
         _drawerTargetCombo.Text = await _services.Settings.GetValueAsync("drawer.target") ?? string.Empty;
         _autoOpenDisplayCheck.Checked = string.Equals(await _services.Settings.GetValueAsync("display.auto_open"), "true", StringComparison.OrdinalIgnoreCase);
+        _cardFeeBox.Value = await _services.GetCardSurchargePercentAsync();
         _backupDirBox.Text = await _services.Settings.GetValueAsync("backup.directory") ?? _services.Paths.ManualBackupsDirectory;
         _autoDailyBackupCheck.Checked = await _services.IsAutoDailyBackupEnabledAsync();
         _dailyBackupPathBox.Text = _services.Paths.DailyBackupsDirectory;
@@ -698,6 +720,7 @@ public sealed class SettingsView : UserControl
         await _services.Settings.SetValueAsync("scale.port", _scalePortCombo.Text.Trim());
         await _services.Settings.SetValueAsync("drawer.target", _drawerTargetCombo.Text.Trim());
         await _services.Settings.SetValueAsync("display.auto_open", _autoOpenDisplayCheck.Checked ? "true" : "false");
+        await _services.SetCardSurchargePercentAsync(_cardFeeBox.Value);
         await _services.Settings.SetValueAsync("backup.directory", _backupDirBox.Text.Trim());
         await _services.Settings.SetValueAsync("backup.auto_daily_enabled", _autoDailyBackupCheck.Checked ? "true" : "false");
         await _services.RefreshCheckoutServiceAsync();
