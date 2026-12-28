@@ -2,7 +2,7 @@ using System.Drawing;
 
 namespace RetailPOS.Desktop.Components;
 
-public sealed record NavItem(string Key, string Label, string ShortIcon);
+public sealed record NavItem(string Key, string Label, string ShortIcon, string Group = "GENERAL");
 
 /// <summary>
 /// Collapsible V2 sidebar supporting all 12 modules (expanded 228px / compact 64px).
@@ -19,6 +19,7 @@ public sealed class AppSidebar : Panel
     private readonly Button _lockBtn;
     private readonly FlowLayoutPanel _navPanel;
     private readonly Dictionary<string, (Button Button, NavItem Item)> _buttons = new();
+    private readonly List<(string Group, Label Header)> _groupHeaders = new();
     private bool _isCompact;
     private string _activeKey = "dashboard";
 
@@ -101,14 +102,32 @@ public sealed class AppSidebar : Panel
         _navPanel.MouseEnter += (_, _) => { if (!_navPanel.Focused) _navPanel.Focus(); };
 
         var toolTip = new ToolTip();
+        string? lastGroup = null;
         foreach (var item in items)
         {
+            if (!string.Equals(lastGroup, item.Group, StringComparison.Ordinal))
+            {
+                lastGroup = item.Group;
+                var groupHeader = new Label
+                {
+                    Text = item.Group.ToUpperInvariant(),
+                    ForeColor = Color.FromArgb(113, 113, 122),
+                    Font = new Font("Segoe UI", 7.75f, FontStyle.Bold),
+                    Size = new Size(ExpandedWidth - 16, 22),
+                    Padding = new Padding(10, 8, 0, 0),
+                    Margin = new Padding(0, _groupHeaders.Count == 0 ? 2 : 6, 0, 2),
+                    BackColor = XonitTheme.DarkNavy
+                };
+                _navPanel.Controls.Add(groupHeader);
+                _groupHeaders.Add((item.Group, groupHeader));
+            }
+
             var btn = new Button
             {
                 Text = string.Empty,
                 Tag = item.Key,
                 Size = new Size(ExpandedWidth - 16, TouchMetrics.NavItemHeight),
-                Margin = new Padding(0, 0, 0, 4),
+                Margin = new Padding(0, 0, 0, 2),
                 FlatStyle = FlatStyle.Flat,
                 ForeColor = Color.FromArgb(244, 244, 245),
                 BackColor = XonitTheme.DarkNavy,
@@ -177,12 +196,18 @@ public sealed class AppSidebar : Panel
 
     /// <summary>
     /// Restricts visible sidebar navigation items for RBAC (pass null to allow all items).
+    /// Automatically hides group headers when all items in a group are hidden.
     /// </summary>
     public void ApplyAllowedKeys(ISet<string>? allowedKeys)
     {
         _navPanel.SuspendLayout();
         foreach (var (k, entry) in _buttons)
             entry.Button.Visible = allowedKeys is null || allowedKeys.Contains(k);
+        foreach (var (group, header) in _groupHeaders)
+        {
+            header.Visible = !_isCompact && _buttons.Values.Any(v =>
+                string.Equals(v.Item.Group, group, StringComparison.Ordinal) && v.Button.Visible);
+        }
         _navPanel.ResumeLayout();
     }
 
@@ -205,6 +230,11 @@ public sealed class AppSidebar : Panel
         _brandLogo.Visible = !_isCompact;
         _brandTitle.Visible = !_isCompact;
         _brandSub.Visible = !_isCompact;
+        foreach (var (group, header) in _groupHeaders)
+        {
+            header.Visible = !_isCompact && _buttons.Values.Any(v =>
+                string.Equals(v.Item.Group, group, StringComparison.Ordinal) && v.Button.Visible);
+        }
         _toggleBtn.Text = _isCompact ? "»" : "«";
         _toggleBtn.Location = new Point(_isCompact ? 16 : ExpandedWidth - 52, 14);
         _lockBtn.Text = _isCompact ? "⊗" : "⊗  Lock Terminal";

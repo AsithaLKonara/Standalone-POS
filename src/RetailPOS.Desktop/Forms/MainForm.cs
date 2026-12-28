@@ -35,6 +35,8 @@ public sealed class MainForm : Form, IMessageFilter
     private FormWindowState _prevWindowState = FormWindowState.Normal;
     private FormBorderStyle _prevBorderStyle = FormBorderStyle.Sizable;
     private readonly TouchButton _fullscreenBtn;
+    private readonly TouchButton _notifBtn;
+    private int _notifCount;
 
     public MainForm(AppServices services, User currentUser, bool kioskMode = false)
     {
@@ -54,24 +56,24 @@ public sealed class MainForm : Form, IMessageFilter
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
 
-        // V5 Touch-First 15-module collapsible navigation sidebar (monochrome geometric glyphs)
+        // Categorized desktop navigation sidebar (all 15 modules grouped logically)
         var navItems = new NavItem[]
         {
-            new("pos", "Point of Sale", "⊞"),
-            new("dashboard", "Dashboard", "⌂"),
-            new("products", "Products", "◫"),
-            new("inventory", "Inventory", "▤"),
-            new("purchasing", "Purchasing", "⇄"),
-            new("suppliers", "Suppliers", "◈"),
-            new("customers", "Customers", "◎"),
-            new("promotions", "Promotions", "%"),
-            new("finance", "Finance", "¤"),
-            new("reports", "Reports", "▥"),
-            new("lossprevention", "Security", "⚑"),
-            new("employees", "Employees", "◈"),
-            new("hardware", "Hardware", "▣"),
-            new("settings", "Settings", "≡"),
-            new("admin", "Admin", "⛨")
+            new("pos", "Point of Sale", "⊞", "Sales"),
+            new("dashboard", "Dashboard", "⌂", "Sales"),
+            new("products", "Products", "◫", "Catalog & Stock"),
+            new("inventory", "Inventory", "▤", "Catalog & Stock"),
+            new("purchasing", "Purchasing", "⇄", "Catalog & Stock"),
+            new("suppliers", "Suppliers", "◈", "Catalog & Stock"),
+            new("customers", "Customers", "◎", "Customers"),
+            new("promotions", "Promotions", "%", "Customers"),
+            new("finance", "Finance", "¤", "Finance & Reports"),
+            new("reports", "Reports", "▥", "Finance & Reports"),
+            new("lossprevention", "Security", "⚑", "System"),
+            new("employees", "Employees", "◈", "System"),
+            new("hardware", "Hardware", "▣", "System"),
+            new("settings", "Settings", "≡", "System"),
+            new("admin", "Admin", "⛨", "System")
         };
 
         _sidebar = new AppSidebar(navItems);
@@ -136,6 +138,14 @@ public sealed class MainForm : Form, IMessageFilter
         _fullscreenBtn.Click += (_, _) => ToggleFullscreen();
         new ToolTip().SetToolTip(_fullscreenBtn, "Toggle Fullscreen Mode (F11)");
 
+        _notifBtn = TouchButton.Secondary("🔔 0", 36);
+        _notifBtn.Width = 74;
+        _notifBtn.Font = XonitTheme.SmallBoldFont;
+        _notifBtn.Margin = new Padding(6, 0, 0, 0);
+        _notifBtn.AccessibleName = "Notifications and Alerts";
+        _notifBtn.Click += async (_, _) => await OpenNotificationsDropdownAsync();
+        new ToolTip().SetToolTip(_notifBtn, "View Low Stock, Expiry, Backup & Shift Alerts");
+
         _userLabel = new Label
         {
             Text = $"{_currentUser.DisplayName}",
@@ -151,6 +161,7 @@ public sealed class MainForm : Form, IMessageFilter
         rightBar.Controls.Add(quickSaleBtn);
         rightBar.Controls.Add(closeShiftBtn);
         rightBar.Controls.Add(_fullscreenBtn);
+        rightBar.Controls.Add(_notifBtn);
         rightBar.Controls.Add(_userLabel);
         rightBar.Controls.Add(versionBadge);
 
@@ -240,6 +251,129 @@ public sealed class MainForm : Form, IMessageFilter
         var backupHealth = _services.CheckBackupHealth(24.0);
         if (!backupHealth.IsHealthy)
             Notify($"Backup Alert: {backupHealth.Message}", isError: true);
+
+        Shown += async (_, _) => await RefreshNotificationBadgeAsync();
+    }
+
+    private async Task<List<(string Severity, string Title, string Detail, Action OnOpen)>> CollectNotificationsAsync()
+    {
+        var items = new List<(string Severity, string Title, string Detail, Action OnOpen)>();
+        try
+        {
+            var today = DateTime.Today;
+            var kpis = await _services.Reports.GetKpisForRangeAsync(
+                today.ToString("yyyy-MM-dd"),
+                today.ToString("yyyy-MM-dd"),
+                today);
+
+            if (kpis.LowStockCount > 0)
+                items.Add(("WARN", $"{kpis.LowStockCount} Low Stock Product(s)", "Items are at or below their reorder level.", () => OpenInventoryWithMode(InventoryInitialMode.LowStockAlerts)));
+
+            var expiryTotal = kpis.ExpiredBatchCount + kpis.CriticalExpiryCount;
+            if (expiryTotal > 0)
+                items.Add(("ERR", $"{expiryTotal} Expiry Alert(s)", $"{kpis.ExpiredBatchCount} expired, {kpis.CriticalExpiryCount} critical (<= 7 days).", () => OpenInventoryWithMode(InventoryInitialMode.ExpiryAlerts)));
+        }
+        catch { }
+
+        try
+        {
+            var backup = _services.CheckBackupHealth(24.0);
+            if (!backup.IsHealthy)
+                items.Add(("ERR", "Backup Reminder", backup.Message, () => Navigate("settings", "Settings")));
+        }
+        catch { }
+
+        try
+        {
+            var shift = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
+            if (shift is null)
+                items.Add(("WARN", "No Active Shift Open", "Open a morning shift before completing daily sales.", async () => await CloseShiftFromHeaderAsync()));
+        }
+        catch { }
+
+        try
+        {
+            var lic = await _services.ValidateStoredLicenseAsync();
+            if (!lic.IsValid)
+                items.Add(("ERR", "License Attention Needed", lic.Error ?? "Activate your terminal license.", () => Navigate("settings", "Settings")));
+        }
+        catch { }
+
+        return items;
+    }
+
+    private async Task RefreshNotificationBadgeAsync()
+    {
+        var list = await CollectNotificationsAsync();
+        _notifCount = list.Count;
+        var hasErr = list.Any(i => i.Severity == "ERR");
+        if (_notifCount > 0)
+        {
+            _notifBtn.Text = $"🔔 {_notifCount}";
+            _notifBtn.FillColor = hasErr ? XonitTheme.DangerSoft : XonitTheme.WarningSoft;
+            _notifBtn.TextColor = hasErr ? XonitTheme.Danger : XonitTheme.Warning;
+            _notifBtn.BorderColor = hasErr ? XonitTheme.Danger : ColorTranslator.FromHtml("#F59E0B");
+        }
+        else
+        {
+            _notifBtn.Text = "🔔 0";
+            _notifBtn.FillColor = XonitTheme.Surface;
+            _notifBtn.TextColor = XonitTheme.TextSecondary;
+            _notifBtn.BorderColor = XonitTheme.BorderStrong;
+        }
+        _notifBtn.Invalidate();
+    }
+
+    private async Task OpenNotificationsDropdownAsync()
+    {
+        var list = await CollectNotificationsAsync();
+        _notifCount = list.Count;
+        await RefreshNotificationBadgeAsync();
+
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            Font = XonitTheme.BodyFont,
+            AutoSize = true
+        };
+
+        var header = new ToolStripLabel($"Notifications ({list.Count})")
+        {
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = XonitTheme.DarkNavy,
+            Padding = new Padding(6, 6, 6, 4)
+        };
+        menu.Items.Add(header);
+        menu.Items.Add(new ToolStripSeparator());
+
+        if (list.Count == 0)
+        {
+            var okItem = new ToolStripMenuItem("✓  All caught up — no active alerts") { Enabled = false };
+            menu.Items.Add(okItem);
+        }
+        else
+        {
+            foreach (var n in list)
+            {
+                var prefix = n.Severity == "ERR" ? "● " : "▲ ";
+                var item = new ToolStripMenuItem($"{prefix}{n.Title} — {n.Detail}")
+                {
+                    ForeColor = n.Severity == "ERR" ? XonitTheme.Danger : XonitTheme.Warning,
+                    Padding = new Padding(4, 4, 8, 4)
+                };
+                var action = n.OnOpen;
+                item.Click += (_, _) => action();
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.Items.Add(new ToolStripSeparator());
+        var refreshItem = new ToolStripMenuItem("↻  Refresh Alerts");
+        refreshItem.Click += async (_, _) => await RefreshNotificationBadgeAsync();
+        menu.Items.Add(refreshItem);
+
+        var screenPt = _notifBtn.PointToScreen(new Point(_notifBtn.Width, _notifBtn.Height + 2));
+        menu.Show(screenPt, ToolStripDropDownDirection.BelowLeft);
     }
 
     public void Notify(string message, bool isError = false, bool isSuccess = false) =>
