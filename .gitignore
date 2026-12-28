@@ -59,5 +59,6 @@ appsettings.Local.json
 project.lock.json
 project.fragment.lock.json
 artifacts/
+dist/
 config.bat
 node_modules
