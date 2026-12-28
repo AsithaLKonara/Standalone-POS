@@ -16,6 +16,7 @@ public interface IProductRepository
     Task<long> CreateAsync(Product product, IReadOnlyList<string> additionalBarcodes, CancellationToken cancellationToken = default);
     Task UpdateAsync(Product product, CancellationToken cancellationToken = default);
     Task AddBarcodeAsync(long productId, string barcode, bool isPrimary = false, CancellationToken cancellationToken = default);
+    Task SetPrimaryBarcodeAsync(long productId, string barcode, CancellationToken cancellationToken = default);
     Task RemoveBarcodeAsync(long barcodeId, CancellationToken cancellationToken = default);
     Task SetActiveAsync(long productId, bool isActive, CancellationToken cancellationToken = default);
     Task<bool> SkuExistsAsync(string sku, long? excludeProductId = null, CancellationToken cancellationToken = default);

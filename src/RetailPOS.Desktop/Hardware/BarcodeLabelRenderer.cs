@@ -171,7 +171,8 @@ public static class BarcodeLabelRenderer
             sku: sku,
             storeName: cfg.ShowStoreName ? storeName : null,
             showPrice: cfg.ShowPrice,
-            showSku: cfg.ShowSku);
+            showSku: cfg.ShowSku,
+            showBarcodeText: cfg.ShowBarcodeText);
         bmp.SetResolution(dpi, dpi);
         bmp.Save(filePath, ImageFormat.Png);
     }
@@ -197,21 +198,26 @@ public static class BarcodeLabelRenderer
 
             var wH = cfg.GetWidthHundredthsInch();
             var hH = cfg.GetHeightHundredthsInch();
-            doc.PrinterSettings.Copies = (short)Math.Clamp(copies, 1, 200);
+            var offX = (float)(cfg.OffsetXMm * 100m / 25.4m);
+            var offY = (float)(cfg.OffsetYMm * 100m / 25.4m);
+            var remaining = Math.Clamp(copies, 1, 500);
+            doc.PrinterSettings.Copies = 1;
             doc.DefaultPageSettings.PaperSize = new PaperSize($"Label_{cfg.WidthMm:0}x{cfg.HeightMm:0}", wH, hH);
-            doc.DefaultPageSettings.Margins = new Margins(6, 6, 4, 4);
+            doc.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
             doc.PrintPage += (_, e) =>
             {
                 var g = e.Graphics!;
                 g.SmoothingMode = SmoothingMode.None;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
                 DrawLabel(g, productName, barcode, priceMinor,
-                    new RectangleF(0, 0, Math.Max(40, e.MarginBounds.Width), Math.Max(30, e.MarginBounds.Height)),
+                    new RectangleF(offX + 4f, offY + 3f, Math.Max(40f, e.MarginBounds.Width - 8f), Math.Max(30f, e.MarginBounds.Height - 6f)),
                     sku: sku,
                     storeName: cfg.ShowStoreName ? storeName : null,
                     showPrice: cfg.ShowPrice,
-                    showSku: cfg.ShowSku);
-                e.HasMorePages = false;
+                    showSku: cfg.ShowSku,
+                    showBarcodeText: cfg.ShowBarcodeText);
+                remaining--;
+                e.HasMorePages = remaining > 0;
             };
             doc.Print();
         }, cancellationToken);
@@ -324,7 +330,9 @@ public static class BarcodeLabelRenderer
                 var m = e.MarginBounds;
                 var cellW = (m.Width - colGap * (cols - 1)) / cols;
                 var cellH = (m.Height - rowGap * (rows - 1)) / rows;
-                using var cutPen = new Pen(Color.FromArgb(220, 220, 226), 0.7f) { DashStyle = DashStyle.Dot };
+                using var cutPen = settings.ShowCutGuides
+                    ? new Pen(Color.FromArgb(220, 220, 226), 0.7f) { DashStyle = DashStyle.Dot }
+                    : null;
 
                 for (var r = 0; r < rows && index < queue.Count; r++)
                 {
@@ -334,7 +342,8 @@ public static class BarcodeLabelRenderer
                         var x = m.Left + offX + c * (cellW + colGap);
                         var y = m.Top + offY + r * (cellH + rowGap);
                         var cellRect = new RectangleF(x, y, cellW, cellH);
-                        g.DrawRectangle(cutPen, x, y, cellW, cellH);
+                        if (cutPen is not null)
+                            g.DrawRectangle(cutPen, x, y, cellW, cellH);
                         DrawLabel(g, item.ProductName, item.Barcode, item.PriceMinor,
                             RectangleF.Inflate(cellRect, -5f, -3f),
                             sku: item.Sku,

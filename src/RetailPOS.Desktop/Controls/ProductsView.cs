@@ -726,9 +726,27 @@ public sealed class ProductsView : UserControl
         {
             try
             {
-                decimal.TryParse(costBox.Text, out var cost);
-                decimal.TryParse(priceBox.Text, out var price);
-                decimal.TryParse(reorderBox.Text, out var reorder);
+                if (!decimal.TryParse(costBox.Text, out var cost) || cost < 0m)
+                {
+                    MessageBox.Show("Cost price must be a valid number (0 or greater).", "Invalid Cost Price", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    costBox.Focus();
+                    costBox.SelectAll();
+                    return;
+                }
+                if (!decimal.TryParse(priceBox.Text, out var price) || price < 0m)
+                {
+                    MessageBox.Show("Selling price must be a valid number (0 or greater).", "Invalid Selling Price", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    priceBox.Focus();
+                    priceBox.SelectAll();
+                    return;
+                }
+                if (!decimal.TryParse(reorderBox.Text, out var reorder) || reorder < 0m)
+                {
+                    MessageBox.Show("Reorder level must be a valid number (0 or greater).", "Invalid Reorder Level", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    reorderBox.Focus();
+                    reorderBox.SelectAll();
+                    return;
+                }
                 if (!decimal.TryParse(qtyBox.Text, out var stockQty) || stockQty < 0m)
                 {
                     MessageBox.Show("Opening / Add Stock quantity must be 0 or greater.", "Invalid Quantity", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1296,7 +1314,8 @@ public sealed class ProductsView : UserControl
         var showStoreChk = new CheckBox { Text = "Store Name", Location = new Point(140, 130), AutoSize = true, Checked = labelCfg.ShowStoreName, Font = XonitTheme.SmallBoldFont };
         var showPriceChk = new CheckBox { Text = "Price", Location = new Point(242, 130), AutoSize = true, Checked = labelCfg.ShowPrice, Font = XonitTheme.SmallBoldFont };
         var showSkuChk = new CheckBox { Text = "SKU", Location = new Point(314, 130), AutoSize = true, Checked = labelCfg.ShowSku, Font = XonitTheme.SmallBoldFont };
-        var formatHint = new Label { Location = new Point(380, 131), Size = new Size(236, 18), ForeColor = XonitTheme.TextSecondary, Font = XonitTheme.SmallFont, TextAlign = ContentAlignment.MiddleRight };
+        var showDigitsChk = new CheckBox { Text = "Digits", Location = new Point(376, 130), AutoSize = true, Checked = labelCfg.ShowBarcodeText, Font = XonitTheme.SmallBoldFont };
+        var formatHint = new Label { Location = new Point(444, 131), Size = new Size(172, 18), ForeColor = XonitTheme.TextSecondary, Font = XonitTheme.SmallFont, TextAlign = ContentAlignment.MiddleRight };
 
         var previewHost = XonitTheme.CreateCard(new Padding(6));
         previewHost.Location = new Point(24, 160);
@@ -1313,7 +1332,8 @@ public sealed class ProductsView : UserControl
             GapMm = gapBox.Value,
             ShowStoreName = showStoreChk.Checked,
             ShowPrice = showPriceChk.Checked,
-            ShowSku = showSkuChk.Checked
+            ShowSku = showSkuChk.Checked,
+            ShowBarcodeText = showDigitsChk.Checked
         };
 
         void RefreshPreview()
@@ -1331,7 +1351,8 @@ public sealed class ProductsView : UserControl
                 sku: product.Sku,
                 storeName: cfg.ShowStoreName ? storeName : null,
                 showPrice: cfg.ShowPrice,
-                showSku: cfg.ShowSku);
+                showSku: cfg.ShowSku,
+                showBarcodeText: cfg.ShowBarcodeText);
             old?.Dispose();
         }
 
@@ -1348,7 +1369,7 @@ public sealed class ProductsView : UserControl
         };
         barcodeBox.TextChanged += (_, _) => { saveToProductBtn.Enabled = true; RefreshPreview(); };
         foreach (var num in new[] { wBox, hBox, gapBox }) num.ValueChanged += (_, _) => RefreshPreview();
-        foreach (var chk in new[] { showStoreChk, showPriceChk, showSkuChk }) chk.CheckedChanged += (_, _) => RefreshPreview();
+        foreach (var chk in new[] { showStoreChk, showPriceChk, showSkuChk, showDigitsChk }) chk.CheckedChanged += (_, _) => RefreshPreview();
         RefreshPreview();
 
         genBtn.Click += async (_, _) =>
@@ -1441,7 +1462,7 @@ public sealed class ProductsView : UserControl
             XonitTheme.CreateFieldLabel("COPIES", 24, 62), copiesBox,
             XonitTheme.CreateFieldLabel("SIZE / GAP", 222, 62), sizeCombo, wBox, hBox, gapBox,
             XonitTheme.CreateFieldLabel("PRINTER TARGET", 24, 100), targetBox,
-            showStoreChk, showPriceChk, showSkuChk, formatHint,
+            showStoreChk, showPriceChk, showSkuChk, showDigitsChk, formatHint,
             previewHost,
             printBtn, savePngBtn, saveTsplBtn, closeBtn
         });
@@ -1596,6 +1617,16 @@ public sealed class ProductsView : UserControl
             var q = ((int)setAllQtyBox.Value).ToString();
             foreach (DataGridViewRow r in grid.Rows) r.Cells["Copies"].Value = q;
         };
+        var summaryLbl = new Label { Location = new Point(20, 560), AutoSize = true, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextSecondary, Text = "Tip: Products with existing GTIN barcodes keep them unchanged." };
+        var showCutGuidesChk = new CheckBox
+        {
+            Text = "Show Cut Guides",
+            Location = new Point(460, 560),
+            AutoSize = true,
+            Checked = labelCfg.ShowCutGuides,
+            Font = XonitTheme.SmallBoldFont
+        };
+
         settingsBtn.Click += async (_, _) =>
         {
             using var sdlg = XonitTheme.CreateModalDialog("Sticker & Barcode Printer Settings", 990, 590);
@@ -1605,6 +1636,7 @@ public sealed class ProductsView : UserControl
             labelCfg = await _services.LoadBarcodeLabelSettingsAsync();
             targetBox.Text = labelCfg.PrinterTarget;
             sheetCombo.SelectedItem = sheetCombo.Items.Contains(labelCfg.SheetPreset) ? labelCfg.SheetPreset : BarcodeLabelSettings.SheetA4_3x8;
+            showCutGuidesChk.Checked = labelCfg.ShowCutGuides;
             if (grid.CurrentRow is not null) UpdatePreviewForRow(grid.CurrentRow.Index);
         };
 
@@ -1664,8 +1696,6 @@ public sealed class ProductsView : UserControl
             return list;
         }
 
-        var summaryLbl = new Label { Location = new Point(20, 560), AutoSize = true, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextSecondary, Text = "Tip: Products with existing GTIN barcodes keep them unchanged." };
-
         var printBtn = XonitTheme.CreatePrimaryButton("Print Stickers", 42);
         printBtn.Location = new Point(664, 554);
         printBtn.Width = 224;
@@ -1695,7 +1725,7 @@ public sealed class ProductsView : UserControl
             }
 
             var sheetPreset = sheetCombo.SelectedItem?.ToString() ?? labelCfg.SheetPreset;
-            var cfg = labelCfg with { PrinterTarget = targetBox.Text.Trim(), SheetPreset = sheetPreset };
+            var cfg = labelCfg with { PrinterTarget = targetBox.Text.Trim(), SheetPreset = sheetPreset, ShowCutGuides = showCutGuidesChk.Checked };
             if (modeCombo.SelectedIndex == 1 && sheetPreset != BarcodeLabelSettings.SheetCustom)
             {
                 var (cols, rows, sw, sh) = BarcodeLabelSettings.GetSheetPresetSpec(sheetPreset);
@@ -1756,7 +1786,7 @@ public sealed class ProductsView : UserControl
             XonitTheme.CreateFieldLabel("SHEET PRESET", 346, 60), sheetCombo,
             XonitTheme.CreateFieldLabel("PRINTER", 622, 60), targetBox,
             gridHost, previewCard,
-            summaryLbl, printBtn, closeBtn
+            summaryLbl, showCutGuidesChk, printBtn, closeBtn
         });
         dlg.Disposed += (_, _) => prevPic.Image?.Dispose();
         await ReloadQueueAsync();
@@ -1792,7 +1822,13 @@ public sealed class ProductsView : UserControl
                     MessageBox.Show("Factor must be greater than 0 (e.g. 24 for a case of 24).", "Invalid Factor", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
-                decimal.TryParse(uPriceBox.Text, out var price);
+                if (!decimal.TryParse(uPriceBox.Text, out var price) || price < 0m)
+                {
+                    MessageBox.Show("Pack selling price must be a valid number (0 or greater).", "Invalid Price", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    uPriceBox.Focus();
+                    uPriceBox.SelectAll();
+                    return;
+                }
                 await _services.MultiUnitAndBundles.AddUnitConversionAsync(
                     product.ProductId,
                     (long)unitCombo.SelectedValue!,

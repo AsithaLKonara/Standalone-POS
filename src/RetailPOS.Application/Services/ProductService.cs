@@ -146,19 +146,7 @@ public sealed class ProductService
         if (string.IsNullOrWhiteSpace(barcode))
             throw new ValidationException("Barcode cannot be empty.");
 
-        var clean = barcode.Trim();
-        if (await _products.BarcodeExistsAsync(clean, productId, ct).ConfigureAwait(false))
-            throw new DuplicateKeyException($"Barcode '{clean}' is already assigned to another product.");
-
-        var existing = await _products.GetBarcodesAsync(productId, ct).ConfigureAwait(false);
-        var match = existing.FirstOrDefault(b => string.Equals(b.Barcode, clean, StringComparison.OrdinalIgnoreCase));
-        if (match is not null)
-        {
-            if (match.IsPrimary) return;
-            await _products.RemoveBarcodeAsync(match.BarcodeId, ct).ConfigureAwait(false);
-        }
-
-        await _products.AddBarcodeAsync(productId, clean, isPrimary: true, ct).ConfigureAwait(false);
+        await _products.SetPrimaryBarcodeAsync(productId, barcode.Trim(), ct).ConfigureAwait(false);
     }
 
     public Task SoftDeleteAsync(long productId, CancellationToken ct = default) =>

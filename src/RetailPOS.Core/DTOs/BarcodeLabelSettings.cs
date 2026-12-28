@@ -40,6 +40,7 @@ public sealed record BarcodeLabelSettings
     public bool ShowPrice { get; init; } = true;
     public bool ShowSku { get; init; } = true;
     public bool ShowBarcodeText { get; init; } = true;
+    public bool ShowCutGuides { get; init; } = false;
 
     // Custom sheet / A4 sticker page geometry
     public string SheetPreset { get; init; } = SheetA4_3x8;

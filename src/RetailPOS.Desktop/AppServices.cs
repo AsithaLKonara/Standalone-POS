@@ -636,6 +636,8 @@ public sealed class AppServices : IDisposable
             ShowStoreName = ParseBool(await Settings.GetValueAsync("label.show_store_name", cancellationToken).ConfigureAwait(false), false),
             ShowPrice = ParseBool(await Settings.GetValueAsync("label.show_price", cancellationToken).ConfigureAwait(false), true),
             ShowSku = ParseBool(await Settings.GetValueAsync("label.show_sku", cancellationToken).ConfigureAwait(false), true),
+            ShowBarcodeText = ParseBool(await Settings.GetValueAsync("label.show_barcode_text", cancellationToken).ConfigureAwait(false), true),
+            ShowCutGuides = ParseBool(await Settings.GetValueAsync("label.show_cut_guides", cancellationToken).ConfigureAwait(false), false),
             SheetColumns = Math.Clamp(ParseInt(await Settings.GetValueAsync("label.sheet_columns", cancellationToken).ConfigureAwait(false), 3), 1, 6),
             SheetRows = Math.Clamp(ParseInt(await Settings.GetValueAsync("label.sheet_rows", cancellationToken).ConfigureAwait(false), 8), 1, 16)
         };
@@ -652,6 +654,8 @@ public sealed class AppServices : IDisposable
         await Settings.SetValueAsync("label.show_store_name", s.ShowStoreName ? "true" : "false", cancellationToken).ConfigureAwait(false);
         await Settings.SetValueAsync("label.show_price", s.ShowPrice ? "true" : "false", cancellationToken).ConfigureAwait(false);
         await Settings.SetValueAsync("label.show_sku", s.ShowSku ? "true" : "false", cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.show_barcode_text", s.ShowBarcodeText ? "true" : "false", cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("label.show_cut_guides", s.ShowCutGuides ? "true" : "false", cancellationToken).ConfigureAwait(false);
         await Settings.SetValueAsync("label.sheet_columns", s.SheetColumns.ToString(ic), cancellationToken).ConfigureAwait(false);
         await Settings.SetValueAsync("label.sheet_rows", s.SheetRows.ToString(ic), cancellationToken).ConfigureAwait(false);
     }

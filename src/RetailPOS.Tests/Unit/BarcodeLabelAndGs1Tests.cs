@@ -112,4 +112,11 @@ public sealed class BarcodeLabelAndGs1Tests
         Assert.Contains(lines, l => l.StartsWith("TEXT 0,", StringComparison.Ordinal) && l.Contains("Item Alpha", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.StartsWith("TEXT 332,", StringComparison.Ordinal) && l.Contains("Item Beta", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Lbl007_BarcodeLabelSettings_ShowCutGuidesDefaultsToFalse()
+    {
+        var defaults = new BarcodeLabelSettings();
+        Assert.False(defaults.ShowCutGuides);
+    }
 }

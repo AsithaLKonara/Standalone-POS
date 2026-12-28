@@ -950,10 +950,179 @@ public sealed class ProductRepository : IProductRepository
         }
     }
 
+    public async Task SetPrimaryBarcodeAsync(long productId, string barcode, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(barcode))
+            throw new ValidationException("Barcode cannot be empty.");
+
+        var clean = barcode.Trim();
+        var compact = new string(clean.Where(c => !char.IsWhiteSpace(c) && c != '-').ToArray());
+        var hasDistinctCompact = !string.IsNullOrEmpty(compact) && !string.Equals(compact, clean, StringComparison.OrdinalIgnoreCase);
+        var gtin14 = NormalizeGtin14(clean);
+        var now = DateTime.UtcNow.ToString("O");
+
+        await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var tx = conn.BeginTransaction(deferred: false);
+        try
+        {
+            var productExists = await conn.ExecuteScalarAsync<long>(
+                "SELECT EXISTS (SELECT 1 FROM Products WHERE ProductId = @ProductId);",
+                new { ProductId = productId },
+                transaction: tx).ConfigureAwait(false);
+            if (productExists == 0)
+                throw new EntityNotFoundException("Product", productId);
+
+            var p = new { ProductId = productId, Barcode = clean, Compact = compact, Gtin14 = gtin14 };
+
+            var barcodeSql = hasDistinctCompact
+                ? "SELECT EXISTS (SELECT 1 FROM Barcodes WHERE (Barcode = @Barcode COLLATE NOCASE OR Barcode = @Compact COLLATE NOCASE) AND ProductId <> @ProductId);"
+                : "SELECT EXISTS (SELECT 1 FROM Barcodes WHERE Barcode = @Barcode COLLATE NOCASE AND ProductId <> @ProductId);";
+            if (await conn.ExecuteScalarAsync<long>(barcodeSql, p, transaction: tx).ConfigureAwait(false) > 0)
+                throw new DuplicateKeyException($"Barcode '{clean}' is already assigned to another product.");
+
+            if (gtin14 is not null)
+            {
+                var gtinExists = await conn.ExecuteScalarAsync<long>(
+                    "SELECT EXISTS (SELECT 1 FROM Barcodes WHERE NormalizedGtin14 = @Gtin14 AND ProductId <> @ProductId);",
+                    p,
+                    transaction: tx).ConfigureAwait(false);
+                if (gtinExists > 0)
+                    throw new DuplicateKeyException($"Barcode '{clean}' is already assigned to another product.");
+            }
+
+            var ucSql = hasDistinctCompact
+                ? "SELECT EXISTS (SELECT 1 FROM ProductUnitConversions WHERE IsActive = 1 AND (Barcode = @Barcode COLLATE NOCASE OR Barcode = @Compact COLLATE NOCASE) AND ProductId <> @ProductId);"
+                : "SELECT EXISTS (SELECT 1 FROM ProductUnitConversions WHERE IsActive = 1 AND Barcode = @Barcode COLLATE NOCASE AND ProductId <> @ProductId);";
+            if (await conn.ExecuteScalarAsync<long>(ucSql, p, transaction: tx).ConfigureAwait(false) > 0)
+                throw new DuplicateKeyException($"Barcode '{clean}' is already assigned to another product.");
+
+            var primarySql = hasDistinctCompact
+                ? "SELECT EXISTS (SELECT 1 FROM Products WHERE (PrimaryBarcode = @Barcode COLLATE NOCASE OR PrimaryBarcode = @Compact COLLATE NOCASE) AND ProductId <> @ProductId);"
+                : "SELECT EXISTS (SELECT 1 FROM Products WHERE PrimaryBarcode = @Barcode COLLATE NOCASE AND ProductId <> @ProductId);";
+            if (await conn.ExecuteScalarAsync<long>(primarySql, p, transaction: tx).ConfigureAwait(false) > 0)
+                throw new DuplicateKeyException($"Barcode '{clean}' is already assigned to another product.");
+
+            var existingBarcodeId = await conn.ExecuteScalarAsync<long?>(
+                "SELECT BarcodeId FROM Barcodes WHERE ProductId = @ProductId AND Barcode = @Barcode COLLATE NOCASE LIMIT 1;",
+                new { ProductId = productId, Barcode = clean },
+                transaction: tx).ConfigureAwait(false);
+
+            await conn.ExecuteAsync(
+                "UPDATE Barcodes SET IsPrimary = 0 WHERE ProductId = @ProductId;",
+                new { ProductId = productId },
+                transaction: tx).ConfigureAwait(false);
+
+            if (existingBarcodeId.HasValue)
+            {
+                await conn.ExecuteAsync(
+                    "UPDATE Barcodes SET Barcode = @Barcode, NormalizedGtin14 = @Gtin14, IsPrimary = 1, IsActive = 1 WHERE BarcodeId = @BarcodeId;",
+                    new { BarcodeId = existingBarcodeId.Value, Barcode = clean, Gtin14 = gtin14 },
+                    transaction: tx).ConfigureAwait(false);
+            }
+            else
+            {
+                await conn.ExecuteAsync(
+                    "INSERT INTO Barcodes (ProductId, Barcode, NormalizedGtin14, IsPrimary, CreatedAtUtc) VALUES (@ProductId, @Barcode, @Gtin14, 1, @Now);",
+                    new { ProductId = productId, Barcode = clean, Gtin14 = gtin14, Now = now },
+                    transaction: tx).ConfigureAwait(false);
+            }
+
+            await conn.ExecuteAsync(
+                "UPDATE Products SET PrimaryBarcode = @Barcode, UpdatedAtUtc = @Now WHERE ProductId = @ProductId;",
+                new { ProductId = productId, Barcode = clean, Now = now },
+                transaction: tx).ConfigureAwait(false);
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw new DuplicateKeyException($"Barcode '{clean}' is already assigned to another product.", ex);
+        }
+        catch
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     public async Task RemoveBarcodeAsync(long barcodeId, CancellationToken cancellationToken = default)
     {
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await conn.ExecuteAsync("DELETE FROM Barcodes WHERE BarcodeId = @BarcodeId;", new { BarcodeId = barcodeId }).ConfigureAwait(false);
+        await using var tx = conn.BeginTransaction(deferred: false);
+        try
+        {
+            var row = await conn.QuerySingleOrDefaultAsync<RemoveBarcodeRow>(
+                """
+                SELECT b.BarcodeId, b.ProductId, b.Barcode, b.IsPrimary, p.PrimaryBarcode
+                FROM Barcodes b
+                INNER JOIN Products p ON p.ProductId = b.ProductId
+                WHERE b.BarcodeId = @BarcodeId;
+                """,
+                new { BarcodeId = barcodeId },
+                transaction: tx).ConfigureAwait(false);
+
+            if (row is null)
+            {
+                await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            var wasPrimary = row.IsPrimary != 0
+                || (!string.IsNullOrWhiteSpace(row.PrimaryBarcode)
+                    && string.Equals(row.PrimaryBarcode.Trim(), row.Barcode.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            await conn.ExecuteAsync(
+                "DELETE FROM Barcodes WHERE BarcodeId = @BarcodeId;",
+                new { BarcodeId = barcodeId },
+                transaction: tx).ConfigureAwait(false);
+
+            if (wasPrimary)
+            {
+                var now = DateTime.UtcNow.ToString("O");
+                var next = await conn.QuerySingleOrDefaultAsync<NextBarcodeRow>(
+                    """
+                    SELECT BarcodeId, Barcode
+                    FROM Barcodes
+                    WHERE ProductId = @ProductId AND IsActive = 1
+                    ORDER BY BarcodeId ASC
+                    LIMIT 1;
+                    """,
+                    new { row.ProductId },
+                    transaction: tx).ConfigureAwait(false);
+
+                await conn.ExecuteAsync(
+                    "UPDATE Barcodes SET IsPrimary = 0 WHERE ProductId = @ProductId;",
+                    new { row.ProductId },
+                    transaction: tx).ConfigureAwait(false);
+
+                if (next is not null)
+                {
+                    await conn.ExecuteAsync(
+                        "UPDATE Barcodes SET IsPrimary = 1 WHERE BarcodeId = @NextId;",
+                        new { NextId = next.BarcodeId },
+                        transaction: tx).ConfigureAwait(false);
+                    await conn.ExecuteAsync(
+                        "UPDATE Products SET PrimaryBarcode = @NextBarcode, UpdatedAtUtc = @Now WHERE ProductId = @ProductId;",
+                        new { row.ProductId, NextBarcode = next.Barcode, Now = now },
+                        transaction: tx).ConfigureAwait(false);
+                }
+                else
+                {
+                    await conn.ExecuteAsync(
+                        "UPDATE Products SET PrimaryBarcode = NULL, UpdatedAtUtc = @Now WHERE ProductId = @ProductId;",
+                        new { row.ProductId, Now = now },
+                        transaction: tx).ConfigureAwait(false);
+                }
+            }
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
     }
 
     public async Task SetActiveAsync(long productId, bool isActive, CancellationToken cancellationToken = default)
@@ -1089,5 +1258,20 @@ public sealed class ProductRepository : IProductRepository
             IsPrimary = IsPrimary != 0,
             CreatedAtUtc = DateTime.Parse(CreatedAtUtc, null, DateTimeStyles.RoundtripKind)
         };
+    }
+
+    private sealed class RemoveBarcodeRow
+    {
+        public long BarcodeId { get; set; }
+        public long ProductId { get; set; }
+        public string Barcode { get; set; } = string.Empty;
+        public long IsPrimary { get; set; }
+        public string? PrimaryBarcode { get; set; }
+    }
+
+    private sealed class NextBarcodeRow
+    {
+        public long BarcodeId { get; set; }
+        public string Barcode { get; set; } = string.Empty;
     }
 }

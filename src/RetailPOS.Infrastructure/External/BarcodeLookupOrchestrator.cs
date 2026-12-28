@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using RetailPOS.Application.Services;
 using RetailPOS.Core.Enums;
@@ -24,6 +25,8 @@ public sealed class BarcodeLookupOrchestrator : IExternalBarcodeLookupService
     private readonly TimeSpan _notFoundCacheTtl;
     private readonly int _maxRetries;
     private readonly Func<DateTime> _utcNow;
+    private readonly Serilog.ILogger? _logger;
+    private readonly int _retryDelayMs;
 
     public BarcodeLookupOrchestrator(
         IEnumerable<IBarcodeLookupProvider> providers,
@@ -31,7 +34,9 @@ public sealed class BarcodeLookupOrchestrator : IExternalBarcodeLookupService
         TimeSpan? foundCacheTtl = null,
         TimeSpan? notFoundCacheTtl = null,
         int maxRetries = 1,
-        Func<DateTime>? utcNow = null)
+        Func<DateTime>? utcNow = null,
+        Serilog.ILogger? logger = null,
+        int retryDelayMs = 250)
     {
         _providers = providers.OrderBy(p => p.Priority).ToList();
         _repository = repository;
@@ -39,11 +44,14 @@ public sealed class BarcodeLookupOrchestrator : IExternalBarcodeLookupService
         _notFoundCacheTtl = notFoundCacheTtl ?? TimeSpan.FromDays(7);
         _maxRetries = Math.Clamp(maxRetries, 0, 3);
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _logger = logger;
+        _retryDelayMs = Math.Clamp(retryDelayMs, 0, 10_000);
     }
 
     public static BarcodeLookupOrchestrator CreateDefault(
         IBarcodeIntelligenceRepository? repository = null,
-        BarcodeProviderSettings? settings = null)
+        BarcodeProviderSettings? settings = null,
+        Serilog.ILogger? logger = null)
     {
         var cfg = settings ?? new BarcodeProviderSettings();
         return new(
@@ -57,7 +65,8 @@ public sealed class BarcodeLookupOrchestrator : IExternalBarcodeLookupService
                 OpenFactsProviders.OpenPetFoodFacts(priority: 40),
                 new UpcItemDbProvider(cfg.UpcItemDbEnabled, cfg.UpcItemDbUserKey, priority: 50)
             },
-            repository);
+            repository,
+            logger: logger);
     }
 
     async Task<ExternalProductInfo?> IExternalBarcodeLookupService.LookupAsync(string barcode, CancellationToken cancellationToken)
@@ -103,7 +112,23 @@ public sealed class BarcodeLookupOrchestrator : IExternalBarcodeLookupService
 
                 if (cached.Status == BarcodeLookupCacheStatus.Found && !string.IsNullOrWhiteSpace(cached.ResponseJson))
                 {
-                    var cachedInfo = JsonSerializer.Deserialize<ExternalProductInfo>(cached.ResponseJson);
+                    ExternalProductInfo? cachedInfo = null;
+                    try
+                    {
+                        cachedInfo = JsonSerializer.Deserialize<ExternalProductInfo>(cached.ResponseJson);
+                    }
+                    catch (Exception ex) when (ex is JsonException or NotSupportedException)
+                    {
+                        var warning =
+                            $"Corrupt barcode lookup cache entry for '{analysis.LookupBarcode}' (provider: '{cached.Provider}'); treating as cache miss. Error: {ex.Message}";
+                        Trace.TraceWarning("{0}", warning);
+                        _logger?.Warning(
+                            ex,
+                            "Corrupt barcode lookup cache entry for {Barcode} (provider: {Provider}); treating as cache miss.",
+                            analysis.LookupBarcode,
+                            cached.Provider);
+                    }
+
                     if (cachedInfo is not null)
                     {
                         if (!string.IsNullOrWhiteSpace(cachedInfo.AttributionText))
@@ -140,10 +165,27 @@ public sealed class BarcodeLookupOrchestrator : IExternalBarcodeLookupService
                 {
                     throw;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    var warning =
+                        $"Barcode lookup attempt {attempt + 1}/{_maxRetries + 1} failed for provider '{provider.Name}' ({analysis.LookupBarcode}): {ex.Message}";
+                    Trace.TraceWarning("{0}", warning);
+                    _logger?.Warning(
+                        ex,
+                        "Barcode lookup attempt {Attempt}/{MaxAttempts} failed for provider {Provider} ({Barcode}).",
+                        attempt + 1,
+                        _maxRetries + 1,
+                        provider.Name,
+                        analysis.LookupBarcode);
+
                     if (attempt == _maxRetries)
+                    {
                         transientFailure = true;
+                    }
+                    else if (_retryDelayMs > 0)
+                    {
+                        await Task.Delay(_retryDelayMs, cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
 
