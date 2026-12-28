@@ -7,7 +7,7 @@
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Version = "5.1.5",
+    [string]$Version = "5.2.0",
     [string]$ReleaseRoot = "release",
     [switch]$SelfContained
 )
