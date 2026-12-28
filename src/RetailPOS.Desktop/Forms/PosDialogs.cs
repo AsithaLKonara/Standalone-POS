@@ -193,6 +193,38 @@ public sealed class PaymentDialog : Form
 
         Controls.AddRange(new Control[] { left, right });
         CancelButton = cancelBtn;
+        KeyPreview = true;
+        KeyDown += (_, e) =>
+        {
+            // Allow normal typing inside optional slip/transfer reference box
+            if (_refBox.InnerBox.Focused)
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    ConfirmPayment();
+                }
+                return;
+            }
+
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                ConfirmPayment();
+                return;
+            }
+
+            if (TouchNumericPad.TryMapKeyboardKey(e, out var digit, out var isBack, out var isClear))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                if (isClear) SetActiveFieldAmount("0");
+                else if (isBack) BackspaceDigit();
+                else if (digit is not null) AppendDigit(digit);
+            }
+        };
 
         SelectMode("Cash");
     }

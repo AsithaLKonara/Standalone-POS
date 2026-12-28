@@ -29,6 +29,10 @@ public sealed class MainForm : Form, IMessageFilter
     private PosView? _activePosView;
     private string _activeKey = "dashboard";
     private string _activeTitle = "Dashboard";
+    private bool _isFullscreen;
+    private FormWindowState _prevWindowState = FormWindowState.Normal;
+    private FormBorderStyle _prevBorderStyle = FormBorderStyle.Sizable;
+    private readonly TouchButton _fullscreenBtn;
 
     public MainForm(AppServices services, User currentUser, bool kioskMode = false)
     {
@@ -100,23 +104,30 @@ public sealed class MainForm : Form, IMessageFilter
         var rightBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
-            Width = 620,
+            Width = 710,
             FlowDirection = FlowDirection.RightToLeft,
             Padding = new Padding(0, 8, 0, 0),
             BackColor = XonitTheme.Surface
         };
 
         var quickSaleBtn = TouchButton.Success("+ NEW SALE", 48);
-        quickSaleBtn.Width = 146;
+        quickSaleBtn.Width = 140;
         quickSaleBtn.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
         quickSaleBtn.Margin = new Padding(8, 0, 0, 0);
         quickSaleBtn.Click += (_, _) => Navigate("pos", "Point of Sale");
 
         var closeShiftBtn = TouchButton.Danger("CLOSE SHIFT", 48);
-        closeShiftBtn.Width = 136;
+        closeShiftBtn.Width = 128;
         closeShiftBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
         closeShiftBtn.Margin = new Padding(8, 0, 0, 0);
         closeShiftBtn.Click += async (_, _) => await CloseShiftFromHeaderAsync();
+
+        _fullscreenBtn = TouchButton.Secondary("FULL", 48);
+        _fullscreenBtn.Width = 78;
+        _fullscreenBtn.Font = XonitTheme.SmallBoldFont;
+        _fullscreenBtn.Margin = new Padding(8, 0, 0, 0);
+        _fullscreenBtn.Click += (_, _) => ToggleFullscreen();
+        new ToolTip().SetToolTip(_fullscreenBtn, "Toggle Fullscreen Mode (F11)");
 
         _userLabel = new Label
         {
@@ -132,6 +143,7 @@ public sealed class MainForm : Form, IMessageFilter
 
         rightBar.Controls.Add(quickSaleBtn);
         rightBar.Controls.Add(closeShiftBtn);
+        rightBar.Controls.Add(_fullscreenBtn);
         rightBar.Controls.Add(_userLabel);
         rightBar.Controls.Add(versionBadge);
 
@@ -158,6 +170,13 @@ public sealed class MainForm : Form, IMessageFilter
         KeyDown += async (_, e) =>
         {
             _lastActivityUtc = DateTime.UtcNow;
+            if (e.KeyCode == Keys.F11)
+            {
+                ToggleFullscreen();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
             if (_activePosView is not null && await _activePosView.HandleShortcutKeyAsync(e.KeyCode))
             {
                 e.Handled = true;
@@ -235,6 +254,28 @@ public sealed class MainForm : Form, IMessageFilter
             }
         }
         return false;
+    }
+
+    private void ToggleFullscreen()
+    {
+        if (!_isFullscreen)
+        {
+            _prevWindowState = WindowState;
+            _prevBorderStyle = FormBorderStyle;
+            FormBorderStyle = FormBorderStyle.None;
+            WindowState = FormWindowState.Normal;
+            WindowState = FormWindowState.Maximized;
+            _isFullscreen = true;
+            _fullscreenBtn.Text = "EXIT";
+        }
+        else
+        {
+            FormBorderStyle = _prevBorderStyle;
+            WindowState = _prevWindowState;
+            _isFullscreen = false;
+            _fullscreenBtn.Text = "FULL";
+        }
+        _fullscreenBtn.Invalidate();
     }
 
     private async Task CloseShiftFromHeaderAsync()

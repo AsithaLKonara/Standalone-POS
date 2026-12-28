@@ -658,6 +658,44 @@ public sealed class TouchNumericPad : Panel
     public event Action? ClearPressed;
     public event Action<long>? PresetAmountPressed;
 
+    /// <summary>
+    /// Maps physical keyboard and numpad keys to numeric pad actions.
+    /// </summary>
+    public static bool TryMapKeyboardKey(KeyEventArgs e, out string? digit, out bool isBackspace, out bool isClear)
+    {
+        digit = null;
+        isBackspace = false;
+        isClear = false;
+        if (e.Control || e.Alt) return false;
+
+        if (e.KeyCode >= Keys.D0 && e.KeyCode <= Keys.D9 && !e.Shift)
+        {
+            digit = ((int)(e.KeyCode - Keys.D0)).ToString();
+            return true;
+        }
+        if (e.KeyCode >= Keys.NumPad0 && e.KeyCode <= Keys.NumPad9)
+        {
+            digit = ((int)(e.KeyCode - Keys.NumPad0)).ToString();
+            return true;
+        }
+        if (e.KeyCode is Keys.Decimal or Keys.OemPeriod)
+        {
+            digit = ".";
+            return true;
+        }
+        if (e.KeyCode == Keys.Back)
+        {
+            isBackspace = true;
+            return true;
+        }
+        if (e.KeyCode == Keys.Delete)
+        {
+            isClear = true;
+            return true;
+        }
+        return false;
+    }
+
     public TouchNumericPad(bool allowDecimal = true, IReadOnlyList<long>? quickPresetsMinor = null)
     {
         BackColor = Color.Transparent;
@@ -799,7 +837,33 @@ public sealed class TouchNumericDialog : Form
         cancelBtn.DialogResult = DialogResult.Cancel;
 
         Controls.AddRange(new Control[] { titleLbl, _display, pad, okBtn, cancelBtn });
-        AcceptButton = new Button { Visible = false };
+        KeyPreview = true;
+        CancelButton = cancelBtn;
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                DialogResult = DialogResult.OK;
+                Close();
+                return;
+            }
+            if (TouchNumericPad.TryMapKeyboardKey(e, out var digit, out var isBack, out var isClear))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                if (isClear) { replaceOnNext = false; _display.Clear(); }
+                else if (isBack) { replaceOnNext = false; if (_display.TextLength > 0) _display.Text = _display.Text[..^1]; }
+                else if (digit is not null)
+                {
+                    if (replaceOnNext) { _display.Clear(); replaceOnNext = false; }
+                    if (digit == "." && (!_allowDecimal || _display.Text.Contains('.'))) return;
+                    _display.Text += digit;
+                }
+                _display.SelectionStart = _display.TextLength;
+            }
+        };
     }
 }
 

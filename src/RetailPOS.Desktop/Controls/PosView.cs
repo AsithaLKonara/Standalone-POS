@@ -54,6 +54,7 @@ public sealed class PosView : UserControl
     private readonly TouchButton _chargeBtn;
     private readonly TouchButton _customerBtn;
     private readonly TouchButton _shiftBtn;
+    private readonly TouchButton _lowStockBtn;
     private readonly TouchButton _couponBtn;
     private readonly Label _statusLabel;
 
@@ -398,9 +399,16 @@ public sealed class PosView : UserControl
         reprintBtn.Font = XonitTheme.SmallBoldFont;
         reprintBtn.Click += (_, _) => { OpenReprintDialog(); FocusScanBox(); };
 
+        _lowStockBtn = TouchButton.Secondary("Stock OK", 48);
+        _lowStockBtn.Dock = DockStyle.Right;
+        _lowStockBtn.Width = 104;
+        _lowStockBtn.Font = XonitTheme.SmallBoldFont;
+        _lowStockBtn.Click += async (_, _) => { await OpenLowStockPopupAsync(); FocusScanBox(); };
+        new ToolTip().SetToolTip(_lowStockBtn, "View Low Stock & Out of Stock Alerts");
+
         var dispBtn = TouchButton.Secondary("Display", 48);
         dispBtn.Dock = DockStyle.Right;
-        dispBtn.Width = 82;
+        dispBtn.Width = 76;
         dispBtn.Font = XonitTheme.SmallBoldFont;
         dispBtn.Click += async (_, _) => { await ToggleCustomerDisplayAsync(); FocusScanBox(); };
 
@@ -417,6 +425,8 @@ public sealed class PosView : UserControl
         topBar.Controls.Add(reprintBtn);
         topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
         topBar.Controls.Add(dispBtn);
+        topBar.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
+        topBar.Controls.Add(_lowStockBtn);
 
         // Live type-to-search dropdown
         _searchDebounceTimer = new System.Windows.Forms.Timer { Interval = 130 };
@@ -532,6 +542,8 @@ public sealed class PosView : UserControl
             await LoadActivePromotionsAsync();
             await LoadCategoriesAsync();
             await LoadCatalogProductsAsync();
+            await RefreshLowStockBadgeAsync();
+            await RefreshLowStockBadgeAsync();
             TryRecoverUnfinishedCart();
             RefreshCart();
             if (string.Equals(await _services.Settings.GetValueAsync("display.auto_open"), "true", StringComparison.OrdinalIgnoreCase))
@@ -1220,6 +1232,67 @@ public sealed class PosView : UserControl
     // ============================================================
     // SHIFT, CUSTOMER, DISCOUNT, OVERRIDE, VOID, HOLD, CHECKOUT
     // ============================================================
+    private async Task RefreshLowStockBadgeAsync()
+    {
+        try
+        {
+            var low = await _services.ProductService.SearchAsync(new ProductSearchQuery { StockFilter = StockStatusFilter.LowStock, Page = 1, PageSize = 1 });
+            var outOf = await _services.ProductService.SearchAsync(new ProductSearchQuery { StockFilter = StockStatusFilter.OutOfStock, Page = 1, PageSize = 1 });
+            var totalAlerts = low.TotalCount + outOf.TotalCount;
+            if (totalAlerts > 0)
+            {
+                _lowStockBtn.Text = $"⚠ {totalAlerts} Low";
+                _lowStockBtn.FillColor = outOf.TotalCount > 0 ? XonitTheme.DangerSoft : XonitTheme.WarningSoft;
+                _lowStockBtn.TextColor = outOf.TotalCount > 0 ? XonitTheme.Danger : XonitTheme.Warning;
+                _lowStockBtn.BorderColor = outOf.TotalCount > 0 ? XonitTheme.Danger : ColorTranslator.FromHtml("#F59E0B");
+            }
+            else
+            {
+                _lowStockBtn.Text = "Stock OK";
+                _lowStockBtn.FillColor = XonitTheme.SuccessSoft;
+                _lowStockBtn.TextColor = XonitTheme.SuccessText;
+                _lowStockBtn.BorderColor = XonitTheme.Success;
+            }
+            _lowStockBtn.Invalidate();
+        }
+        catch { }
+    }
+
+    private async Task OpenLowStockPopupAsync()
+    {
+        var lowPage = await _services.ProductService.SearchAsync(new ProductSearchQuery { StockFilter = StockStatusFilter.LowStock, Page = 1, PageSize = 100 });
+        var outPage = await _services.ProductService.SearchAsync(new ProductSearchQuery { StockFilter = StockStatusFilter.OutOfStock, Page = 1, PageSize = 100 });
+        var items = outPage.Items.Concat(lowPage.Items).ToList();
+
+        using var dlg = XonitTheme.CreateModalDialog($"Low Stock & Out of Stock Alerts ({items.Count})", 680, 420);
+        var grid = XonitTheme.CreateStyledGrid();
+        grid.Columns.Add("Status", "STATUS");
+        grid.Columns.Add("Sku", "SKU");
+        grid.Columns.Add("Name", "PRODUCT");
+        grid.Columns.Add("Stock", "CURRENT STOCK");
+        grid.Columns.Add("Reorder", "REORDER LEVEL");
+        foreach (var p in items)
+        {
+            var status = p.AvailableStockMilli <= 0 ? "OUT OF STOCK" : "LOW STOCK";
+            grid.Rows.Add(status, p.Sku, p.ProductName, $"{Quantity.Format(p.AvailableStockMilli)} {p.UnitCode}", $"{Quantity.Format(p.ReorderLevelMilli)} {p.UnitCode}");
+        }
+        dlg.Controls.Add(grid);
+        if (items.Count == 0)
+        {
+            dlg.Controls.Add(new Label
+            {
+                Text = "All products are above their reorder levels.",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = XonitTheme.HeadingFont,
+                ForeColor = XonitTheme.SuccessText
+            });
+            grid.Visible = false;
+        }
+        dlg.ShowDialog(this);
+        await RefreshLowStockBadgeAsync();
+    }
+
     private async Task RefreshShiftStatusAsync()
     {
         _openSession = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
@@ -1456,6 +1529,7 @@ public sealed class PosView : UserControl
             SaveRecoverySnapshot();
             RefreshCart(lastItemText: $"Thank you! Change: {Money.Format(result.Sale.ChangeMinor)}");
             await LoadCatalogProductsAsync();
+            await RefreshLowStockBadgeAsync();
 
             using var preview = new ReceiptPreviewDialog(result.Receipt, _services, result.PrintError);
             preview.ShowDialog(this);

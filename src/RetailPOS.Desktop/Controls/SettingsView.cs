@@ -166,50 +166,129 @@ public sealed class SettingsView : UserControl
         businessTab.Controls.Add(businessCard);
 
         // ============================================================
-        // TAB 2: HARDWARE, LICENSE & BACKUPS
+        // TAB 2: PRINTER & PAGE LAYOUT (Dedicated, Easy-to-Find!)
         // ============================================================
-        var systemTab = new TabPage("Hardware, License & Backups") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
-        var topCard = XonitTheme.CreateCard(new Padding(20));
-        topCard.Location = new Point(12, 12);
-        topCard.Size = new Size(960, 488);
+        var printerTab = new TabPage("Printer & Page Layout") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
+        var printerCard = XonitTheme.CreateCard(new Padding(20));
+        printerCard.Location = new Point(12, 12);
+        printerCard.Size = new Size(760, 320);
 
-        _paperWidthCombo = new ComboBox { Location = new Point(165, 24), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
+        _paperWidthCombo = new ComboBox { Location = new Point(175, 24), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
         _paperWidthCombo.Items.AddRange(new object[] { "80mm", "58mm" });
         _paperWidthCombo.SelectedIndex = 0;
 
-        var refreshHwBtn = XonitTheme.CreateSecondaryButton("Refresh Devices", 28);
-        refreshHwBtn.Location = new Point(316, 22);
-        refreshHwBtn.Width = 135;
+        var refreshHwBtn = XonitTheme.CreateSecondaryButton("Refresh Printers", 30);
+        refreshHwBtn.Location = new Point(328, 21);
+        refreshHwBtn.Width = 140;
         refreshHwBtn.Click += (_, _) => PopulateHardwarePickers();
 
-        var pageLayoutBtn = XonitTheme.CreateSecondaryButton("Page Layout", 28);
-        pageLayoutBtn.Location = new Point(460, 22);
-        pageLayoutBtn.Width = 90;
+        _printerCombo = new ComboBox { Location = new Point(175, 66), Width = 440, DropDownStyle = ComboBoxStyle.DropDown };
+
+        var pageLayoutBtn = XonitTheme.CreatePrimaryButton("Adjust Margins, Paper Size & Printable Area...", 42);
+        pageLayoutBtn.Location = new Point(175, 114);
+        pageLayoutBtn.Width = 440;
         pageLayoutBtn.Click += async (_, _) => await OpenPrinterLayoutDialogAsync();
 
-        _printerCombo = new ComboBox { Location = new Point(165, 62), Width = 385, DropDownStyle = ComboBoxStyle.DropDown };
-        _scalePortCombo = new ComboBox { Location = new Point(165, 100), Width = 160, DropDownStyle = ComboBoxStyle.DropDown };
+        var printerHint = new Label
+        {
+            Text = "Tip: Select 'win:<Printer Name>' for uploaded store logo, Sinhala/Tamil Unicode receipts, and full margin control.\nUse 'Adjust Margins, Paper Size & Printable Area...' to configure Top/Bottom/Left/Right margins, A4/80mm/58mm/Custom paper, font scale, offset X, bottom feed, copies, and orientation.",
+            Location = new Point(24, 174),
+            Size = new Size(700, 56),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
 
-        _drawerTargetCombo = new ComboBox { Location = new Point(165, 138), Width = 286, DropDownStyle = ComboBoxStyle.DropDown };
-        var testDrawerBtn = XonitTheme.CreateSecondaryButton("Test Drawer", 28);
-        testDrawerBtn.Location = new Point(460, 136);
-        testDrawerBtn.Width = 90;
+        var savePrinterBtn = XonitTheme.CreatePrimaryButton("Save Printer Settings", 44);
+        savePrinterBtn.Location = new Point(24, 248);
+        savePrinterBtn.Width = 210;
+        savePrinterBtn.Click += async (_, _) => await SaveSettingsAsync();
+
+        var testPrintBtn = XonitTheme.CreateSecondaryButton("Test Print Sample Bill", 44);
+        testPrintBtn.Location = new Point(246, 248);
+        testPrintBtn.Width = 210;
+        testPrintBtn.Click += async (_, _) => { await SaveSettingsAsync(showConfirm: false); await TestPrintAsync(); };
+
+        printerCard.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 24, 28), _paperWidthCombo, refreshHwBtn,
+            XonitTheme.CreateFieldLabel("PRINTER TARGET", 24, 70), _printerCombo,
+            XonitTheme.CreateFieldLabel("PAGE LAYOUT", 24, 126), pageLayoutBtn,
+            printerHint,
+            savePrinterBtn, testPrintBtn
+        });
+        printerTab.Controls.Add(printerCard);
+
+        // ============================================================
+        // TAB 3: HARDWARE & DISPLAY
+        // ============================================================
+        var hardwareTab = new TabPage("Hardware & Display") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
+        var hardwareCard = XonitTheme.CreateCard(new Padding(20));
+        hardwareCard.Location = new Point(12, 12);
+        hardwareCard.Size = new Size(760, 290);
+
+        _scalePortCombo = new ComboBox { Location = new Point(175, 24), Width = 200, DropDownStyle = ComboBoxStyle.DropDown };
+        var refreshPortsBtn = XonitTheme.CreateSecondaryButton("Refresh Ports", 30);
+        refreshPortsBtn.Location = new Point(388, 21);
+        refreshPortsBtn.Width = 130;
+        refreshPortsBtn.Click += (_, _) => PopulateHardwarePickers();
+
+        _drawerTargetCombo = new ComboBox { Location = new Point(175, 68), Width = 344, DropDownStyle = ComboBoxStyle.DropDown };
+        var testDrawerBtn = XonitTheme.CreateSecondaryButton("Test Drawer", 30);
+        testDrawerBtn.Location = new Point(530, 65);
+        testDrawerBtn.Width = 110;
         testDrawerBtn.Click += async (_, _) => await TestCashDrawerAsync();
 
         _autoOpenDisplayCheck = new CheckBox
         {
             Text = "Auto-open Customer Display window when POS opens",
-            Location = new Point(165, 174),
+            Location = new Point(175, 114),
             AutoSize = true,
             Font = XonitTheme.BodyBoldFont,
             ForeColor = XonitTheme.DarkNavy
         };
 
-        _backupDirBox = new TextBox { Location = new Point(165, 208), Width = 286 };
+        var barcodeApiBtn = XonitTheme.CreateSecondaryButton("Configure Barcode Lookup APIs...", 40);
+        barcodeApiBtn.Location = new Point(175, 152);
+        barcodeApiBtn.Width = 280;
+        barcodeApiBtn.Click += async (_, _) => await OpenBarcodeApiSettingsDialogAsync();
 
-        var browseBtn = XonitTheme.CreateSecondaryButton("Browse...", 28);
-        browseBtn.Location = new Point(460, 206);
-        browseBtn.Width = 90;
+        var hwHint = new Label
+        {
+            Text = "Drawer Target uses a raw port (e.g. COM3 or \\\\.\\USB001). Leave blank to share the Printer Target.\nBarcode APIs configure optional non-food (UPCitemdb), books (Open Library), and Verified by GS1 lookups.",
+            Location = new Point(24, 206),
+            Size = new Size(700, 38),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
+
+        var saveHwBtn = XonitTheme.CreatePrimaryButton("Save Hardware Settings", 42);
+        saveHwBtn.Location = new Point(24, 238);
+        saveHwBtn.Width = 210;
+        saveHwBtn.Click += async (_, _) => await SaveSettingsAsync();
+
+        hardwareCard.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("SCALE COM PORT", 24, 28), _scalePortCombo, refreshPortsBtn,
+            XonitTheme.CreateFieldLabel("DRAWER TARGET", 24, 72), _drawerTargetCombo, testDrawerBtn,
+            _autoOpenDisplayCheck,
+            XonitTheme.CreateFieldLabel("BARCODE APIS", 24, 162), barcodeApiBtn,
+            hwHint,
+            saveHwBtn
+        });
+        hardwareTab.Controls.Add(hardwareCard);
+
+        // ============================================================
+        // TAB 4: BACKUPS & GOOGLE DRIVE
+        // ============================================================
+        var backupsTab = new TabPage("Backups & Google Drive") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
+        var backupsCard = XonitTheme.CreateCard(new Padding(20));
+        backupsCard.Location = new Point(12, 12);
+        backupsCard.Size = new Size(920, 310);
+
+        _backupDirBox = new TextBox { Location = new Point(185, 24), Width = 540 };
+        var browseBtn = XonitTheme.CreateSecondaryButton("Browse...", 30);
+        browseBtn.Location = new Point(736, 21);
+        browseBtn.Width = 104;
         browseBtn.Click += (_, _) =>
         {
             using var folder = new FolderBrowserDialog { Description = "Select Backup Folder (or USB drive)" };
@@ -219,7 +298,7 @@ public sealed class SettingsView : UserControl
         _autoDailyBackupCheck = new CheckBox
         {
             Text = "Auto-Backup Daily (runs on startup + every day automatically, keeps 30 days)",
-            Location = new Point(20, 248),
+            Location = new Point(24, 68),
             AutoSize = true,
             Checked = true,
             Font = XonitTheme.BodyBoldFont,
@@ -228,8 +307,8 @@ public sealed class SettingsView : UserControl
 
         _dailyBackupPathBox = new TextBox
         {
-            Location = new Point(165, 282),
-            Width = 576,
+            Location = new Point(185, 108),
+            Width = 540,
             ReadOnly = true,
             BackColor = XonitTheme.SurfaceMuted,
             Font = XonitTheme.MonoFont,
@@ -237,13 +316,13 @@ public sealed class SettingsView : UserControl
         };
 
         var openDailyDirBtn = XonitTheme.CreateSecondaryButton("Open Folder", 30);
-        openDailyDirBtn.Location = new Point(750, 279);
-        openDailyDirBtn.Width = 104;
+        openDailyDirBtn.Location = new Point(736, 105);
+        openDailyDirBtn.Width = 100;
         openDailyDirBtn.Click += (_, _) => OpenBackupFolder(_services.Paths.DailyBackupsDirectory);
 
         var runDailyNowBtn = XonitTheme.CreateSecondaryButton("Run Daily", 30);
-        runDailyNowBtn.Location = new Point(862, 279);
-        runDailyNowBtn.Width = 82;
+        runDailyNowBtn.Location = new Point(842, 105);
+        runDailyNowBtn.Width = 68;
         runDailyNowBtn.Click += async (_, _) =>
         {
             var rec = await _services.EnsureDailyBackupAsync(force: true);
@@ -261,63 +340,85 @@ public sealed class SettingsView : UserControl
         _lastBackupInfoLabel = new Label
         {
             Text = "Last backup: checking...",
-            Location = new Point(20, 320),
-            Size = new Size(920, 22),
+            Location = new Point(24, 150),
+            Size = new Size(880, 22),
             ForeColor = XonitTheme.SuccessText,
             Font = XonitTheme.SmallBoldFont
         };
 
-        var saveHwBtn = XonitTheme.CreatePrimaryButton("Save Settings", 44);
-        saveHwBtn.Location = new Point(20, 358);
-        saveHwBtn.Width = 148;
-        saveHwBtn.Click += async (_, _) => await SaveSettingsAsync();
+        var saveBackupSettingsBtn = XonitTheme.CreatePrimaryButton("Save Backup Folder", 44);
+        saveBackupSettingsBtn.Location = new Point(24, 190);
+        saveBackupSettingsBtn.Width = 180;
+        saveBackupSettingsBtn.Click += async (_, _) => await SaveSettingsAsync();
 
         var backupBtn = XonitTheme.CreateSecondaryButton("Manual Backup Now", 44);
-        backupBtn.Location = new Point(178, 358);
-        backupBtn.Width = 166;
+        backupBtn.Location = new Point(214, 190);
+        backupBtn.Width = 172;
         backupBtn.Click += async (_, _) => await CreateBackupAsync();
 
-        var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 44);
-        restoreBtn.Location = new Point(354, 358);
-        restoreBtn.Width = 148;
-        restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
-
-        var gdriveBtn = XonitTheme.CreatePrimaryButton("Google Drive Backup & Restore", 44);
-        gdriveBtn.Location = new Point(20, 416);
-        gdriveBtn.Width = 260;
-        gdriveBtn.Click += async (_, _) => await OpenGoogleDriveBackupDialogAsync();
-
-        // Right column: Account, Licensing, Barcode APIs & Encrypted Backup
-        _installIdLabel = new Label { Text = "Loading...", Font = XonitTheme.MonoFont, ForeColor = XonitTheme.DarkNavy, Location = new Point(580, 44), AutoSize = true };
-        var changePwdBtn = XonitTheme.CreateSecondaryButton("Change Password", 36);
-        changePwdBtn.Location = new Point(580, 86);
-        changePwdBtn.Width = 175;
-        changePwdBtn.Click += async (_, _) => await OpenChangePasswordDialogAsync();
-
-        var barcodeApiBtn = XonitTheme.CreateSecondaryButton("Barcode Lookup APIs", 36);
-        barcodeApiBtn.Location = new Point(765, 86);
-        barcodeApiBtn.Width = 175;
-        barcodeApiBtn.Click += async (_, _) => await OpenBarcodeApiSettingsDialogAsync();
-
-        var licenseBtn = XonitTheme.CreateSecondaryButton("Activate / Enter License", 36);
-        licenseBtn.Location = new Point(580, 132);
-        licenseBtn.Width = 175;
-        licenseBtn.Click += async (_, _) => await ActivateLicenseAsync();
-
-        var encBackupBtn = XonitTheme.CreateSecondaryButton("Encrypted Backup", 36);
-        encBackupBtn.Location = new Point(765, 132);
-        encBackupBtn.Width = 175;
+        var encBackupBtn = XonitTheme.CreateSecondaryButton("Encrypted Backup", 44);
+        encBackupBtn.Location = new Point(396, 190);
+        encBackupBtn.Width = 164;
         encBackupBtn.Click += async (_, _) => await CreateEncryptedBackupAsync();
 
+        var restoreBtn = XonitTheme.CreateDangerButton("Restore Backup", 44);
+        restoreBtn.Location = new Point(570, 190);
+        restoreBtn.Width = 152;
+        restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
+
+        var gdriveBtn = XonitTheme.CreatePrimaryButton("Google Drive Cloud Backup & Restore...", 44);
+        gdriveBtn.Location = new Point(24, 248);
+        gdriveBtn.Width = 310;
+        gdriveBtn.Click += async (_, _) => await OpenGoogleDriveBackupDialogAsync();
+
+        backupsCard.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("MIRROR / MANUAL DIR", 24, 28), _backupDirBox, browseBtn,
+            _autoDailyBackupCheck,
+            XonitTheme.CreateFieldLabel("DAILY BACKUP FOLDER", 24, 112), _dailyBackupPathBox, openDailyDirBtn, runDailyNowBtn,
+            _lastBackupInfoLabel,
+            saveBackupSettingsBtn, backupBtn, encBackupBtn, restoreBtn,
+            gdriveBtn
+        });
+        backupsTab.Controls.Add(backupsCard);
+
+        // ============================================================
+        // TAB 5: LICENSE, SECURITY & UPDATES
+        // ============================================================
+        var licenseTab = new TabPage("License & Updates") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
+        var licenseCard = XonitTheme.CreateCard(new Padding(20));
+        licenseCard.Location = new Point(12, 12);
+        licenseCard.Size = new Size(760, 290);
+
+        _installIdLabel = new Label { Text = "Loading...", Font = XonitTheme.MonoFont, ForeColor = XonitTheme.DarkNavy, Location = new Point(24, 46), AutoSize = true };
+        _licenseStatusLabel = new Label
+        {
+            Text = "Checking license...",
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = XonitTheme.TextSecondary,
+            Location = new Point(24, 74),
+            Size = new Size(700, 26)
+        };
+
+        var licenseBtn = XonitTheme.CreatePrimaryButton("Activate / Enter License", 42);
+        licenseBtn.Location = new Point(24, 114);
+        licenseBtn.Width = 220;
+        licenseBtn.Click += async (_, _) => await ActivateLicenseAsync();
+
+        var changePwdBtn = XonitTheme.CreateSecondaryButton("Change Password", 42);
+        changePwdBtn.Location = new Point(256, 114);
+        changePwdBtn.Width = 180;
+        changePwdBtn.Click += async (_, _) => await OpenChangePasswordDialogAsync();
+
         var checkUpdateBtn = XonitTheme.CreatePrimaryButton("Check for Updates", 44);
-        checkUpdateBtn.Location = new Point(580, 358);
-        checkUpdateBtn.Width = 172;
+        checkUpdateBtn.Location = new Point(24, 212);
+        checkUpdateBtn.Width = 200;
         checkUpdateBtn.Click += async (_, _) => await CheckForUpdatesAsync();
 
         var channelCombo = new ComboBox
         {
-            Location = new Point(760, 368),
-            Width = 86,
+            Location = new Point(238, 222),
+            Width = 100,
             DropDownStyle = ComboBoxStyle.DropDownList
         };
         channelCombo.Items.AddRange(new object[] { "stable", "beta" });
@@ -334,50 +435,25 @@ public sealed class SettingsView : UserControl
                 BeginInvoke(() => channelCombo.SelectedItem = saved == "beta" ? "beta" : "stable");
         });
 
-        var updateHistBtn = XonitTheme.CreateSecondaryButton("History", 44);
-        updateHistBtn.Location = new Point(854, 358);
-        updateHistBtn.Width = 90;
+        var updateHistBtn = XonitTheme.CreateSecondaryButton("Update History", 44);
+        updateHistBtn.Location = new Point(352, 212);
+        updateHistBtn.Width = 150;
         updateHistBtn.Click += async (_, _) => await OpenUpdateHistoryDialogAsync();
 
-        _licenseStatusLabel = new Label
+        licenseCard.Controls.AddRange(new Control[]
         {
-            Text = "Checking license...",
-            Font = XonitTheme.SmallFont,
-            ForeColor = XonitTheme.TextSecondary,
-            Location = new Point(580, 174),
-            Size = new Size(360, 34)
-        };
-
-        var hwHint = new Label
-        {
-            Text = "Tip: Select 'win:<Printer>' for logo & Sinhala/Tamil receipts.\nDrawer Target uses a raw port (e.g. COM3 or \\\\.\\USB001). Blank = share printer target.",
-            Location = new Point(580, 214),
-            Size = new Size(364, 52),
-            ForeColor = XonitTheme.TextSecondary,
-            Font = XonitTheme.SmallFont
-        };
+            XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 24, 22), _installIdLabel,
+            _licenseStatusLabel,
+            licenseBtn, changePwdBtn,
+            XonitTheme.CreateFieldLabel($"SOFTWARE UPDATES (INSTALLED: v{XonitTheme.AppVersion})", 24, 186),
+            checkUpdateBtn, channelCombo, updateHistBtn
+        });
+        licenseTab.Controls.Add(licenseCard);
 
         PopulateHardwarePickers();
 
-        topCard.Controls.AddRange(new Control[]
-        {
-            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 28), _paperWidthCombo, refreshHwBtn, pageLayoutBtn,
-            XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 66), _printerCombo,
-            XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 104), _scalePortCombo,
-            XonitTheme.CreateFieldLabel("DRAWER TARGET", 20, 142), _drawerTargetCombo, testDrawerBtn,
-            _autoOpenDisplayCheck,
-            XonitTheme.CreateFieldLabel("MIRROR / MANUAL DIR", 20, 212), _backupDirBox, browseBtn,
-            _autoDailyBackupCheck,
-            XonitTheme.CreateFieldLabel("DAILY BACKUP FOLDER", 20, 286), _dailyBackupPathBox, openDailyDirBtn, runDailyNowBtn,
-            _lastBackupInfoLabel,
-            saveHwBtn, backupBtn, restoreBtn, gdriveBtn,
-            XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 580, 22), _installIdLabel,
-            changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, checkUpdateBtn, channelCombo, updateHistBtn, _licenseStatusLabel, hwHint
-        });
-        systemTab.Controls.Add(topCard);
-
         // ============================================================
-        // TAB 3: BACKUP HISTORY
+        // TAB 6: BACKUP HISTORY
         // ============================================================
         var historyTab = new TabPage("Backup History") { BackColor = XonitTheme.Background, Padding = new Padding(8) };
         var historyHeader = XonitTheme.CreateCard(new Padding(12));
@@ -418,7 +494,7 @@ public sealed class SettingsView : UserControl
         historyTab.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
         historyTab.Controls.Add(historyHeader);
 
-        tabs.TabPages.AddRange(new[] { businessTab, systemTab, historyTab });
+        tabs.TabPages.AddRange(new[] { businessTab, printerTab, hardwareTab, backupsTab, licenseTab, historyTab });
         Controls.Add(tabs);
 
         Load += async (_, _) => await LoadAsync();

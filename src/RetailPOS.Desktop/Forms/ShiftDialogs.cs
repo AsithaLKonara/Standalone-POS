@@ -417,6 +417,31 @@ public sealed class ShiftOpenDialog : Form
 
         Controls.AddRange(new Control[] { header, floatLbl, display, pad, openBtn, cancelBtn });
         CancelButton = cancelBtn;
+        KeyPreview = true;
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                openBtn.PerformClick();
+                return;
+            }
+            if (TouchNumericPad.TryMapKeyboardKey(e, out var digit, out var isBack, out var isClear))
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                if (isClear) { replaceOnNext = false; display.Clear(); }
+                else if (isBack) { replaceOnNext = false; if (display.TextLength > 0) display.Text = display.Text[..^1]; }
+                else if (digit is not null)
+                {
+                    if (replaceOnNext) { display.Clear(); replaceOnNext = false; }
+                    if (digit == "." && display.Text.Contains('.')) return;
+                    display.Text += digit;
+                }
+                display.SelectionStart = display.TextLength;
+            }
+        };
     }
 }
 
