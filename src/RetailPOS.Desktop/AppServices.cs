@@ -67,6 +67,7 @@ public sealed class AppServices : IDisposable
     public ProductImageCache ImageCache { get; }
     public OfflineFiscalSubmissionQueue FiscalQueue { get; }
     public UpdateClientService Updates { get; }
+    public RetailPOS.Infrastructure.Backup.GoogleDriveBackupService GoogleDrive { get; }
     public AuthService Auth { get; }
     public ProductService ProductService { get; }
     public InventoryService InventoryService { get; }
@@ -115,6 +116,7 @@ public sealed class AppServices : IDisposable
         ImageCache = new ProductImageCache(Path.Combine(Paths.RootDirectory, "ImageCache"));
         FiscalQueue = new OfflineFiscalSubmissionQueue(Path.Combine(Paths.RootDirectory, "FiscalQueue"));
         Updates = new UpdateClientService(ConnectionFactory);
+        GoogleDrive = new RetailPOS.Infrastructure.Backup.GoogleDriveBackupService();
         PasswordHasher = new Pbkdf2PasswordHasher();
         Auth = new AuthService(Users, PasswordHasher, AuditLogs);
         EmployeeService = new EmployeeService(Users, RolePermissions, PasswordHasher, AuditLogs);
@@ -579,6 +581,7 @@ public sealed class AppServices : IDisposable
 
     public void Dispose()
     {
+        GoogleDrive.Dispose();
         if (Logger is IDisposable d) d.Dispose();
     }
 }

@@ -171,7 +171,7 @@ public sealed class SettingsView : UserControl
         var systemTab = new TabPage("Hardware, License & Backups") { BackColor = XonitTheme.Background, Padding = new Padding(12), AutoScroll = true };
         var topCard = XonitTheme.CreateCard(new Padding(20));
         topCard.Location = new Point(12, 12);
-        topCard.Size = new Size(960, 440);
+        topCard.Size = new Size(960, 488);
 
         _paperWidthCombo = new ComboBox { Location = new Point(165, 24), Width = 140, DropDownStyle = ComboBoxStyle.DropDownList };
         _paperWidthCombo.Items.AddRange(new object[] { "80mm", "58mm" });
@@ -282,6 +282,11 @@ public sealed class SettingsView : UserControl
         restoreBtn.Width = 148;
         restoreBtn.Click += async (_, _) => await RestoreBackupAsync();
 
+        var gdriveBtn = XonitTheme.CreatePrimaryButton("Google Drive Backup & Restore", 44);
+        gdriveBtn.Location = new Point(20, 416);
+        gdriveBtn.Width = 260;
+        gdriveBtn.Click += async (_, _) => await OpenGoogleDriveBackupDialogAsync();
+
         // Right column: Account, Licensing, Barcode APIs & Encrypted Backup
         _installIdLabel = new Label { Text = "Loading...", Font = XonitTheme.MonoFont, ForeColor = XonitTheme.DarkNavy, Location = new Point(580, 44), AutoSize = true };
         var changePwdBtn = XonitTheme.CreateSecondaryButton("Change Password", 36);
@@ -365,7 +370,7 @@ public sealed class SettingsView : UserControl
             _autoDailyBackupCheck,
             XonitTheme.CreateFieldLabel("DAILY BACKUP FOLDER", 20, 286), _dailyBackupPathBox, openDailyDirBtn, runDailyNowBtn,
             _lastBackupInfoLabel,
-            saveHwBtn, backupBtn, restoreBtn,
+            saveHwBtn, backupBtn, restoreBtn, gdriveBtn,
             XonitTheme.CreateFieldLabel("DEVICE CODE (LIFETIME LICENSE)", 580, 22), _installIdLabel,
             changePwdBtn, barcodeApiBtn, licenseBtn, encBackupBtn, checkUpdateBtn, channelCombo, updateHistBtn, _licenseStatusLabel, hwHint
         });
@@ -974,6 +979,201 @@ public sealed class SettingsView : UserControl
         {
             MessageBox.Show($"Could not open folder:\n{ex.Message}", "Open Folder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    private async Task OpenGoogleDriveBackupDialogAsync()
+    {
+        var clientId = await _services.Settings.GetValueAsync("gdrive.client_id") ?? string.Empty;
+        var clientSecret = await _services.Settings.GetValueAsync("gdrive.client_secret") ?? string.Empty;
+        var refreshToken = await _services.Settings.GetValueAsync("gdrive.refresh_token") ?? string.Empty;
+        var folderId = await _services.Settings.GetValueAsync("gdrive.folder_id") ?? string.Empty;
+
+        using var dlg = XonitTheme.CreateModalDialog("Google Drive Cloud Backup & Restore", 680, 520);
+        var statusLbl = new Label
+        {
+            Location = new Point(20, 14),
+            Size = new Size(640, 22),
+            Font = XonitTheme.BodyBoldFont,
+            ForeColor = string.IsNullOrWhiteSpace(refreshToken) ? XonitTheme.Warning : XonitTheme.SuccessText,
+            Text = string.IsNullOrWhiteSpace(refreshToken)
+                ? "Status: Not connected. Enter Google Desktop OAuth Client ID & Secret, then click Connect."
+                : "Status: Connected to Google Drive (folder: XONIT Retail POS Backups)"
+        };
+
+        var cidBox = new TextBox { Location = new Point(140, 46), Width = 340, Text = clientId, PlaceholderText = "xxxxx.apps.googleusercontent.com" };
+        var csecBox = new TextBox { Location = new Point(140, 82), Width = 340, Text = clientSecret, UseSystemPasswordChar = true, PlaceholderText = "GOCSPX-..." };
+
+        var connectBtn = XonitTheme.CreatePrimaryButton(string.IsNullOrWhiteSpace(refreshToken) ? "Connect Drive" : "Reconnect", 32);
+        connectBtn.Location = new Point(494, 44);
+        connectBtn.Width = 166;
+
+        var disconnectBtn = XonitTheme.CreateSecondaryButton("Disconnect", 32);
+        disconnectBtn.Location = new Point(494, 82);
+        disconnectBtn.Width = 166;
+        disconnectBtn.Enabled = !string.IsNullOrWhiteSpace(refreshToken);
+
+        var gridHost = XonitTheme.CreateCard(new Padding(1));
+        gridHost.Location = new Point(20, 128);
+        gridHost.Size = new Size(640, 270);
+        var grid = XonitTheme.CreateStyledGrid();
+        grid.Columns.Add("Name", "BACKUP FILE");
+        grid.Columns.Add("Size", "SIZE (KB)");
+        grid.Columns.Add("Created", "UPLOADED (LOCAL)");
+        gridHost.Controls.Add(grid);
+
+        var cloudItems = new List<RetailPOS.Infrastructure.Backup.GoogleDriveBackupItem>();
+
+        async Task<string> GetAccessTokenAsync()
+        {
+            var token = await _services.GoogleDrive.RefreshAccessTokenAsync(cidBox.Text.Trim(), csecBox.Text.Trim(), refreshToken);
+            if (!string.IsNullOrWhiteSpace(token.RefreshToken) && token.RefreshToken != refreshToken)
+            {
+                refreshToken = token.RefreshToken;
+                await _services.Settings.SetValueAsync("gdrive.refresh_token", refreshToken);
+            }
+            if (string.IsNullOrWhiteSpace(folderId))
+            {
+                folderId = await _services.GoogleDrive.EnsureBackupFolderAsync(token.AccessToken);
+                await _services.Settings.SetValueAsync("gdrive.folder_id", folderId);
+            }
+            return token.AccessToken;
+        }
+
+        async Task RefreshCloudListAsync()
+        {
+            if (string.IsNullOrWhiteSpace(refreshToken)) return;
+            try
+            {
+                var access = await GetAccessTokenAsync();
+                var list = await _services.GoogleDrive.ListBackupsAsync(access, folderId, 40);
+                cloudItems.Clear();
+                cloudItems.AddRange(list);
+                grid.Rows.Clear();
+                foreach (var item in cloudItems)
+                    grid.Rows.Add(item.Name, $"{item.SizeBytes / 1024.0:0.0}", item.CreatedTimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not list Google Drive backups:\n{ex.Message}", "Google Drive Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        connectBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                var cid = cidBox.Text.Trim();
+                var csec = csecBox.Text.Trim();
+                await _services.Settings.SetValueAsync("gdrive.client_id", cid);
+                await _services.Settings.SetValueAsync("gdrive.client_secret", csec);
+                var token = await _services.GoogleDrive.AuthorizeInteractiveAsync(cid, csec);
+                refreshToken = token.RefreshToken ?? string.Empty;
+                await _services.Settings.SetValueAsync("gdrive.refresh_token", refreshToken);
+                folderId = await _services.GoogleDrive.EnsureBackupFolderAsync(token.AccessToken);
+                await _services.Settings.SetValueAsync("gdrive.folder_id", folderId);
+                statusLbl.ForeColor = XonitTheme.SuccessText;
+                statusLbl.Text = "Status: Connected to Google Drive (folder: XONIT Retail POS Backups)";
+                disconnectBtn.Enabled = true;
+                connectBtn.Text = "Reconnect";
+                await RefreshCloudListAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Google Drive connection failed:\n{ex.Message}", "Connect Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+
+        disconnectBtn.Click += async (_, _) =>
+        {
+            refreshToken = string.Empty;
+            folderId = string.Empty;
+            await _services.Settings.SetValueAsync("gdrive.refresh_token", string.Empty);
+            await _services.Settings.SetValueAsync("gdrive.folder_id", string.Empty);
+            cloudItems.Clear();
+            grid.Rows.Clear();
+            statusLbl.ForeColor = XonitTheme.Warning;
+            statusLbl.Text = "Status: Disconnected from Google Drive.";
+            disconnectBtn.Enabled = false;
+            connectBtn.Text = "Connect Drive";
+        };
+
+        var uploadBtn = XonitTheme.CreatePrimaryButton("Upload Backup Now", 42);
+        uploadBtn.Location = new Point(20, 412);
+        uploadBtn.Width = 176;
+        uploadBtn.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(refreshToken)) { MessageBox.Show("Connect Google Drive first.", "Not Connected", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            uploadBtn.Enabled = false;
+            try
+            {
+                var snap = await _services.Backups.CreateBackupAsync(_services.Paths.ManualBackupsDirectory, "gdrive");
+                var access = await GetAccessTokenAsync();
+                var item = await _services.GoogleDrive.UploadBackupAsync(access, folderId, snap.FilePath);
+                MessageBox.Show($"Uploaded to Google Drive:\n{item.Name} ({item.SizeBytes / 1024.0:0.0} KB)", "Backup Uploaded", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await RefreshCloudListAsync();
+                await RefreshBackupHistoryAsync();
+            }
+            catch (Exception ex) { MessageBox.Show($"Upload failed:\n{ex.Message}", "Upload Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            finally { uploadBtn.Enabled = true; }
+        };
+
+        var refreshBtn = XonitTheme.CreateSecondaryButton("Refresh", 42);
+        refreshBtn.Location = new Point(206, 412);
+        refreshBtn.Width = 100;
+        refreshBtn.Click += async (_, _) => await RefreshCloudListAsync();
+
+        var downloadBtn = XonitTheme.CreateSecondaryButton("Download", 42);
+        downloadBtn.Location = new Point(316, 412);
+        downloadBtn.Width = 108;
+        downloadBtn.Click += async (_, _) =>
+        {
+            if (grid.SelectedRows.Count == 0) return;
+            var sel = cloudItems[grid.SelectedRows[0].Index];
+            using var sfd = new SaveFileDialog { FileName = sel.Name, Filter = "SQLite Backup (*.db)|*.db|All files (*.*)|*.*" };
+            if (sfd.ShowDialog(dlg) != DialogResult.OK) return;
+            try
+            {
+                var access = await GetAccessTokenAsync();
+                await _services.GoogleDrive.DownloadBackupAsync(access, sel.FileId, sfd.FileName);
+                MessageBox.Show($"Downloaded backup to:\n{sfd.FileName}", "Download Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) { MessageBox.Show($"Download failed:\n{ex.Message}", "Download Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        };
+
+        var restoreCloudBtn = XonitTheme.CreateDangerButton("Download & Restore", 42);
+        restoreCloudBtn.Location = new Point(434, 412);
+        restoreCloudBtn.Width = 152;
+        restoreCloudBtn.Click += async (_, _) =>
+        {
+            if (grid.SelectedRows.Count == 0) return;
+            var sel = cloudItems[grid.SelectedRows[0].Index];
+            if (MessageBox.Show($"Download '{sel.Name}' from Google Drive and overwrite the current database?\n(A pre-restore local backup will be created first.)", "Restore from Google Drive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            try
+            {
+                var access = await GetAccessTokenAsync();
+                var localDest = Path.Combine(_services.Paths.ManualBackupsDirectory, $"gdrive_restore_{DateTime.Now:yyyyMMdd_HHmmss}_{sel.Name}");
+                await _services.GoogleDrive.DownloadBackupAsync(access, sel.FileId, localDest);
+                await _services.Backups.RestoreBackupAsync(localDest, _services.Paths.ManualBackupsDirectory);
+                MessageBox.Show("Database restored from Google Drive successfully! Restart recommended.", "Restore Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) { MessageBox.Show($"Restore failed:\n{ex.Message}", "Restore Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        };
+
+        var closeBtn = XonitTheme.CreateSecondaryButton("Close", 42);
+        closeBtn.Location = new Point(594, 412);
+        closeBtn.Width = 66;
+        closeBtn.DialogResult = DialogResult.OK;
+
+        dlg.Controls.AddRange(new Control[]
+        {
+            statusLbl,
+            XonitTheme.CreateFieldLabel("CLIENT ID", 20, 50), cidBox, connectBtn,
+            XonitTheme.CreateFieldLabel("CLIENT SECRET", 20, 86), csecBox, disconnectBtn,
+            gridHost,
+            uploadBtn, refreshBtn, downloadBtn, restoreCloudBtn, closeBtn
+        });
+        dlg.Shown += async (_, _) => await RefreshCloudListAsync();
+        dlg.ShowDialog(this);
     }
 
     private async Task OpenUpdateHistoryDialogAsync()
