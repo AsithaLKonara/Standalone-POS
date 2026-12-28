@@ -20,11 +20,13 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
 {
     private readonly string _printerName;
     private readonly string? _logoPath;
+    private readonly PrinterPrintSettings? _printSettings;
 
-    public WindowsUnicodeReceiptPrinter(string printerName, string? logoPath = null)
+    public WindowsUnicodeReceiptPrinter(string printerName, string? logoPath = null, PrinterPrintSettings? printSettings = null)
     {
         _printerName = printerName;
         _logoPath = logoPath;
+        _printSettings = printSettings;
     }
 
     public Task PrintReceiptAsync(Receipt receipt, CancellationToken cancellationToken = default)
@@ -38,15 +40,31 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
             if (!doc.PrinterSettings.IsValid)
                 throw new InvalidOperationException($"Windows printer '{_printerName}' is not available or invalid.");
 
-            var paperWidthHundredths = receipt.PaperWidth == PaperWidth.Mm58 ? 228 : 315;
-            var printableWidth = paperWidthHundredths - 12;
-            var estimatedHeight = Math.Max(480, (int)Math.Ceiling(MeasureReceiptHeight(receipt, printableWidth)) + 32);
+            var cfg = _printSettings ?? PrinterPrintSettings.DefaultFor(receipt.PaperWidth);
+            doc.PrinterSettings.Copies = (short)cfg.GetEffectiveCopies();
+            doc.DefaultPageSettings.Landscape = cfg.Landscape;
 
-            doc.DefaultPageSettings.Margins = new Margins(6, 6, 8, 8);
-            doc.DefaultPageSettings.PaperSize = new PaperSize("Thermal", paperWidthHundredths, estimatedHeight);
+            var paperWidthHundredths = cfg.GetPaperWidthHundredthsInch();
+            var mLeft = cfg.GetMarginLeftHundredthsInch();
+            var mRight = cfg.GetMarginRightHundredthsInch();
+            var mTop = cfg.GetMarginTopHundredthsInch();
+            var mBottom = cfg.GetMarginBottomHundredthsInch();
+            var printableWidth = cfg.GetPrintableWidthHundredthsInch();
+            var fontScale = cfg.GetEffectiveFontScale();
+            var offsetX = cfg.GetOffsetXHundredthsInch();
+            var bottomFeed = cfg.GetBottomFeedHundredthsInch();
+
+            var measured = MeasureReceiptHeight(receipt, printableWidth, _logoPath, fontScale);
+            var paperHeightHundredths = cfg.AutoHeight
+                ? Math.Max(220, (int)Math.Ceiling(measured) + mTop + mBottom + bottomFeed + 12)
+                : cfg.GetFixedPaperHeightHundredthsInch();
+
+            doc.DefaultPageSettings.Margins = new Margins(mLeft, mRight, mTop, mBottom);
+            doc.DefaultPageSettings.PaperSize = new PaperSize(cfg.PaperPreset, paperWidthHundredths, paperHeightHundredths);
             doc.PrintPage += (_, e) =>
             {
-                RenderReceipt(e.Graphics!, receipt, printableWidth, 0f, 8f, _logoPath);
+                var startX = Math.Max(0f, offsetX);
+                RenderReceipt(e.Graphics!, receipt, printableWidth, startX, 0f, _logoPath, dryRun: false, fontScale: fontScale);
                 e.HasMorePages = false;
             };
             doc.Print();
@@ -63,13 +81,21 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
     /// <summary>
     /// Renders an exact graphical bitmap preview of the bill for ReceiptPreviewDialog.
     /// </summary>
-    public static Bitmap RenderPreviewBitmap(Receipt receipt, int paperWidthPx = 380, string? fallbackLogoPath = null)
+    public static Bitmap RenderPreviewBitmap(Receipt receipt, int paperWidthPx = 380, string? fallbackLogoPath = null, PrinterPrintSettings? printSettings = null)
     {
-        const float padX = 18f;
-        const float padY = 16f;
-        var innerW = Math.Max(220, paperWidthPx - (int)(padX * 2));
-        var contentH = MeasureReceiptHeight(receipt, innerW, fallbackLogoPath);
-        var totalH = Math.Max(320, (int)Math.Ceiling(contentH + padY * 2));
+        var cfg = printSettings ?? PrinterPrintSettings.DefaultFor(receipt.PaperWidth);
+        var pxPerMm = paperWidthPx / (float)Math.Max(30m, cfg.PaperWidthMm);
+        var padLeft = Math.Max(4f, (float)cfg.MarginLeftMm * pxPerMm);
+        var padRight = Math.Max(4f, (float)cfg.MarginRightMm * pxPerMm);
+        var padTop = Math.Max(4f, (float)cfg.MarginTopMm * pxPerMm);
+        var padBottom = Math.Max(8f, (float)(cfg.MarginBottomMm + cfg.BottomFeedMm) * pxPerMm);
+        var maxInner = Math.Max(140f, paperWidthPx - padLeft - padRight);
+        var innerW = cfg.PrintableWidthMm > 0m ? Math.Min(maxInner, (float)cfg.PrintableWidthMm * pxPerMm) : maxInner;
+        var startX = Math.Max(0f, padLeft + (float)cfg.OffsetXMm * pxPerMm);
+        var fontScale = cfg.GetEffectiveFontScale();
+
+        var contentH = MeasureReceiptHeight(receipt, innerW, fallbackLogoPath, fontScale);
+        var totalH = Math.Max(280, (int)Math.Ceiling(contentH + padTop + padBottom));
 
         var bmp = new Bitmap(paperWidthPx, totalH);
         using var g = Graphics.FromImage(bmp);
@@ -77,18 +103,18 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         g.Clear(Color.White);
 
-        RenderReceipt(g, receipt, innerW, padX, padY, fallbackLogoPath);
+        RenderReceipt(g, receipt, innerW, startX, padTop, fallbackLogoPath, dryRun: false, fontScale: fontScale);
         return bmp;
     }
 
-    private static float MeasureReceiptHeight(Receipt receipt, float width, string? fallbackLogoPath = null)
+    private static float MeasureReceiptHeight(Receipt receipt, float width, string? fallbackLogoPath = null, float fontScale = 1.0f)
     {
         using var tempBmp = new Bitmap(1, 1);
         using var g = Graphics.FromImage(tempBmp);
-        return RenderReceipt(g, receipt, width, 0f, 0f, fallbackLogoPath, dryRun: true);
+        return RenderReceipt(g, receipt, width, 0f, 0f, fallbackLogoPath, dryRun: true, fontScale: fontScale);
     }
 
-    private static float RenderReceipt(Graphics g, Receipt receipt, float width, float startX, float startY, string? fallbackLogoPath, bool dryRun = false)
+    private static float RenderReceipt(Graphics g, Receipt receipt, float width, float startX, float startY, string? fallbackLogoPath, bool dryRun = false, float fontScale = 1.0f)
     {
         float y = startY;
         var is58 = receipt.PaperWidth == PaperWidth.Mm58 || width < 245;
@@ -97,13 +123,13 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
         using var dashPen = new Pen(Color.FromArgb(140, 140, 148), 1f) { DashStyle = DashStyle.Dash };
         using var solidPen = new Pen(Color.FromArgb(24, 24, 27), 1.4f);
 
-        using var taxBadgeFont = new Font("Nirmala UI", is58 ? 8.5f : 9.5f, FontStyle.Bold);
-        using var titleFont = new Font("Nirmala UI", is58 ? 11f : 13.5f, FontStyle.Bold);
-        using var subFont = new Font("Nirmala UI", is58 ? 7.5f : 8.5f, FontStyle.Italic);
-        using var bodyFont = new Font("Nirmala UI", is58 ? 7.5f : 8.5f, FontStyle.Regular);
-        using var boldFont = new Font("Nirmala UI", is58 ? 7.5f : 8.5f, FontStyle.Bold);
-        using var smallFont = new Font("Nirmala UI", is58 ? 6.75f : 7.5f, FontStyle.Regular);
-        using var totalFont = new Font("Nirmala UI", is58 ? 10.5f : 12.5f, FontStyle.Bold);
+        using var taxBadgeFont = new Font("Nirmala UI", (is58 ? 8.5f : 9.5f) * fontScale, FontStyle.Bold);
+        using var titleFont = new Font("Nirmala UI", (is58 ? 11f : 13.5f) * fontScale, FontStyle.Bold);
+        using var subFont = new Font("Nirmala UI", (is58 ? 7.5f : 8.5f) * fontScale, FontStyle.Italic);
+        using var bodyFont = new Font("Nirmala UI", (is58 ? 7.5f : 8.5f) * fontScale, FontStyle.Regular);
+        using var boldFont = new Font("Nirmala UI", (is58 ? 7.5f : 8.5f) * fontScale, FontStyle.Bold);
+        using var smallFont = new Font("Nirmala UI", (is58 ? 6.75f : 7.5f) * fontScale, FontStyle.Regular);
+        using var totalFont = new Font("Nirmala UI", (is58 ? 10.5f : 12.5f) * fontScale, FontStyle.Bold);
 
         using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         using var left = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near };

@@ -324,6 +324,61 @@ public sealed class AppServices : IDisposable
         return new SerialPoleDisplay(new SerialDeviceOptions { PortName = port.Trim() });
     }
 
+    public async Task<PrinterPrintSettings> LoadPrinterPrintSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        var widthStr = await Settings.GetValueAsync("printer.width", cancellationToken).ConfigureAwait(false) ?? "80mm";
+        var preset = await Settings.GetValueAsync("printer.paper_preset", cancellationToken).ConfigureAwait(false) ?? widthStr;
+        var defWidth = preset.Contains("58") ? 58m : (preset == PrinterPrintSettings.PresetA4 ? 210m : (preset == PrinterPrintSettings.PresetLetter ? 215.9m : 80m));
+        var defAuto = preset is PrinterPrintSettings.Preset80mm or PrinterPrintSettings.Preset58mm;
+
+        static decimal ParseDec(string? raw, decimal fallback) =>
+            decimal.TryParse(raw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+        static int ParseInt(string? raw, int fallback) =>
+            int.TryParse(raw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
+        static bool ParseBool(string? raw, bool fallback) =>
+            bool.TryParse(raw, out var v) ? v : fallback;
+
+        return new PrinterPrintSettings
+        {
+            PaperPreset = preset,
+            PaperWidthMm = ParseDec(await Settings.GetValueAsync("printer.paper_width_mm", cancellationToken).ConfigureAwait(false), defWidth),
+            PaperHeightMm = ParseDec(await Settings.GetValueAsync("printer.paper_height_mm", cancellationToken).ConfigureAwait(false), defAuto ? 0m : 297m),
+            AutoHeight = ParseBool(await Settings.GetValueAsync("printer.auto_height", cancellationToken).ConfigureAwait(false), defAuto),
+            MarginTopMm = ParseDec(await Settings.GetValueAsync("printer.margin_top_mm", cancellationToken).ConfigureAwait(false), 2m),
+            MarginBottomMm = ParseDec(await Settings.GetValueAsync("printer.margin_bottom_mm", cancellationToken).ConfigureAwait(false), 2m),
+            MarginLeftMm = ParseDec(await Settings.GetValueAsync("printer.margin_left_mm", cancellationToken).ConfigureAwait(false), 1.5m),
+            MarginRightMm = ParseDec(await Settings.GetValueAsync("printer.margin_right_mm", cancellationToken).ConfigureAwait(false), 1.5m),
+            PrintableWidthMm = ParseDec(await Settings.GetValueAsync("printer.printable_width_mm", cancellationToken).ConfigureAwait(false), 0m),
+            OffsetXMm = ParseDec(await Settings.GetValueAsync("printer.offset_x_mm", cancellationToken).ConfigureAwait(false), 0m),
+            BottomFeedMm = ParseDec(await Settings.GetValueAsync("printer.bottom_feed_mm", cancellationToken).ConfigureAwait(false), 6m),
+            FontScale = ParseDec(await Settings.GetValueAsync("printer.font_scale", cancellationToken).ConfigureAwait(false), 1.0m),
+            LineSpacing = ParseDec(await Settings.GetValueAsync("printer.line_spacing", cancellationToken).ConfigureAwait(false), 1.0m),
+            Copies = ParseInt(await Settings.GetValueAsync("printer.copies", cancellationToken).ConfigureAwait(false), 1),
+            Landscape = ParseBool(await Settings.GetValueAsync("printer.landscape", cancellationToken).ConfigureAwait(false), false)
+        };
+    }
+
+    public async Task SavePrinterPrintSettingsAsync(PrinterPrintSettings s, CancellationToken cancellationToken = default)
+    {
+        var ic = System.Globalization.CultureInfo.InvariantCulture;
+        await Settings.SetValueAsync("printer.paper_preset", s.PaperPreset, cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.width", s.PaperWidthMm <= 62m ? "58mm" : "80mm", cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.paper_width_mm", s.PaperWidthMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.paper_height_mm", s.PaperHeightMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.auto_height", s.AutoHeight ? "true" : "false", cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.margin_top_mm", s.MarginTopMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.margin_bottom_mm", s.MarginBottomMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.margin_left_mm", s.MarginLeftMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.margin_right_mm", s.MarginRightMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.printable_width_mm", s.PrintableWidthMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.offset_x_mm", s.OffsetXMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.bottom_feed_mm", s.BottomFeedMm.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.font_scale", s.FontScale.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.line_spacing", s.LineSpacing.ToString("0.##", ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.copies", s.Copies.ToString(ic), cancellationToken).ConfigureAwait(false);
+        await Settings.SetValueAsync("printer.landscape", s.Landscape ? "true" : "false", cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<IReceiptPrinter?> CreateReceiptPrinterAsync(CancellationToken cancellationToken = default)
     {
         var target = await Settings.GetValueAsync("printer.target", cancellationToken).ConfigureAwait(false);
@@ -337,7 +392,8 @@ public sealed class AppServices : IDisposable
             var logoPath = !string.IsNullOrWhiteSpace(customLogo) && File.Exists(customLogo)
                 ? customLogo
                 : (File.Exists(fallbackLogo) ? fallbackLogo : null);
-            return new RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter(trimmed[4..].Trim(), logoPath);
+            var printSettings = await LoadPrinterPrintSettingsAsync(cancellationToken).ConfigureAwait(false);
+            return new RetailPOS.Desktop.Hardware.WindowsUnicodeReceiptPrinter(trimmed[4..].Trim(), logoPath, printSettings);
         }
 
         return new EscPosReceiptPrinter(trimmed);

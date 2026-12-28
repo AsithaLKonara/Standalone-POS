@@ -182,6 +182,11 @@ public sealed class SettingsView : UserControl
         refreshHwBtn.Width = 135;
         refreshHwBtn.Click += (_, _) => PopulateHardwarePickers();
 
+        var pageLayoutBtn = XonitTheme.CreateSecondaryButton("Page Layout", 28);
+        pageLayoutBtn.Location = new Point(460, 22);
+        pageLayoutBtn.Width = 90;
+        pageLayoutBtn.Click += async (_, _) => await OpenPrinterLayoutDialogAsync();
+
         _printerCombo = new ComboBox { Location = new Point(165, 62), Width = 385, DropDownStyle = ComboBoxStyle.DropDown };
         _scalePortCombo = new ComboBox { Location = new Point(165, 100), Width = 160, DropDownStyle = ComboBoxStyle.DropDown };
 
@@ -351,7 +356,7 @@ public sealed class SettingsView : UserControl
 
         topCard.Controls.AddRange(new Control[]
         {
-            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 28), _paperWidthCombo, refreshHwBtn,
+            XonitTheme.CreateFieldLabel("RECEIPT PAPER", 20, 28), _paperWidthCombo, refreshHwBtn, pageLayoutBtn,
             XonitTheme.CreateFieldLabel("PRINTER TARGET", 20, 66), _printerCombo,
             XonitTheme.CreateFieldLabel("SCALE COM PORT", 20, 104), _scalePortCombo,
             XonitTheme.CreateFieldLabel("DRAWER TARGET", 20, 142), _drawerTargetCombo, testDrawerBtn,
@@ -698,6 +703,171 @@ public sealed class SettingsView : UserControl
             MessageBox.Show("Database restored successfully (a pre-restore safety backup was saved). Restart recommended.", "Restored", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Restore Failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    private async Task OpenPrinterLayoutDialogAsync()
+    {
+        var cur = await _services.LoadPrinterPrintSettingsAsync();
+        using var dlg = XonitTheme.CreateModalDialog("Printer Paper, Margins & Layout Settings", 560, 488);
+
+        var presetCombo = new ComboBox { Location = new Point(195, 22), Width = 160, DropDownStyle = ComboBoxStyle.DropDownList };
+        presetCombo.Items.AddRange(new object[]
+        {
+            PrinterPrintSettings.Preset80mm,
+            PrinterPrintSettings.Preset58mm,
+            PrinterPrintSettings.PresetA4,
+            PrinterPrintSettings.PresetLetter,
+            PrinterPrintSettings.PresetCustom
+        });
+        presetCombo.SelectedItem = presetCombo.Items.Contains(cur.PaperPreset) ? cur.PaperPreset : PrinterPrintSettings.PresetCustom;
+
+        NumericUpDown Num(int x, int y, decimal min, decimal max, decimal inc, int dec, decimal val, int w = 110) => new()
+        {
+            Location = new Point(x, y),
+            Width = w,
+            Minimum = min,
+            Maximum = max,
+            Increment = inc,
+            DecimalPlaces = dec,
+            Value = Math.Clamp(val, min, max)
+        };
+
+        var paperW = Num(195, 62, 30m, 420m, 1m, 1, cur.PaperWidthMm);
+        var paperH = Num(420, 62, 0m, 1000m, 5m, 1, cur.PaperHeightMm);
+        var autoHeightChk = new CheckBox { Text = "Auto-height (thermal roll)", Location = new Point(195, 96), AutoSize = true, Checked = cur.AutoHeight, Font = XonitTheme.SmallBoldFont };
+
+        var mTop = Num(195, 134, 0m, 100m, 0.5m, 1, cur.MarginTopMm);
+        var mBottom = Num(420, 134, 0m, 100m, 0.5m, 1, cur.MarginBottomMm);
+        var mLeft = Num(195, 172, 0m, 100m, 0.5m, 1, cur.MarginLeftMm);
+        var mRight = Num(420, 172, 0m, 100m, 0.5m, 1, cur.MarginRightMm);
+
+        var printableW = Num(195, 214, 0m, 400m, 1m, 1, cur.PrintableWidthMm);
+        var offsetX = Num(420, 214, -50m, 50m, 0.5m, 1, cur.OffsetXMm);
+
+        var bottomFeed = Num(195, 254, 0m, 80m, 1m, 1, cur.BottomFeedMm);
+        var fontScale = Num(420, 254, 70m, 150m, 5m, 0, Math.Round(cur.FontScale * 100m));
+
+        var lineSpacing = Num(195, 294, 0.9m, 1.6m, 0.05m, 2, cur.LineSpacing);
+        var copies = Num(420, 294, 1m, 5m, 1m, 0, cur.Copies);
+
+        var landscapeChk = new CheckBox { Text = "Landscape orientation", Location = new Point(195, 332), AutoSize = true, Checked = cur.Landscape, Font = XonitTheme.BodyBoldFont };
+
+        var summaryLbl = new Label
+        {
+            Location = new Point(22, 368),
+            Size = new Size(516, 36),
+            ForeColor = XonitTheme.TextSecondary,
+            Font = XonitTheme.SmallFont
+        };
+
+        void RefreshSummary()
+        {
+            var avail = Math.Max(20m, paperW.Value - mLeft.Value - mRight.Value);
+            var eff = printableW.Value > 0 ? Math.Min(printableW.Value, avail) : avail;
+            summaryLbl.Text = $"Effective printable width: {eff:0.#} mm  (Paper {paperW.Value:0.#} mm − L {mLeft.Value:0.#} − R {mRight.Value:0.#})\nSet Printable Width = 0 for automatic full-width fit. Changes apply to Bills, Reprints, and Day Summaries.";
+            paperH.Enabled = !autoHeightChk.Checked;
+        }
+
+        presetCombo.SelectedIndexChanged += (_, _) =>
+        {
+            var p = presetCombo.SelectedItem?.ToString() ?? PrinterPrintSettings.PresetCustom;
+            if (p != PrinterPrintSettings.PresetCustom)
+            {
+                var (w, h, auto) = PrinterPrintSettings.GetPresetDimensions(p);
+                paperW.Value = w;
+                paperH.Value = h;
+                autoHeightChk.Checked = auto;
+            }
+            RefreshSummary();
+        };
+        autoHeightChk.CheckedChanged += (_, _) => RefreshSummary();
+        paperW.ValueChanged += (_, _) => RefreshSummary();
+        mLeft.ValueChanged += (_, _) => RefreshSummary();
+        mRight.ValueChanged += (_, _) => RefreshSummary();
+        printableW.ValueChanged += (_, _) => RefreshSummary();
+        RefreshSummary();
+
+        var resetBtn = XonitTheme.CreateSecondaryButton("Reset Defaults", 40);
+        resetBtn.Location = new Point(22, 418);
+        resetBtn.Width = 140;
+        resetBtn.Click += (_, _) =>
+        {
+            var def = PrinterPrintSettings.DefaultFor(_paperWidthCombo.SelectedItem?.ToString() == "58mm" ? PaperWidth.Mm58 : PaperWidth.Mm80);
+            presetCombo.SelectedItem = def.PaperPreset;
+            paperW.Value = def.PaperWidthMm;
+            paperH.Value = def.PaperHeightMm;
+            autoHeightChk.Checked = def.AutoHeight;
+            mTop.Value = def.MarginTopMm;
+            mBottom.Value = def.MarginBottomMm;
+            mLeft.Value = def.MarginLeftMm;
+            mRight.Value = def.MarginRightMm;
+            printableW.Value = def.PrintableWidthMm;
+            offsetX.Value = def.OffsetXMm;
+            bottomFeed.Value = def.BottomFeedMm;
+            fontScale.Value = def.FontScale * 100m;
+            lineSpacing.Value = def.LineSpacing;
+            copies.Value = def.Copies;
+            landscapeChk.Checked = def.Landscape;
+            RefreshSummary();
+        };
+
+        var saveBtn = XonitTheme.CreatePrimaryButton("Save Layout", 40);
+        saveBtn.Location = new Point(176, 418);
+        saveBtn.Width = 220;
+        saveBtn.Click += async (_, _) =>
+        {
+            var updated = new PrinterPrintSettings
+            {
+                PaperPreset = presetCombo.SelectedItem?.ToString() ?? PrinterPrintSettings.PresetCustom,
+                PaperWidthMm = paperW.Value,
+                PaperHeightMm = autoHeightChk.Checked ? 0m : paperH.Value,
+                AutoHeight = autoHeightChk.Checked,
+                MarginTopMm = mTop.Value,
+                MarginBottomMm = mBottom.Value,
+                MarginLeftMm = mLeft.Value,
+                MarginRightMm = mRight.Value,
+                PrintableWidthMm = printableW.Value,
+                OffsetXMm = offsetX.Value,
+                BottomFeedMm = bottomFeed.Value,
+                FontScale = fontScale.Value / 100m,
+                LineSpacing = lineSpacing.Value,
+                Copies = (int)copies.Value,
+                Landscape = landscapeChk.Checked
+            };
+            await _services.SavePrinterPrintSettingsAsync(updated);
+            _paperWidthCombo.SelectedItem = updated.PaperWidthMm <= 62m ? "58mm" : "80mm";
+            await _services.RefreshCheckoutServiceAsync();
+            MessageBox.Show("Printer page layout, margins, and printable area saved.", "Printer Layout Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            dlg.DialogResult = DialogResult.OK;
+            dlg.Close();
+        };
+
+        var cancelBtn = XonitTheme.CreateSecondaryButton("Cancel", 40);
+        cancelBtn.Location = new Point(408, 418);
+        cancelBtn.Width = 130;
+        cancelBtn.DialogResult = DialogResult.Cancel;
+
+        dlg.Controls.AddRange(new Control[]
+        {
+            XonitTheme.CreateFieldLabel("PAPER PRESET", 22, 26), presetCombo,
+            XonitTheme.CreateFieldLabel("PAPER WIDTH (mm)", 22, 66), paperW,
+            XonitTheme.CreateFieldLabel("HEIGHT (mm)", 320, 66), paperH,
+            autoHeightChk,
+            XonitTheme.CreateFieldLabel("TOP MARGIN (mm)", 22, 138), mTop,
+            XonitTheme.CreateFieldLabel("BOTTOM (mm)", 320, 138), mBottom,
+            XonitTheme.CreateFieldLabel("LEFT MARGIN (mm)", 22, 176), mLeft,
+            XonitTheme.CreateFieldLabel("RIGHT (mm)", 320, 176), mRight,
+            XonitTheme.CreateFieldLabel("PRINTABLE WIDTH (mm)", 22, 218), printableW,
+            XonitTheme.CreateFieldLabel("OFFSET X (mm)", 320, 218), offsetX,
+            XonitTheme.CreateFieldLabel("BOTTOM FEED (mm)", 22, 258), bottomFeed,
+            XonitTheme.CreateFieldLabel("FONT SCALE (%)", 320, 258), fontScale,
+            XonitTheme.CreateFieldLabel("LINE SPACING", 22, 298), lineSpacing,
+            XonitTheme.CreateFieldLabel("COPIES", 320, 298), copies,
+            landscapeChk,
+            summaryLbl,
+            resetBtn, saveBtn, cancelBtn
+        });
+        dlg.ShowDialog(this);
     }
 
     private async Task OpenBarcodeApiSettingsDialogAsync()

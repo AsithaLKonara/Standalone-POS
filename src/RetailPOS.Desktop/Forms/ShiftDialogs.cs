@@ -230,6 +230,7 @@ public static class ShiftWorkflow
         if (target.StartsWith("win:", StringComparison.OrdinalIgnoreCase))
         {
             var printerName = target[4..].Trim();
+            var cfg = await services.LoadPrinterPrintSettingsAsync(cancellationToken);
             await Task.Run(() =>
             {
                 using var doc = new PrintDocument();
@@ -238,14 +239,22 @@ public static class ShiftWorkflow
                 if (!doc.PrinterSettings.IsValid)
                     throw new InvalidOperationException($"Windows printer '{printerName}' is not available or invalid.");
 
-                var widthHundredths = report.PaperWidth == PaperWidth.Mm58 ? 228 : 315;
-                var printableW = widthHundredths - 12;
-                var estHeight = Math.Max(420, 140 + report.ToLines().Count * 20);
-                doc.DefaultPageSettings.Margins = new Margins(6, 6, 8, 8);
-                doc.DefaultPageSettings.PaperSize = new PaperSize("Thermal", widthHundredths, estHeight);
+                doc.PrinterSettings.Copies = (short)cfg.GetEffectiveCopies();
+                doc.DefaultPageSettings.Landscape = cfg.Landscape;
+                var widthHundredths = cfg.GetPaperWidthHundredthsInch();
+                var mLeft = cfg.GetMarginLeftHundredthsInch();
+                var mRight = cfg.GetMarginRightHundredthsInch();
+                var mTop = cfg.GetMarginTopHundredthsInch();
+                var mBottom = cfg.GetMarginBottomHundredthsInch();
+                var printableW = cfg.GetPrintableWidthHundredthsInch();
+                var estHeight = cfg.AutoHeight
+                    ? Math.Max(320, 140 + report.ToLines().Count * 20 + mTop + mBottom + cfg.GetBottomFeedHundredthsInch())
+                    : cfg.GetFixedPaperHeightHundredthsInch();
+                doc.DefaultPageSettings.Margins = new Margins(mLeft, mRight, mTop, mBottom);
+                doc.DefaultPageSettings.PaperSize = new PaperSize(cfg.PaperPreset, widthHundredths, estHeight);
                 doc.PrintPage += (_, e) =>
                 {
-                    DrawDaySummary(e.Graphics!, report, printableW, 0f, 8f);
+                    DrawDaySummary(e.Graphics!, report, printableW, Math.Max(0f, cfg.GetOffsetXHundredthsInch()), 0f);
                     e.HasMorePages = false;
                 };
                 doc.Print();
