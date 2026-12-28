@@ -28,6 +28,7 @@ public sealed class MainForm : Form, IMessageFilter
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private PosView? _activePosView;
     private ProductsView? _activeProductsView;
+    private InventoryView? _activeInventoryView;
     private string _activeKey = "dashboard";
     private string _activeTitle = "Dashboard";
     private bool _isFullscreen;
@@ -77,13 +78,13 @@ public sealed class MainForm : Form, IMessageFilter
         _sidebar.NavigationRequested += Navigate;
         _sidebar.LockRequested += async () => await LockSessionAsync();
 
-        // Clean touch-friendly top header bar (>=48px primary POS button & user badge)
+        // Clean desktop top header bar
         var header = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 64,
+            Height = 56,
             BackColor = XonitTheme.Surface,
-            Padding = new Padding(18, 0, 18, 0)
+            Padding = new Padding(16, 0, 16, 0)
         };
         XonitTheme.EnableDoubleBuffering(header);
         header.Paint += (_, e) =>
@@ -98,35 +99,40 @@ public sealed class MainForm : Form, IMessageFilter
             Font = XonitTheme.HeadingFont,
             ForeColor = XonitTheme.TextPrimary,
             Dock = DockStyle.Left,
-            Width = 300,
+            Width = 260,
             TextAlign = ContentAlignment.MiddleLeft
         };
 
         var rightBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Right,
-            Width = 710,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
             FlowDirection = FlowDirection.RightToLeft,
-            Padding = new Padding(0, 8, 0, 0),
+            Padding = new Padding(0, 9, 0, 0),
             BackColor = XonitTheme.Surface
         };
 
-        var quickSaleBtn = TouchButton.Success("+ NEW SALE", 48);
-        quickSaleBtn.Width = 140;
-        quickSaleBtn.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-        quickSaleBtn.Margin = new Padding(8, 0, 0, 0);
+        var quickSaleBtn = TouchButton.Success("+ NEW SALE", 36);
+        quickSaleBtn.Width = 128;
+        quickSaleBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        quickSaleBtn.Margin = new Padding(6, 0, 0, 0);
+        quickSaleBtn.AccessibleName = "New Sale";
         quickSaleBtn.Click += (_, _) => Navigate("pos", "Point of Sale");
 
-        var closeShiftBtn = TouchButton.Danger("CLOSE SHIFT", 48);
-        closeShiftBtn.Width = 128;
-        closeShiftBtn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-        closeShiftBtn.Margin = new Padding(8, 0, 0, 0);
+        var closeShiftBtn = TouchButton.Danger("CLOSE SHIFT", 36);
+        closeShiftBtn.Width = 116;
+        closeShiftBtn.Font = new Font("Segoe UI", 8.75f, FontStyle.Bold);
+        closeShiftBtn.Margin = new Padding(6, 0, 0, 0);
+        closeShiftBtn.AccessibleName = "Close Shift";
         closeShiftBtn.Click += async (_, _) => await CloseShiftFromHeaderAsync();
 
-        _fullscreenBtn = TouchButton.Secondary("FULL", 48);
-        _fullscreenBtn.Width = 78;
+        _fullscreenBtn = TouchButton.Secondary("FULL", 36);
+        _fullscreenBtn.Width = 68;
         _fullscreenBtn.Font = XonitTheme.SmallBoldFont;
-        _fullscreenBtn.Margin = new Padding(8, 0, 0, 0);
+        _fullscreenBtn.Margin = new Padding(6, 0, 0, 0);
+        _fullscreenBtn.AccessibleName = "Toggle Fullscreen";
         _fullscreenBtn.Click += (_, _) => ToggleFullscreen();
         new ToolTip().SetToolTip(_fullscreenBtn, "Toggle Fullscreen Mode (F11)");
 
@@ -136,11 +142,11 @@ public sealed class MainForm : Form, IMessageFilter
             ForeColor = XonitTheme.TextSecondary,
             Font = XonitTheme.BodyBoldFont,
             AutoSize = true,
-            Margin = new Padding(8, 14, 8, 0)
+            Margin = new Padding(8, 9, 8, 0)
         };
 
-        var versionBadge = XonitTheme.CreateStatusBadge($"v{XonitTheme.AppVersion} TOUCH", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
-        versionBadge.Margin = new Padding(0, 12, 6, 0);
+        var versionBadge = XonitTheme.CreateStatusBadge($"v{XonitTheme.AppVersion}", XonitTheme.SuccessText, XonitTheme.SuccessSoft);
+        versionBadge.Margin = new Padding(0, 8, 6, 0);
 
         rightBar.Controls.Add(quickSaleBtn);
         rightBar.Controls.Add(closeShiftBtn);
@@ -174,6 +180,15 @@ public sealed class MainForm : Form, IMessageFilter
             if (e.KeyCode == Keys.F11)
             {
                 ToggleFullscreen();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            if (e.Control && e.KeyCode == Keys.F)
+            {
+                if (_activePosView is not null) _activePosView.FocusScanBox();
+                else if (_activeProductsView is not null) _activeProductsView.FocusSearchBox();
+                else if (_activeInventoryView is not null) _activeInventoryView.FocusSearchBox();
                 e.Handled = true;
                 e.SuppressKeyPress = true;
                 return;
@@ -354,13 +369,14 @@ public sealed class MainForm : Form, IMessageFilter
         _contentPanel.Controls.Clear();
         _activePosView = null;
         _activeProductsView = null;
+        _activeInventoryView = null;
 
         Control view = key switch
         {
             "dashboard" => new DashboardView(_services, OpenInventoryWithMode),
             "pos" => _activePosView = new PosView(_services, _currentUser),
             "products" => _activeProductsView = new ProductsView(_services, currentUserId: _currentUser.UserId),
-            "inventory" => new InventoryView(_services, _currentUser),
+            "inventory" => _activeInventoryView = new InventoryView(_services, _currentUser),
             "purchasing" => new RestockingView(_services, _currentUser),
             "suppliers" => new RestockingView(_services, _currentUser),
             "reports" => new ReportsView(_services, OpenInventoryWithMode),

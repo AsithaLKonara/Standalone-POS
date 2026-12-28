@@ -209,9 +209,9 @@ public static class XonitTheme
             EnableHeadersVisualStyles = false,
             ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single,
             ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
-            ColumnHeadersHeight = 52,
-            RowTemplate = { Height = 48 },
-            Font = new Font("Segoe UI", 10f, FontStyle.Regular)
+            ColumnHeadersHeight = 38,
+            RowTemplate = { Height = 34 },
+            Font = new Font("Segoe UI", 9.25f, FontStyle.Regular)
         };
         EnableDoubleBuffering(grid);
 
@@ -248,6 +248,62 @@ public static class XonitTheme
         return grid;
     }
 
+    /// <summary>
+    /// Attaches a clean, centered empty-state message overlay that automatically displays when a grid has zero rows.
+    /// </summary>
+    public static void AttachEmptyState(DataGridView grid, string message)
+    {
+        var overlay = new Label
+        {
+            Text = message,
+            Font = BodyFont,
+            ForeColor = TextSecondary,
+            BackColor = Surface,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Dock = DockStyle.Fill,
+            Visible = false,
+            Padding = new Padding(24)
+        };
+
+        void Sync()
+        {
+            var isEmpty = grid.Rows.Count == 0;
+            overlay.Visible = isEmpty;
+            if (isEmpty) overlay.BringToFront();
+        }
+
+        grid.ParentChanged += (_, _) =>
+        {
+            if (grid.Parent is not null && overlay.Parent != grid.Parent)
+            {
+                grid.Parent.Controls.Add(overlay);
+                Sync();
+            }
+        };
+        if (grid.Parent is not null)
+        {
+            grid.Parent.Controls.Add(overlay);
+            Sync();
+        }
+        grid.RowsAdded += (_, _) => Sync();
+        grid.RowsRemoved += (_, _) => Sync();
+    }
+
+    /// <summary>
+    /// Right-aligns numeric/currency columns for fast desktop visual scanning.
+    /// </summary>
+    public static void RightAlignColumns(DataGridView grid, params string[] columnNames)
+    {
+        foreach (var name in columnNames)
+        {
+            if (grid.Columns[name] is { } col)
+            {
+                col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+                col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight;
+            }
+        }
+    }
+
     public static Panel CreateKpiCard(string title, Label valueLabel, Color accent, Color softBg, int width = 185, int height = 84)
     {
         var card = new Panel
@@ -273,7 +329,7 @@ public static class XonitTheme
             Location = new Point(14, 12),
             AutoSize = true,
             ForeColor = TextSecondary,
-            Font = new Font("Segoe UI", 7.25f, FontStyle.Bold)
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold)
         };
 
         valueLabel.Font = new Font("Segoe UI", 14f, FontStyle.Bold);

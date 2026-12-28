@@ -6,22 +6,22 @@ using RetailPOS.Core.ValueObjects;
 namespace RetailPOS.Desktop.Components;
 
 /// <summary>
-/// Centralized touch-first dimension tokens (Touch UI/UX Plan §2).
+/// Centralized desktop-first dimension tokens (compact, crisp, high-density WinForms UI).
 /// </summary>
 public static class TouchMetrics
 {
-    public const int MinTarget = 48;
-    public const int PosPrimaryHeight = 64;
-    public const int ChargeButtonHeight = 72;
-    public const int NavItemHeight = 54;
-    public const int InputHeight = 50;
-    public const int DialogButtonHeight = 56;
+    public const int MinTarget = 34;
+    public const int PosPrimaryHeight = 42;
+    public const int ChargeButtonHeight = 52;
+    public const int NavItemHeight = 38;
+    public const int InputHeight = 36;
+    public const int DialogButtonHeight = 40;
     public const int CardWidth = 142;
-    public const int CardHeight = 112;
-    public const int CategoryWidth = 132;
-    public const int CategoryHeight = 50;
-    public const int CornerRadius = 10;
-    public const int Gap = 10;
+    public const int CardHeight = 108;
+    public const int CategoryWidth = 122;
+    public const int CategoryHeight = 36;
+    public const int CornerRadius = 6;
+    public const int Gap = 8;
 }
 
 internal static class TouchDrawing
@@ -276,17 +276,17 @@ public sealed class TouchTextBox : Panel
         set => InnerBox.Text = value ?? string.Empty;
     }
 
-    public TouchTextBox(string placeholder = "", bool showKeyboardButton = true, bool isPassword = false, bool isNumericKeyboard = false)
+    public TouchTextBox(string placeholder = "", bool showKeyboardButton = false, bool isPassword = false, bool isNumericKeyboard = false)
     {
         Height = TouchMetrics.InputHeight;
         BackColor = XonitTheme.Surface;
-        Padding = new Padding(12, 2, 4, 2);
+        Padding = new Padding(10, 2, 4, 2);
         XonitTheme.EnableDoubleBuffering(this);
 
         InnerBox = new TextBox
         {
             BorderStyle = BorderStyle.None,
-            Font = new Font("Segoe UI", 12.5f, FontStyle.Regular),
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Regular),
             PlaceholderText = placeholder,
             UseSystemPasswordChar = isPassword,
             Dock = DockStyle.Fill,
@@ -294,7 +294,7 @@ public sealed class TouchTextBox : Panel
             ForeColor = XonitTheme.TextPrimary
         };
 
-        var textHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 4, 0), BackColor = XonitTheme.Surface };
+        var textHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 4, 0), BackColor = XonitTheme.Surface };
         textHost.Controls.Add(InnerBox);
         Controls.Add(textHost);
 
@@ -396,6 +396,10 @@ public sealed class TouchCategoryTile : Control
 /// </summary>
 public sealed class TouchProductCard : Control
 {
+    private static readonly Font CardNameFont = new("Segoe UI", 9.5f, FontStyle.Bold);
+    private static readonly Font CardPillFont = new("Segoe UI", 8f, FontStyle.Bold);
+    private static readonly Font CardPriceFont = new("Segoe UI", 11.5f, FontStyle.Bold);
+
     private bool _hovered;
     private bool _pressed;
 
@@ -443,7 +447,7 @@ public sealed class TouchProductCard : Control
 
         // Product name (up to 2 lines, generous padding, literal '&')
         var nameRect = new Rectangle(rect.X + 12, rect.Y + 13, rect.Width - 24, 44);
-        TextRenderer.DrawText(g, Product.ProductName, new Font("Segoe UI", 9.75f, FontStyle.Bold), nameRect, XonitTheme.TextPrimary,
+        TextRenderer.DrawText(g, Product.ProductName, CardNameFont, nameRect, XonitTheme.TextPrimary,
             TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
 
         // Stock badge pill (auto-sized horizontally with comfortable padding)
@@ -452,19 +456,18 @@ public sealed class TouchProductCard : Control
             : $"{Quantity.Format(Product.AvailableStockMilli)} {Product.UnitCode}";
         var pillBg = outOfStock ? XonitTheme.DangerSoft : (lowStock ? XonitTheme.WarningSoft : XonitTheme.SurfaceMuted);
         var pillFg = outOfStock ? XonitTheme.Danger : (lowStock ? XonitTheme.Warning : XonitTheme.TextSecondary);
-        using var pillFont = new Font("Segoe UI", 7.25f, FontStyle.Bold);
-        var measuredPill = TextRenderer.MeasureText(g, stockText, pillFont, Size.Empty, TextFormatFlags.NoPrefix);
+        var measuredPill = TextRenderer.MeasureText(g, stockText, CardPillFont, Size.Empty, TextFormatFlags.NoPrefix);
         var pillW = Math.Clamp(measuredPill.Width + 14, 58, rect.Width - 24);
         var pillRect = new Rectangle(rect.X + 12, rect.Bottom - 54, pillW, 21);
         using (var pillPath = TouchDrawing.CreateRoundedRect(pillRect, 6))
         using (var pillBrush = new SolidBrush(pillBg))
             g.FillPath(pillBrush, pillPath);
-        TextRenderer.DrawText(g, stockText, pillFont, pillRect, pillFg,
+        TextRenderer.DrawText(g, stockText, CardPillFont, pillRect, pillFg,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
         // Bold price bottom row
         var priceRect = new Rectangle(rect.X + 12, rect.Bottom - 31, rect.Width - 24, 24);
-        TextRenderer.DrawText(g, Money.Format(Product.SellingPriceMinor), new Font("Segoe UI", 12f, FontStyle.Bold), priceRect, XonitTheme.DarkNavy,
+        TextRenderer.DrawText(g, Money.Format(Product.SellingPriceMinor), CardPriceFont, priceRect, XonitTheme.DarkNavy,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }

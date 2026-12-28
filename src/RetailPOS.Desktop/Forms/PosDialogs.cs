@@ -42,7 +42,7 @@ public sealed class PaymentDialog : Form
         _customer = customer;
         _cashText = Money.FromMinorUnits(totalMinor).ToString("0.00");
 
-        Text = "Touch Checkout Payment";
+        Text = "Checkout Payment";
         ClientSize = new Size(856, 568);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -238,7 +238,7 @@ public sealed class PaymentDialog : Form
             using var pen = new Pen(active ? XonitTheme.Primary : XonitTheme.BorderStrong, active ? 2.5f : 1f);
             e.Graphics.DrawRectangle(pen, 1, 1, card.Width - 3, card.Height - 3);
         };
-        var tLbl = new Label { Text = title, Location = new Point(8, 8), AutoSize = true, Font = new Font("Segoe UI", 6.75f, FontStyle.Bold), ForeColor = XonitTheme.TextSecondary, Cursor = Cursors.Hand };
+        var tLbl = new Label { Text = title, Location = new Point(8, 8), AutoSize = true, Font = new Font("Segoe UI", 8f, FontStyle.Bold), ForeColor = XonitTheme.TextSecondary, Cursor = Cursors.Hand };
         var vLbl = new Label { Text = "0.00", Location = new Point(6, 28), Size = new Size(124, 30), Font = new Font("Segoe UI", 13.5f, FontStyle.Bold), ForeColor = XonitTheme.DarkNavy, TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand };
         card.Controls.AddRange(new Control[] { tLbl, vLbl });
         card.Click += (_, _) => onTap();

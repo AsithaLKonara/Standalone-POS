@@ -190,7 +190,7 @@ public sealed class PosView : UserControl
         _discountLabel = new Label { Text = "Rs. 0.00", Dock = DockStyle.Right, Width = 140, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.Warning, TextAlign = ContentAlignment.MiddleRight, BackColor = Color.Transparent };
         discRow.Controls.Add(_discountLabel);
 
-        _promoLabel = new Label { Text = string.Empty, Dock = DockStyle.Top, Height = 14, Font = new Font("Segoe UI", 7.25f, FontStyle.Bold), ForeColor = XonitTheme.SuccessText, AutoEllipsis = true, BackColor = Color.Transparent };
+        _promoLabel = new Label { Text = string.Empty, Dock = DockStyle.Top, Height = 16, Font = new Font("Segoe UI", 8f, FontStyle.Bold), ForeColor = XonitTheme.SuccessText, AutoEllipsis = true, BackColor = Color.Transparent };
 
         var grandRow = new Panel { Dock = DockStyle.Bottom, Height = 36, BackColor = Color.Transparent };
         grandRow.Controls.Add(new Label { Text = "TOTAL", Dock = DockStyle.Left, Width = 78, Font = XonitTheme.SmallBoldFont, ForeColor = XonitTheme.TextSecondary, TextAlign = ContentAlignment.MiddleLeft, BackColor = Color.Transparent });
@@ -1151,7 +1151,7 @@ public sealed class PosView : UserControl
         {
             _cartListPanel.Controls.Add(new Label
             {
-                Text = "\n\nTap a product card\nor scan a barcode\nto begin a sale",
+                Text = "\n\nClick a product card\nor scan a barcode\nto begin a sale",
                 Width = itemW,
                 Height = 160,
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -1422,7 +1422,7 @@ public sealed class PosView : UserControl
 
     private async Task OpenPaymentCheckoutAsync()
     {
-        if (_cart.Lines.Count == 0) { _statusLabel.Text = "Cart is empty. Tap a product or scan a barcode."; return; }
+        if (_cart.Lines.Count == 0) { _statusLabel.Text = "Cart is empty. Click a product or scan a barcode."; return; }
 
         if (_openSession is null && await _services.IsOpenShiftRequiredForSaleAsync())
         {

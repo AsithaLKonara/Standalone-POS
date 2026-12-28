@@ -41,52 +41,74 @@ public sealed class InventoryView : UserControl
         kpiStrip.Controls.Add(XonitTheme.CreateKpiCard("Expiring / Expired (60d)", _alertCountLabel, XonitTheme.Warning, XonitTheme.WarningSoft, 220, 78));
         kpiStrip.Controls.Add(XonitTheme.CreateKpiCard("Expired Stock Value", _expiredValueLabel, XonitTheme.Danger, XonitTheme.DangerSoft, 220, 78));
 
-        // Toolbar card
-        var toolbar = XonitTheme.CreateCard(new Padding(10));
+        // Responsive toolbar card (wraps cleanly on 1080px+ desktop windows with zero clipping)
+        var toolbar = XonitTheme.CreateCard(new Padding(10, 8, 10, 8));
         toolbar.Dock = DockStyle.Top;
-        toolbar.Height = 54;
+        toolbar.AutoSize = true;
+        toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        var refreshBtn = XonitTheme.CreateSecondaryButton("Refresh Alerts", 32);
-        refreshBtn.Location = new Point(10, 10);
-        refreshBtn.Width = 115;
+        var actionFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = XonitTheme.Surface,
+            Margin = Padding.Empty
+        };
+
+        var refreshBtn = XonitTheme.CreateSecondaryButton("Refresh", 32);
+        refreshBtn.Width = 84;
+        refreshBtn.Margin = new Padding(0, 0, 6, 6);
         refreshBtn.Click += async (_, _) => await LoadExpiryAlertsAsync();
 
         var receiveBtn = XonitTheme.CreatePrimaryButton("+ Receive Batch", 32);
-        receiveBtn.Location = new Point(133, 10);
-        receiveBtn.Width = 128;
+        receiveBtn.Width = 122;
+        receiveBtn.Margin = new Padding(0, 0, 6, 6);
         receiveBtn.Click += async (_, _) => await OpenReceiveBatchDialogAsync();
 
         var lossBtn = XonitTheme.CreateDangerButton("Record Loss", 32);
-        lossBtn.Location = new Point(269, 10);
-        lossBtn.Width = 110;
+        lossBtn.Width = 104;
+        lossBtn.Margin = new Padding(0, 0, 6, 6);
         lossBtn.Click += async (_, _) => await OpenLossDialogAsync();
 
         var adjustBtn = XonitTheme.CreateSecondaryButton("Adjust Stock", 32);
-        adjustBtn.Location = new Point(387, 10);
-        adjustBtn.Width = 108;
+        adjustBtn.Width = 104;
+        adjustBtn.Margin = new Padding(0, 0, 6, 6);
         adjustBtn.Click += async (_, _) => await OpenAdjustDialogAsync();
 
         var blockBtn = XonitTheme.CreateSecondaryButton("Block Batch", 32);
-        blockBtn.Location = new Point(503, 10);
-        blockBtn.Width = 104;
+        blockBtn.Width = 98;
+        blockBtn.Margin = new Padding(0, 0, 6, 6);
         blockBtn.Click += async (_, _) => await BlockSelectedBatchAsync();
 
-        var custReturnBtn = XonitTheme.CreateSecondaryButton("Customer Return", 32);
-        custReturnBtn.Location = new Point(615, 10);
-        custReturnBtn.Width = 122;
+        var custReturnBtn = XonitTheme.CreateSecondaryButton("Cust. Return", 32);
+        custReturnBtn.Width = 104;
+        custReturnBtn.Margin = new Padding(0, 0, 6, 6);
         custReturnBtn.Click += async (_, _) => await OpenCustomerReturnDialogAsync();
 
         var transferBtn = XonitTheme.CreateSecondaryButton("Transfer", 32);
-        transferBtn.Location = new Point(745, 10);
         transferBtn.Width = 76;
+        transferBtn.Margin = new Padding(0, 0, 6, 6);
         transferBtn.Click += async (_, _) => await OpenTransferDialogAsync();
 
         var countBtn = XonitTheme.CreateSecondaryButton("Stock Count", 32);
-        countBtn.Location = new Point(829, 10);
-        countBtn.Width = 94;
+        countBtn.Width = 96;
+        countBtn.Margin = new Padding(0, 0, 6, 6);
         countBtn.Click += async (_, _) => await OpenStockCountDialogAsync();
 
-        _expiryFilterCombo = new ComboBox { Location = new Point(931, 13), Width = 158, DropDownStyle = ComboBoxStyle.DropDownList };
+        actionFlow.Controls.AddRange(new Control[] { receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, transferBtn, countBtn, refreshBtn });
+
+        var filterFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            WrapContents = true,
+            BackColor = XonitTheme.Surface,
+            Padding = new Padding(0, 4, 0, 0),
+            Margin = Padding.Empty
+        };
+
+        _expiryFilterCombo = new ComboBox { Width = 178, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 3, 8, 2) };
         _expiryFilterCombo.Items.AddRange(new object[]
         {
             "All Active Batches",
@@ -103,8 +125,8 @@ public sealed class InventoryView : UserControl
 
         _scanSearchBox = new TextBox
         {
-            Location = new Point(10, 52),
-            Width = 340,
+            Width = 320,
+            Margin = new Padding(0, 3, 6, 2),
             PlaceholderText = "Scan barcode or search batch / product name..."
         };
         _scanSearchBox.KeyDown += async (_, e) =>
@@ -117,17 +139,18 @@ public sealed class InventoryView : UserControl
             }
         };
         var scanSearchBtn = XonitTheme.CreatePrimaryButton("Search", 30);
-        scanSearchBtn.Location = new Point(358, 49);
-        scanSearchBtn.Width = 86;
+        scanSearchBtn.Width = 82;
+        scanSearchBtn.Margin = new Padding(0, 0, 6, 2);
         scanSearchBtn.Click += async (_, _) => { await LoadExpiryAlertsAsync(); _scanSearchBox.SelectAll(); };
 
         var scanClearBtn = XonitTheme.CreateSecondaryButton("Clear", 30);
-        scanClearBtn.Location = new Point(450, 49);
-        scanClearBtn.Width = 72;
+        scanClearBtn.Width = 68;
+        scanClearBtn.Margin = new Padding(0, 0, 0, 2);
         scanClearBtn.Click += async (_, _) => { _scanSearchBox.Clear(); await LoadExpiryAlertsAsync(); };
 
-        toolbar.Height = 90;
-        toolbar.Controls.AddRange(new Control[] { refreshBtn, receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, transferBtn, countBtn, _expiryFilterCombo, _scanSearchBox, scanSearchBtn, scanClearBtn });
+        filterFlow.Controls.AddRange(new Control[] { _scanSearchBox, scanSearchBtn, scanClearBtn, _expiryFilterCombo });
+        toolbar.Controls.Add(filterFlow);
+        toolbar.Controls.Add(actionFlow);
 
         var gridCard = XonitTheme.CreateCard(new Padding(1));
         gridCard.Dock = DockStyle.Fill;
@@ -140,7 +163,19 @@ public sealed class InventoryView : UserControl
         _grid.Columns.Add("Expiry", "EXPIRY DATE");
         _grid.Columns.Add("ExpiryStatus", "EXPIRY STATUS");
         _grid.Columns.Add("Status", "BATCH STATUS");
+        XonitTheme.RightAlignColumns(_grid, "Remaining", "Cost", "Value");
+
+        var invCtx = new ContextMenuStrip();
+        invCtx.Items.Add("Adjust Stock", null, async (_, _) => await OpenAdjustDialogAsync());
+        invCtx.Items.Add("Record Loss", null, async (_, _) => await OpenLossDialogAsync());
+        invCtx.Items.Add("Block Batch", null, async (_, _) => await BlockSelectedBatchAsync());
+        invCtx.Items.Add("Stock Count", null, async (_, _) => await OpenStockCountDialogAsync());
+        invCtx.Items.Add(new ToolStripSeparator());
+        invCtx.Items.Add("Refresh", null, async (_, _) => await LoadExpiryAlertsAsync());
+        _grid.ContextMenuStrip = invCtx;
+
         gridCard.Controls.Add(_grid);
+        XonitTheme.AttachEmptyState(_grid, "No stock batches match the current filter.");
 
         Controls.Add(gridCard);
         Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
@@ -149,6 +184,12 @@ public sealed class InventoryView : UserControl
         Controls.Add(kpiStrip);
 
         Load += async (_, _) => await LoadExpiryAlertsAsync();
+    }
+
+    public void FocusSearchBox()
+    {
+        _scanSearchBox.Focus();
+        _scanSearchBox.SelectAll();
     }
 
     private StockBatch? GetSelected()

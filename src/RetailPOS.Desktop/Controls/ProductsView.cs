@@ -282,7 +282,19 @@ public sealed class ProductsView : UserControl
         _grid.Columns.Add("Stock", "AVAILABLE STOCK");
         _grid.Columns.Add("StockStatus", "STOCK ALERT");
         _grid.CellDoubleClick += async (_, _) => { var p = GetSelected(); if (p is not null) await OpenProductDialogAsync(p); };
+        XonitTheme.RightAlignColumns(_grid, "Cost", "Price", "Reorder", "Stock");
+
+        var ctx = new ContextMenuStrip();
+        ctx.Items.Add("Edit Product", null, async (_, _) => { var p = GetSelected(); if (p is not null) await OpenProductDialogAsync(p); });
+        ctx.Items.Add("Manage Barcodes", null, async (_, _) => { var p = GetSelected(); if (p is not null) await OpenBarcodesDialogAsync(p); });
+        ctx.Items.Add("Generate / Print Label", null, (_, _) => { var p = GetSelected(); if (p is not null) OpenPrintLabelDialog(p); });
+        ctx.Items.Add("Units & Bundles", null, async (_, _) => { var p = GetSelected(); if (p is not null) await OpenUnitsAndBundlesDialogAsync(p); });
+        ctx.Items.Add(new ToolStripSeparator());
+        ctx.Items.Add("Deactivate Product", null, async (_, _) => await DeactivateSelectedAsync());
+        _grid.ContextMenuStrip = ctx;
+
         gridCard.Controls.Add(_grid);
+        XonitTheme.AttachEmptyState(_grid, "No products found. Clear your filters or click + New Product.");
 
         Controls.Add(gridCard);
         Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 8 });
@@ -354,6 +366,15 @@ public sealed class ProductsView : UserControl
         if (_grid.SelectedRows.Count == 0) return null;
         var idx = _grid.SelectedRows[0].Index;
         return idx >= 0 && idx < _items.Count ? _items[idx] : null;
+    }
+
+    /// <summary>
+    /// Focuses the Products search box (used by Ctrl+F shortcut).
+    /// </summary>
+    public void FocusSearchBox()
+    {
+        _searchBox.Focus();
+        _searchBox.SelectAll();
     }
 
     /// <summary>
@@ -509,7 +530,7 @@ public sealed class ProductsView : UserControl
             Location = new Point(342, 194),
             Size = new Size(194, 16),
             ForeColor = XonitTheme.Primary,
-            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold)
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold)
         };
         var catCombo = new ComboBox { Location = new Point(155, 262), Width = 381, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = categories.ToList(), DisplayMember = "Name", ValueMember = "CategoryId" };
         var unitCombo = new ComboBox { Location = new Point(155, 298), Width = 381, DropDownStyle = ComboBoxStyle.DropDownList, DataSource = units.ToList(), DisplayMember = "Code", ValueMember = "UnitId" };

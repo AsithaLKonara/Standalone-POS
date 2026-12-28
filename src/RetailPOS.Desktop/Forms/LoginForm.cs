@@ -19,7 +19,7 @@ public sealed class LoginForm : Form
     {
         _auth = auth;
 
-        Text = "XONIT Touch POS — Sign In";
+        Text = "XONIT Retail POS — Sign In";
         XonitTheme.ApplyAppIcon(this);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -35,7 +35,7 @@ public sealed class LoginForm : Form
 
         var title = new Label
         {
-            Text = "XONIT Touch POS",
+            Text = "XONIT Retail POS",
             Font = new Font("Segoe UI", 20f, FontStyle.Bold),
             ForeColor = XonitTheme.DarkNavy,
             Location = new Point(28, 22),
@@ -44,17 +44,19 @@ public sealed class LoginForm : Form
 
         var subtitle = new Label
         {
-            Text = "Tap ⌨ for on-screen keyboard · Offline-first supermarket terminal",
+            Text = "Enter credentials or press Enter to sign in · Offline-first desktop terminal",
             Font = XonitTheme.SmallFont,
             ForeColor = XonitTheme.TextSecondary,
             Location = new Point(28, 60),
             AutoSize = true
         };
 
-        _usernameBox = new TouchTextBox("Enter username", showKeyboardButton: true)
+        _usernameBox = new TouchTextBox("Enter username", showKeyboardButton: false)
         {
             Location = new Point(28, 114),
-            Width = 392
+            Width = 392,
+            TabIndex = 0,
+            AccessibleName = "Username"
         };
         _usernameBox.Text = "admin";
         _usernameBox.InnerBox.KeyDown += async (_, e) =>
@@ -62,10 +64,12 @@ public sealed class LoginForm : Form
             if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await SignInAsync(); }
         };
 
-        _passwordBox = new TouchTextBox("Enter password", showKeyboardButton: true, isPassword: true)
+        _passwordBox = new TouchTextBox("Enter password", showKeyboardButton: false, isPassword: true)
         {
             Location = new Point(28, 194),
-            Width = 392
+            Width = 392,
+            TabIndex = 1,
+            AccessibleName = "Password"
         };
         _passwordBox.InnerBox.KeyDown += async (_, e) =>
         {

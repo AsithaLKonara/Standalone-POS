@@ -9,8 +9,8 @@ public sealed record NavItem(string Key, string Label, string ShortIcon);
 /// </summary>
 public sealed class AppSidebar : Panel
 {
-    private const int ExpandedWidth = 236;
-    private const int CompactWidth = 76;
+    private const int ExpandedWidth = 216;
+    private const int CompactWidth = 64;
 
     private readonly PictureBox _brandLogo;
     private readonly Label _brandTitle;
@@ -36,7 +36,7 @@ public sealed class AppSidebar : Panel
         var brandHeader = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 72,
+            Height = 60,
             BackColor = XonitTheme.DarkNavy
         };
 
@@ -44,8 +44,8 @@ public sealed class AppSidebar : Panel
         {
             Image = XonitTheme.AppLogo,
             SizeMode = PictureBoxSizeMode.Zoom,
-            Location = new Point(14, 18),
-            Size = new Size(36, 36),
+            Location = new Point(12, 14),
+            Size = new Size(32, 32),
             BackColor = Color.Transparent
         };
 
@@ -53,29 +53,30 @@ public sealed class AppSidebar : Panel
         {
             Text = "XONIT POS",
             ForeColor = Color.White,
-            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-            Location = new Point(56, 17),
+            Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
+            Location = new Point(50, 12),
             AutoSize = true
         };
         _brandSub = new Label
         {
-            Text = $"Touch POS · v{XonitTheme.AppVersion}",
+            Text = $"Desktop · v{XonitTheme.AppVersion}",
             ForeColor = Color.FromArgb(161, 161, 170),
             Font = XonitTheme.SmallFont,
-            Location = new Point(56, 40),
+            Location = new Point(50, 33),
             AutoSize = true
         };
 
         _toggleBtn = new Button
         {
             Text = "«",
-            Size = new Size(44, 44),
-            Location = new Point(ExpandedWidth - 52, 14),
+            Size = new Size(34, 34),
+            Location = new Point(ExpandedWidth - 42, 13),
             FlatStyle = FlatStyle.Flat,
             ForeColor = Color.FromArgb(212, 212, 216),
             BackColor = XonitTheme.NavHover,
             Cursor = Cursors.Hand,
-            Font = new Font("Segoe UI", 13f, FontStyle.Bold)
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            AccessibleName = "Toggle sidebar width"
         };
         _toggleBtn.FlatAppearance.BorderSize = 0;
         _toggleBtn.Click += (_, _) => ToggleCompact();
@@ -147,12 +148,13 @@ public sealed class AppSidebar : Panel
         {
             Text = "⊗  Lock Terminal",
             Dock = DockStyle.Bottom,
-            Height = 54,
+            Height = 42,
             FlatStyle = FlatStyle.Flat,
             BackColor = XonitTheme.NavHover,
             ForeColor = Color.White,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            Cursor = Cursors.Hand
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            AccessibleName = "Lock Terminal"
         };
         _lockBtn.FlatAppearance.BorderSize = 0;
         _lockBtn.Click += (_, _) => LockRequested?.Invoke();
