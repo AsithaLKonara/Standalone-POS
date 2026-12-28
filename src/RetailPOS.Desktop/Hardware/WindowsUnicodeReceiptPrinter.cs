@@ -261,6 +261,8 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
             DrawPair(g, "Total Discounts", $"-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}", boldFont, brush, startX, width, ref y, left, right, dryRun);
         if (receipt.TaxTotalMinor > 0)
             DrawPair(g, "VAT / Tax (Incl.)", Money.FromMinorUnits(receipt.TaxTotalMinor).ToString("N2"), bodyFont, mutedBrush, startX, width, ref y, left, right, dryRun);
+        if (receipt.CardSurchargeMinor > 0)
+            DrawPair(g, "Card Fee / Surcharge", $"+{Money.FromMinorUnits(receipt.CardSurchargeMinor):N2}", bodyFont, brush, startX, width, ref y, left, right, dryRun);
 
         y += 4f;
         if (!dryRun) g.DrawLine(solidPen, startX, y, startX + width, y);
@@ -397,6 +399,8 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
             sb.AppendLine($"<tr><td class=\"b\">Total Discounts</td><td class=\"r b\">-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}</td></tr>");
         if (receipt.TaxTotalMinor > 0)
             sb.AppendLine($"<tr><td>VAT / Tax (Incl.)</td><td class=\"r\">{Money.FromMinorUnits(receipt.TaxTotalMinor):N2}</td></tr>");
+        if (receipt.CardSurchargeMinor > 0)
+            sb.AppendLine($"<tr><td>Card Fee / Surcharge</td><td class=\"r\">+{Money.FromMinorUnits(receipt.CardSurchargeMinor):N2}</td></tr>");
         sb.AppendLine($"</table><hr class=\"solid\"/><table><tr><td class=\"b\" style=\"font-size:16px;\">GRAND TOTAL</td><td class=\"r b\" style=\"font-size:16px;\">{Enc(Money.Format(receipt.TotalMinor))}</td></tr></table><hr class=\"solid\"/><table>");
 
         foreach (var p in receipt.Payments)

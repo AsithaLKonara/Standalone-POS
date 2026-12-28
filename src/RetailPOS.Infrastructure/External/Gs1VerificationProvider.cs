@@ -50,7 +50,7 @@ public sealed class Gs1VerificationProvider : IBarcodeLookupProvider, IDisposabl
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{_endpointBaseUrl}/{gtin14}");
         req.Headers.Add("APIKey", _apiKey);
 
-        using var response = await _http.GetAsync(req.RequestUri, cancellationToken).ConfigureAwait(false);
+        using var response = await _http.SendAsync(req, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) return null;
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);

@@ -1,5 +1,6 @@
 using System.Drawing;
 using RetailPOS.Application.Services;
+using RetailPOS.Core.Enums;
 using RetailPOS.Core.ValueObjects;
 using RetailPOS.Desktop.Components;
 
@@ -8,6 +9,7 @@ namespace RetailPOS.Desktop.Controls;
 public sealed class ReportsView : UserControl
 {
     private readonly AppServices _services;
+    private readonly long _currentUserId;
     private readonly DateTimePicker _fromPicker;
     private readonly DateTimePicker _toPicker;
     private readonly TabControl _tabs;
@@ -29,9 +31,10 @@ public sealed class ReportsView : UserControl
     private readonly DataGridView _lossGrid;
     private readonly DataGridView _movementGrid;
 
-    public ReportsView(AppServices services, Action<InventoryInitialMode>? onOpenInventoryAlerts = null)
+    public ReportsView(AppServices services, Action<InventoryInitialMode>? onOpenInventoryAlerts = null, long currentUserId = 1)
     {
         _services = services;
+        _currentUserId = currentUserId;
         Dock = DockStyle.Fill;
         BackColor = XonitTheme.Background;
         Font = XonitTheme.BodyFont;
@@ -237,9 +240,16 @@ public sealed class ReportsView : UserControl
     {
         var todayStr = DateTime.Today.ToString("yyyy-MM-dd");
         var session = await _services.CashSessionService.GetOpenSessionAsync(_services.ActiveTerminalId);
-        var expectedMinor = session is not null
-            ? await _services.CashSessionService.GetExpectedCashAsync(session.CashSessionId)
-            : (await _services.ZReports.BuildXReportAsync(todayStr)).NetSalesMinor;
+        long expectedMinor;
+        if (session is not null)
+        {
+            expectedMinor = await _services.CashSessionService.GetExpectedCashAsync(session.CashSessionId);
+        }
+        else
+        {
+            var cashPayments = await _services.Reports.GetPaymentReportAsync(todayStr, todayStr, PaymentMethod.Cash);
+            expectedMinor = cashPayments.Sum(p => p.TotalMinor);
+        }
 
         using var pad = new RetailPOS.Desktop.Components.TouchNumericDialog("Blind Cash Count — Actual Drawer Cash (Rs.)", "0.00", allowDecimal: true);
         if (pad.ShowDialog(this) != DialogResult.OK) return;
@@ -250,7 +260,7 @@ public sealed class ReportsView : UserControl
             todayStr,
             _services.ActiveTerminalId,
             session?.CashSessionId,
-            userId: 1,
+            userId: _currentUserId,
             actualCashMinor: actualMinor,
             expectedCashMinor: expectedMinor);
 

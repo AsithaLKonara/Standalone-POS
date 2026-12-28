@@ -513,7 +513,7 @@ public sealed class MainForm : Form, IMessageFilter
             "inventory" => _activeInventoryView = new InventoryView(_services, _currentUser),
             "purchasing" => new RestockingView(_services, _currentUser),
             "suppliers" => new RestockingView(_services, _currentUser),
-            "reports" => new ReportsView(_services, OpenInventoryWithMode),
+            "reports" => new ReportsView(_services, mode => OpenInventoryWithMode(mode), _currentUser.UserId),
             "settings" => new SettingsView(_services, _currentUser),
             "customers" => new CustomersView(_services, _currentUser),
             "promotions" => new PromotionsView(_services, _currentUser),

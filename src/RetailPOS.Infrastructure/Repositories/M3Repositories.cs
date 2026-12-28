@@ -696,36 +696,58 @@ public sealed class StockControlRepository : IStockControlRepository
             throw new ValidationException("Counted quantity cannot be negative.");
 
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var batch = await conn.QuerySingleOrDefaultAsync<dynamic>(
-            "SELECT ProductId, RemainingQuantityMilli FROM StockBatches WHERE BatchId = @Id;",
-            new { Id = batchId }).ConfigureAwait(false)
-            ?? throw new EntityNotFoundException("StockBatch", batchId);
-
-        var sysQty = (long)batch.RemainingQuantityMilli;
-        var variance = countedQuantityMilli - sysQty;
-
-        var existingId = await conn.ExecuteScalarAsync<long?>(
-            "SELECT StockCountItemId FROM StockCountItems WHERE StockCountId = @Cid AND BatchId = @Bid;",
-            new { Cid = stockCountId, Bid = batchId }).ConfigureAwait(false);
-
-        if (existingId.HasValue)
+        using var tx = conn.BeginTransaction(deferred: false);
+        try
         {
-            await conn.ExecuteAsync(
-                """
-                UPDATE StockCountItems
-                SET SystemQuantityMilli = @Sys, CountedQuantityMilli = @Cnt, VarianceQuantityMilli = @Var, Reason = @Reason
-                WHERE StockCountItemId = @Id;
-                """,
-                new { Id = existingId.Value, Sys = sysQty, Cnt = countedQuantityMilli, Var = variance, Reason = reason }).ConfigureAwait(false);
+            var countStatus = await conn.ExecuteScalarAsync<long?>(
+                "SELECT Status FROM StockCounts WHERE StockCountId = @Id;",
+                new { Id = stockCountId },
+                transaction: tx).ConfigureAwait(false);
+            if (!countStatus.HasValue || countStatus.Value != (long)StockCountStatus.Open)
+                throw new DomainException("Stock count is not Open.");
+
+            var batch = await conn.QuerySingleOrDefaultAsync<dynamic>(
+                "SELECT ProductId, RemainingQuantityMilli FROM StockBatches WHERE BatchId = @Id;",
+                new { Id = batchId },
+                transaction: tx).ConfigureAwait(false)
+                ?? throw new EntityNotFoundException("StockBatch", batchId);
+
+            var sysQty = (long)batch.RemainingQuantityMilli;
+            var variance = countedQuantityMilli - sysQty;
+
+            var existingId = await conn.ExecuteScalarAsync<long?>(
+                "SELECT StockCountItemId FROM StockCountItems WHERE StockCountId = @Cid AND BatchId = @Bid;",
+                new { Cid = stockCountId, Bid = batchId },
+                transaction: tx).ConfigureAwait(false);
+
+            if (existingId.HasValue)
+            {
+                await conn.ExecuteAsync(
+                    """
+                    UPDATE StockCountItems
+                    SET SystemQuantityMilli = @Sys, CountedQuantityMilli = @Cnt, VarianceQuantityMilli = @Var, Reason = @Reason
+                    WHERE StockCountItemId = @Id;
+                    """,
+                    new { Id = existingId.Value, Sys = sysQty, Cnt = countedQuantityMilli, Var = variance, Reason = reason },
+                    transaction: tx).ConfigureAwait(false);
+            }
+            else
+            {
+                await conn.ExecuteAsync(
+                    """
+                    INSERT INTO StockCountItems (StockCountId, ProductId, BatchId, SystemQuantityMilli, CountedQuantityMilli, VarianceQuantityMilli, Reason)
+                    VALUES (@Cid, @Pid, @Bid, @Sys, @Cnt, @Var, @Reason);
+                    """,
+                    new { Cid = stockCountId, Pid = (long)batch.ProductId, Bid = batchId, Sys = sysQty, Cnt = countedQuantityMilli, Var = variance, Reason = reason },
+                    transaction: tx).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-        else
+        catch
         {
-            await conn.ExecuteAsync(
-                """
-                INSERT INTO StockCountItems (StockCountId, ProductId, BatchId, SystemQuantityMilli, CountedQuantityMilli, VarianceQuantityMilli, Reason)
-                VALUES (@Cid, @Pid, @Bid, @Sys, @Cnt, @Var, @Reason);
-                """,
-                new { Cid = stockCountId, Pid = (long)batch.ProductId, Bid = batchId, Sys = sysQty, Cnt = countedQuantityMilli, Var = variance, Reason = reason }).ConfigureAwait(false);
+            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            throw;
         }
     }
 
@@ -742,7 +764,7 @@ public sealed class StockControlRepository : IStockControlRepository
                 transaction: tx).ConfigureAwait(false)
                 ?? throw new EntityNotFoundException("StockCount", stockCountId);
 
-            if ((StockCountStatus)(long)count.Status != StockCountStatus.Open)
+            if ((long)count.Status != (long)StockCountStatus.Open)
                 throw new DomainException("Only Open stock counts can be reconciled.");
 
             var items = (await conn.QueryAsync<dynamic>(
@@ -752,22 +774,28 @@ public sealed class StockControlRepository : IStockControlRepository
 
             foreach (var it in items)
             {
+                var batchId = (long)it.BatchId;
+                var batch = await conn.QuerySingleOrDefaultAsync<dynamic>(
+                    "SELECT UnitCostMinor, RemainingQuantityMilli FROM StockBatches WHERE BatchId = @Id;",
+                    new { Id = batchId },
+                    transaction: tx).ConfigureAwait(false)
+                    ?? throw new EntityNotFoundException("StockBatch", batchId);
+
+                if ((long)batch.RemainingQuantityMilli != (long)it.SystemQuantityMilli)
+                    throw new DomainException("Batch quantity changed since count was recorded; refresh count before reconciling.");
+
                 var variance = (long)it.VarianceQuantityMilli;
                 if (variance == 0) continue;
 
-                var batchId = (long)it.BatchId;
                 var productId = (long)it.ProductId;
-                var unitCost = await conn.ExecuteScalarAsync<long>(
-                    "SELECT UnitCostMinor FROM StockBatches WHERE BatchId = @Id;",
-                    new { Id = batchId },
-                    transaction: tx).ConfigureAwait(false);
+                var unitCost = (long)batch.UnitCostMinor;
                 var newQty = (long)it.CountedQuantityMilli;
 
                 await conn.ExecuteAsync(
                     """
                     UPDATE StockBatches
                     SET RemainingQuantityMilli = @NewQty,
-                        Status = CASE WHEN @NewQty <= 0 THEN 4 ELSE 1 END
+                        Status = CASE WHEN Status = 2 THEN 2 WHEN Status = 3 THEN 3 WHEN @NewQty <= 0 THEN 4 ELSE 1 END
                     WHERE BatchId = @Id;
                     """,
                     new { Id = batchId, NewQty = newQty },

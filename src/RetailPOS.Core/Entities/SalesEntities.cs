@@ -18,6 +18,7 @@ public sealed class Sale
     public DiscountType BillDiscountType { get; set; } = DiscountType.None;
     public decimal BillDiscountValue { get; set; }
     public long BillDiscountMinor { get; set; }
+    public long CardSurchargeMinor { get; set; }
     public long TotalMinor { get; set; }
     public long TotalCogsMinor { get; set; }
     public long PaidTotalMinor { get; set; }

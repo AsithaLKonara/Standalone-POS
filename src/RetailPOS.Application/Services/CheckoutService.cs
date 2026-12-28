@@ -59,13 +59,17 @@ public sealed class CheckoutService
         long? customerId = null,
         long? cashSessionId = null,
         bool printReceipt = true,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        long cardSurchargeMinor = 0)
     {
         if (cart.Lines.Count == 0)
             throw new ValidationException("Cart is empty.");
 
         if (payments.Count == 0)
             throw new ValidationException("At least one payment is required.");
+
+        if (cardSurchargeMinor < 0)
+            throw new ValidationException("Card surcharge cannot be negative.");
 
         var effectiveCustomerId = customerId ?? cart.CustomerId;
         if (payments.Any(p => p.Method is Core.Enums.PaymentMethod.CustomerCredit or Core.Enums.PaymentMethod.StoreCredit)
@@ -75,11 +79,12 @@ public sealed class CheckoutService
         }
 
         var totals = cart.CalculateTotals();
+        var effectiveTotal = totals.TotalMinor + cardSurchargeMinor;
         var paidTotal = payments.Sum(p => p.AmountMinor);
-        if (paidTotal < totals.TotalMinor)
+        if (paidTotal < effectiveTotal)
             throw new ValidationException("Payment amount is less than total due.");
 
-        var change = Math.Max(0L, paidTotal - totals.TotalMinor);
+        var change = Math.Max(0L, paidTotal - effectiveTotal);
         var nowLocal = localNow ?? DateTime.Now;
         var dateLocal = nowLocal.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var nowUtc = DateTime.UtcNow;
@@ -102,7 +107,8 @@ public sealed class CheckoutService
             BillDiscountType = cart.BillDiscountType,
             BillDiscountValue = cart.BillDiscountValue,
             BillDiscountMinor = totals.BillDiscountMinor,
-            TotalMinor = totals.TotalMinor,
+            CardSurchargeMinor = cardSurchargeMinor,
+            TotalMinor = effectiveTotal,
             PaidTotalMinor = paidTotal,
             ChangeMinor = change,
             Items = cart.Lines.Select(l => new SaleItem
@@ -168,6 +174,7 @@ public sealed class CheckoutService
         SaleTimeLocal = localTime,
         SubtotalMinor = sale.SubtotalMinor,
         TotalDiscountMinor = sale.ItemDiscountTotalMinor + sale.BillDiscountMinor,
+        CardSurchargeMinor = sale.CardSurchargeMinor,
         TotalMinor = sale.TotalMinor,
         PaidMinor = sale.PaidTotalMinor,
         ChangeMinor = sale.ChangeMinor,

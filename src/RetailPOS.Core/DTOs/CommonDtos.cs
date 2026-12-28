@@ -71,6 +71,7 @@ public sealed class Receipt
     public long SubtotalMinor { get; set; }
     public long TotalDiscountMinor { get; set; }
     public long TaxTotalMinor { get; set; }
+    public long CardSurchargeMinor { get; set; }
     public long TotalMinor { get; set; }
     public long PaidMinor { get; set; }
     public long ChangeMinor { get; set; }

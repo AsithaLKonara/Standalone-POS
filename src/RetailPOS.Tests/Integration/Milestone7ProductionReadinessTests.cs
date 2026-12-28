@@ -96,10 +96,15 @@ public sealed class Milestone7ProductionReadinessTests : IDisposable
                 new { SaleId = saleId, Pid = pid, Now = now });
         }
 
-        // 2. Run full migration runner (002 -> 020)
+        // 2. Run full migration runner (002 -> latest embedded migration)
         var runner = new DatabaseMigrationRunner(_factory);
         var appliedCount = await runner.MigrateAsync();
-        Assert.Equal(19, appliedCount);
+        var expectedAfter001 = typeof(DatabaseMigrationRunner).Assembly
+            .GetManifestResourceNames()
+            .Count(n => n.StartsWith("RetailPOS.Infrastructure.Migrations.", StringComparison.Ordinal)
+                     && n.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)) - 1;
+        Assert.True(appliedCount >= 20, $"Expected at least 20 forward migrations after 001, got {appliedCount}");
+        Assert.Equal(expectedAfter001, appliedCount);
 
         // Idempotent re-run applies 0 migrations
         Assert.Equal(0, await runner.MigrateAsync());

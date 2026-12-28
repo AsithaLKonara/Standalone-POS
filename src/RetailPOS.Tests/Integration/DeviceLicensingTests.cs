@@ -66,9 +66,50 @@ public sealed class DeviceLicensingTests
     public void EmbeddedPublicKey_IsConfigured()
     {
         Assert.True(LicensePublicKey.IsConfigured);
+        Assert.Contains("BEGIN PUBLIC KEY", LicensePublicKey.Pem, StringComparison.Ordinal);
         using var rsa = RSA.Create();
         rsa.ImportFromPem(LicensePublicKey.Pem);
         Assert.Equal(2048, rsa.KeySize);
+    }
+
+    [Fact]
+    public void LicenseVerifier_RejectsLicensesSignedByMismatchedOrUntrustedKey()
+    {
+        using var trustedRsa = RSA.Create(2048);
+        using var untrustedRsa = RSA.Create(2048);
+
+        var trustedPublicPem = trustedRsa.ExportSubjectPublicKeyInfoPem();
+        var untrustedPrivatePem = untrustedRsa.ExportPkcs8PrivateKeyPem();
+
+        var deviceCode = DeviceFingerprint.FormatFromRawSeed("SEC-001-DEVICE");
+        var payload = new LicensePayload(
+            LicenseVerifier.ExpectedProduct,
+            "Untrusted Store",
+            "Lifetime Enterprise",
+            deviceCode,
+            DateTime.UtcNow);
+
+        var compactCode = LicenseVerifier.SignActivationCodeForProvisioning(payload, untrustedPrivatePem);
+        var jsonLicense = LicenseVerifier.SignLicenseForProvisioning(payload, untrustedPrivatePem);
+
+        // Must fail against a different RSA public key
+        var trustedVerifier = new LicenseVerifier(trustedPublicPem);
+        var compactResult = trustedVerifier.Verify(compactCode, deviceCode);
+        Assert.False(compactResult.IsValid);
+        Assert.Null(compactResult.Payload);
+        Assert.Contains("signature", compactResult.Error, StringComparison.OrdinalIgnoreCase);
+
+        var jsonResult = trustedVerifier.Verify(jsonLicense, deviceCode);
+        Assert.False(jsonResult.IsValid);
+        Assert.Null(jsonResult.Payload);
+        Assert.Contains("signature", jsonResult.Error, StringComparison.OrdinalIgnoreCase);
+
+        // Must also fail against the embedded production LicensePublicKey
+        Assert.True(LicensePublicKey.IsConfigured);
+        var embeddedVerifier = new LicenseVerifier(LicensePublicKey.Pem);
+        var embeddedResult = embeddedVerifier.Verify(compactCode, deviceCode);
+        Assert.False(embeddedResult.IsValid);
+        Assert.Null(embeddedResult.Payload);
     }
 
     [Fact]

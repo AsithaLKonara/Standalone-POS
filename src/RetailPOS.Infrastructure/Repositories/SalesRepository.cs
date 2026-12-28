@@ -108,6 +108,7 @@ public sealed class SalesRepository : ISalesRepository
                 sale.SubtotalMinor = existing.SubtotalMinor;
                 sale.ItemDiscountTotalMinor = existing.ItemDiscountTotalMinor;
                 sale.BillDiscountMinor = existing.BillDiscountMinor;
+                sale.CardSurchargeMinor = existing.CardSurchargeMinor;
                 sale.TotalMinor = existing.TotalMinor;
                 sale.TotalCogsMinor = existing.TotalCogsMinor;
                 sale.PaidTotalMinor = existing.PaidTotalMinor;
@@ -129,13 +130,13 @@ public sealed class SalesRepository : ISalesRepository
                     TransactionId, ReceiptNumber, StoreId, TerminalId, IdempotencyKey,
                     SaleDate, CreatedAtUtc, CashierUserId, CashSessionId, CustomerId, TaxTotalMinor,
                     SubtotalMinor, ItemDiscountTotalMinor,
-                    BillDiscountType, BillDiscountValue, BillDiscountMinor, TotalMinor, TotalCogsMinor,
+                    BillDiscountType, BillDiscountValue, BillDiscountMinor, CardSurchargeMinor, TotalMinor, TotalCogsMinor,
                     PaidTotalMinor, ChangeMinor, Status, Notes
                 ) VALUES (
                     @TransactionId, @ReceiptNumber, @StoreId, @TerminalId, @IdempotencyKey,
                     @SaleDate, @CreatedAtUtc, @CashierUserId, @CashSessionId, @CustomerId, @TaxTotalMinor,
                     @SubtotalMinor, @ItemDiscountTotalMinor,
-                    @BillDiscountType, @BillDiscountValue, @BillDiscountMinor, @TotalMinor, 0,
+                    @BillDiscountType, @BillDiscountValue, @BillDiscountMinor, @CardSurchargeMinor, @TotalMinor, 0,
                     @PaidTotalMinor, @ChangeMinor, @Status, @Notes
                 );
                 SELECT last_insert_rowid();
@@ -158,6 +159,7 @@ public sealed class SalesRepository : ISalesRepository
                     BillDiscountType = (int)sale.BillDiscountType,
                     BillDiscountValue = sale.BillDiscountValue.ToString(CultureInfo.InvariantCulture),
                     sale.BillDiscountMinor,
+                    sale.CardSurchargeMinor,
                     sale.TotalMinor,
                     sale.PaidTotalMinor,
                     sale.ChangeMinor,
@@ -971,6 +973,7 @@ public sealed class SalesRepository : ISalesRepository
         public long BillDiscountType { get; set; }
         public string BillDiscountValue { get; set; } = "0";
         public long BillDiscountMinor { get; set; }
+        public long CardSurchargeMinor { get; set; }
         public long TotalMinor { get; set; }
         public long TotalCogsMinor { get; set; }
         public long PaidTotalMinor { get; set; }
@@ -1000,6 +1003,7 @@ public sealed class SalesRepository : ISalesRepository
             BillDiscountType = (DiscountType)BillDiscountType,
             BillDiscountValue = decimal.TryParse(BillDiscountValue, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : 0m,
             BillDiscountMinor = BillDiscountMinor,
+            CardSurchargeMinor = CardSurchargeMinor,
             TotalMinor = TotalMinor,
             TotalCogsMinor = TotalCogsMinor,
             PaidTotalMinor = PaidTotalMinor,

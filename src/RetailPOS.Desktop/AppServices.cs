@@ -455,43 +455,22 @@ public sealed class AppServices : IDisposable
             return new LicenseStatusResult(false, false, "License file is empty.", null);
 
         var pubKeyPem = await LoadPublicKeyPemAsync(cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(pubKeyPem))
-        {
-            var installId = await GetOrCreateInstallationIdAsync(cancellationToken).ConfigureAwait(false);
-            var verify = new LicenseVerifier(pubKeyPem).Verify(licenseJson, installId);
-            if (!verify.IsValid)
-                return new LicenseStatusResult(false, false, $"License rejected: {verify.Error}", null);
+        if (string.IsNullOrWhiteSpace(pubKeyPem))
+            return new LicenseStatusResult(false, false, "License rejected: embedded verification public key is not configured.", null);
 
-            await Settings.SetValueAsync("license.signed_json", licenseJson, cancellationToken).ConfigureAwait(false);
-            return new LicenseStatusResult(true, true, $"Activated for {verify.Payload!.CustomerName} ({verify.Payload.Edition})", verify.Payload);
-        }
-
-        // Still validate JSON envelope shape when public key is not yet provisioned.
-        try
-        {
-            var parsed = System.Text.Json.JsonSerializer.Deserialize<SignedLicenseFile>(licenseJson);
-            if (parsed is null || string.IsNullOrWhiteSpace(parsed.PayloadBase64) || string.IsNullOrWhiteSpace(parsed.SignatureBase64))
-                return new LicenseStatusResult(false, false, "License JSON is malformed (missing PayloadBase64 or SignatureBase64).", null);
-        }
-        catch (Exception ex)
-        {
-            return new LicenseStatusResult(false, false, $"License JSON could not be parsed: {ex.Message}", null);
-        }
+        var installId = await GetOrCreateInstallationIdAsync(cancellationToken).ConfigureAwait(false);
+        var verify = new LicenseVerifier(pubKeyPem).Verify(licenseJson, installId);
+        if (!verify.IsValid || verify.Payload is null)
+            return new LicenseStatusResult(false, false, $"License rejected: {verify.Error}", null);
 
         await Settings.SetValueAsync("license.signed_json", licenseJson, cancellationToken).ConfigureAwait(false);
-        return new LicenseStatusResult(true, false, "License envelope saved (configure license_public_key.pem to verify RSA signature).", null);
+        return new LicenseStatusResult(true, true, $"Activated for {verify.Payload.CustomerName} ({verify.Payload.Edition})", verify.Payload);
     }
 
-    private async Task<string?> LoadPublicKeyPemAsync(CancellationToken cancellationToken)
+    private Task<string?> LoadPublicKeyPemAsync(CancellationToken cancellationToken)
     {
-        var fromSettings = await Settings.GetValueAsync("license.public_key_pem", cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(fromSettings)) return fromSettings;
-
-        var keyPath = Path.Combine(Paths.ConfigDirectory, "license_public_key.pem");
-        if (File.Exists(keyPath))
-            return await File.ReadAllTextAsync(keyPath, cancellationToken).ConfigureAwait(false);
-
-        return LicensePublicKey.IsConfigured ? LicensePublicKey.Pem : null;
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult<string?>(LicensePublicKey.IsConfigured ? LicensePublicKey.Pem : null);
     }
 
     public async Task<bool> IsAutoDailyBackupEnabledAsync(CancellationToken cancellationToken = default)
