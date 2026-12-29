@@ -34,6 +34,51 @@ OUT_DIR="releases/$VERSION"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
+# Generate & RSA-SHA256-sign integrity.manifest.json inside PUBLISH_DIR so startup
+# BinaryIntegrityChecker.VerifySignedManifest succeeds (and overwrites any old unsigned manifest).
+echo "Generating signed integrity.manifest.json in $PUBLISH_DIR"
+python3 - "$PUBLISH_DIR" "$PRIVATE_KEY" << 'PYEOF'
+import base64, hashlib, json, os, subprocess, sys, tempfile
+
+pub_dir, priv_key = sys.argv[1], sys.argv[2]
+targets = [
+    "XONIT.RetailPOS.exe",
+    "XONIT.RetailPOS.dll",
+    "RetailPOS.Core.dll",
+    "RetailPOS.Application.dll",
+    "RetailPOS.Infrastructure.dll",
+]
+entries = []
+for name in sorted(targets):
+    full = os.path.join(pub_dir, name)
+    if os.path.isfile(full):
+        h = hashlib.sha256()
+        with open(full, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        entries.append({"FileName": name, "Sha256Hex": h.hexdigest().lower()})
+
+# Match System.Text.Json default compact serialization of List<FileIntegrityEntry>
+canonical = json.dumps(entries, separators=(",", ":")).encode("utf-8")
+with tempfile.NamedTemporaryFile(delete=False) as tf:
+    tf.write(canonical)
+    tmp_in = tf.name
+
+try:
+    sig_raw = subprocess.check_output(
+        ["openssl", "dgst", "-sha256", "-sign", priv_key, tmp_in]
+    )
+    sig_b64 = base64.b64encode(sig_raw).decode("ascii")
+finally:
+    os.remove(tmp_in)
+
+manifest_path = os.path.join(pub_dir, "integrity.manifest.json")
+with open(manifest_path, "w", encoding="utf-8") as out:
+    json.dump({"Entries": entries, "SignatureBase64": sig_b64}, out, indent=2)
+
+print(f"  Signed {len(entries)} core file(s) -> {manifest_path}")
+PYEOF
+
 ZIP_PATH="$OUT_DIR/package.zip"
 echo "Zipping $PUBLISH_DIR -> $ZIP_PATH"
 (cd "$PUBLISH_DIR" && zip -qr "$(cd "$OLDPWD" && pwd)/$ZIP_PATH" .)
