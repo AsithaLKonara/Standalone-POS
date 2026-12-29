@@ -7,7 +7,7 @@
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Version = "5.3.0",
+    [string]$Version = "5.4.0",
     [string]$ReleaseRoot = "release",
     [switch]$SelfContained
 )
@@ -141,19 +141,22 @@ Runtime Data Location (Never overwritten on updates)
     Updates\
 "@ | Set-Content -Path (Join-Path $packageDir "README-INSTALL.txt") -Encoding UTF8
 
-Write-Host "=== Generating SHA-256 CHECKSUMS.txt & integrity.manifest.json ==="
+Write-Host "=== Generating SHA-256 CHECKSUMS.txt ==="
+# Do NOT write an unsigned integrity.manifest.json here: BinaryIntegrityChecker.VerifySignedManifest
+# rejects unsigned manifests at startup when UpdatePublicKey.IsConfigured is true.
+# A publisher-signed integrity.manifest.json (covering core POS binaries and excluding
+# updater\RetailPOS.Updater.exe) must be generated separately with the private RSA key
+# using BinaryIntegrityChecker.SaveSignedManifest before packaging/signing the release.
 $checksumLines = New-Object System.Collections.Generic.List[string]
-$manifestEntries = New-Object System.Collections.Generic.List[object]
 foreach ($rel in @("XONIT.RetailPOS.exe", "updater\RetailPOS.Updater.exe")) {
     $full = Join-Path $packageDir $rel
     if (Test-Path $full) {
         $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
         $checksumLines.Add("$hash  $rel")
-        $manifestEntries.Add([PSCustomObject]@{ FileName = $rel; Sha256Hex = $hash })
     }
 }
 $checksumLines | Set-Content -Path (Join-Path $packageDir "CHECKSUMS.txt") -Encoding ASCII
-$manifestEntries | ConvertTo-Json -Depth 3 | Set-Content -Path (Join-Path $packageDir "integrity.manifest.json") -Encoding UTF8
+Write-Host "NOTE: Generate a publisher-signed integrity.manifest.json separately with the private RSA key using BinaryIntegrityChecker.SaveSignedManifest."
 
 Write-Host "=== Creating portable ZIP archive ==="
 Compress-Archive -Path "$packageDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
