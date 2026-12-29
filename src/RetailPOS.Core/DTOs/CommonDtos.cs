@@ -75,6 +75,10 @@ public sealed class Receipt
     public long TotalMinor { get; set; }
     public long PaidMinor { get; set; }
     public long ChangeMinor { get; set; }
+
+    public string DiscountDisplayLabel => SubtotalMinor > 0 && TotalDiscountMinor > 0
+        ? $"Discounts ({Math.Round((decimal)TotalDiscountMinor * 100m / SubtotalMinor, 1):0.#}%)"
+        : "Discounts";
     public List<ReceiptPaymentLine> Payments { get; set; } = new();
     public string FooterMessage { get; set; } = "Thank you for shopping with us!";
     public string? ReturnPolicy { get; set; } = "Exchange within 7 days with original receipt.";

@@ -258,7 +258,7 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
         DrawWrappedLeft(g, $"Items: {receipt.Lines.Count}   ·   Total Qty: {Quantity.Format(totalQtyMilli)}", smallFont, mutedBrush, startX, width, ref y, dryRun);
         DrawPair(g, "Subtotal", Money.FromMinorUnits(receipt.SubtotalMinor).ToString("N2"), bodyFont, brush, startX, width, ref y, left, right, dryRun);
         if (receipt.TotalDiscountMinor > 0)
-            DrawPair(g, "Total Discounts", $"-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}", boldFont, brush, startX, width, ref y, left, right, dryRun);
+            DrawPair(g, receipt.DiscountDisplayLabel, $"-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}", boldFont, brush, startX, width, ref y, left, right, dryRun);
         if (receipt.TaxTotalMinor > 0)
             DrawPair(g, "VAT / Tax (Incl.)", Money.FromMinorUnits(receipt.TaxTotalMinor).ToString("N2"), bodyFont, mutedBrush, startX, width, ref y, left, right, dryRun);
         if (receipt.CardSurchargeMinor > 0)
@@ -396,7 +396,7 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
         sb.AppendLine($"<tr><td class=\"muted\" colspan=\"2\">Items: {receipt.Lines.Count} &nbsp;·&nbsp; Total Qty: {Quantity.Format(totalQtyMilli)}</td></tr>");
         sb.AppendLine($"<tr><td>Subtotal</td><td class=\"r\">{Money.FromMinorUnits(receipt.SubtotalMinor):N2}</td></tr>");
         if (receipt.TotalDiscountMinor > 0)
-            sb.AppendLine($"<tr><td class=\"b\">Total Discounts</td><td class=\"r b\">-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}</td></tr>");
+            sb.AppendLine($"<tr><td class=\"b\">{Enc(receipt.DiscountDisplayLabel)}</td><td class=\"r b\">-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}</td></tr>");
         if (receipt.TaxTotalMinor > 0)
             sb.AppendLine($"<tr><td>VAT / Tax (Incl.)</td><td class=\"r\">{Money.FromMinorUnits(receipt.TaxTotalMinor):N2}</td></tr>");
         if (receipt.CardSurchargeMinor > 0)

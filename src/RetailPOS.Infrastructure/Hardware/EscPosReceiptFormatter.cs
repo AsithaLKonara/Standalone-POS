@@ -92,7 +92,7 @@ public static class EscPosReceiptFormatter
         sb.AppendLine(PadColumns($"Items: {receipt.Lines.Count}   Total Qty: {Quantity.Format(totalQtyMilli)}", string.Empty, width).TrimEnd());
         sb.AppendLine(PadColumns("Subtotal", Money.FromMinorUnits(receipt.SubtotalMinor).ToString("N2"), width));
         if (receipt.TotalDiscountMinor > 0)
-            sb.AppendLine(PadColumns("Total Discounts", $"-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}", width));
+            sb.AppendLine(PadColumns(receipt.DiscountDisplayLabel, $"-{Money.FromMinorUnits(receipt.TotalDiscountMinor):N2}", width));
         if (receipt.TaxTotalMinor > 0)
             sb.AppendLine(PadColumns("VAT / Tax (Incl.)", Money.FromMinorUnits(receipt.TaxTotalMinor).ToString("N2"), width));
         if (receipt.CardSurchargeMinor > 0)
