@@ -248,6 +248,29 @@ public sealed class AppServices : IDisposable
 
         if (!result.IsValid)
         {
+            // Gracefully handle legacy unsigned JSON-array manifests left over from pre-v5.4.0 installs
+            // unless integrity.require_manifest is explicitly set to "true".
+            if (UpdatePublicKey.IsConfigured &&
+                result.MismatchedFiles.Count == 1 &&
+                string.Equals(result.MismatchedFiles[0], "integrity.manifest.json", StringComparison.OrdinalIgnoreCase) &&
+                result.MissingFiles.Count == 0)
+            {
+                var requireManifest = await Settings.GetValueAsync("integrity.require_manifest", cancellationToken).ConfigureAwait(false);
+                if (!string.Equals(requireManifest, "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var raw = await File.ReadAllTextAsync(manifestPath, cancellationToken).ConfigureAwait(false);
+                        if (raw.TrimStart().StartsWith('['))
+                        {
+                            Logger.Warning("Legacy unsigned integrity.manifest.json detected; skipping strict block until next signed release overwrites it.");
+                            return;
+                        }
+                    }
+                    catch { /* fall through to normal integrity failure */ }
+                }
+            }
+
             var detail = $"Binary integrity verification failed: mismatched=[{string.Join(", ", result.MismatchedFiles)}], missing=[{string.Join(", ", result.MissingFiles)}]";
             Logger.Error(detail);
             await AuditLogs.AddAsync(new AuditLog

@@ -100,7 +100,9 @@ public static class UpdateApplier
 
         Console.WriteLine("[1/3] Verifying SHA-256 hash and RSA digital signature...");
 
-        var manifest = JsonSerializer.Deserialize<UpdateManifest>(File.ReadAllText(manifestPath))
+        var manifest = JsonSerializer.Deserialize<UpdateManifest>(
+            File.ReadAllText(manifestPath),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new InvalidOperationException("Invalid update manifest JSON.");
         var packageHash = PackageVerifier.ComputeSha256HashFromFile(packagePath);
         var publicKeyPem = File.ReadAllText(publicKeyPath);

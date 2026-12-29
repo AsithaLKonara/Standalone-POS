@@ -1461,7 +1461,7 @@ public sealed class SettingsView : UserControl
                 (manifestPath, packagePath) = await _services.Updates.DownloadAndVerifyPackageAsync(
                     check.Manifest, _services.Paths.UpdatesDirectory, progress, cts.Token);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
                 cancelled = true;
             }
@@ -1492,8 +1492,9 @@ public sealed class SettingsView : UserControl
         try
         {
             var pubKeyPath = Path.Combine(_services.Paths.ConfigDirectory, "update_public_key.pem");
-            if (!File.Exists(pubKeyPath))
-                await File.WriteAllTextAsync(pubKeyPath, UpdatePublicKey.Pem);
+            Directory.CreateDirectory(_services.Paths.ConfigDirectory);
+            // Always overwrite with the embedded public key so stale/corrupt files cannot break or bypass updates.
+            await File.WriteAllTextAsync(pubKeyPath, UpdatePublicKey.Pem);
 
             await _services.Updates.RecordUpdateHistoryAsync(new UpdateHistoryRecord
             {
@@ -1504,20 +1505,41 @@ public sealed class SettingsView : UserControl
                 ExecutedAtUtc = DateTime.UtcNow
             });
 
-            var updaterExe = Path.Combine(AppContext.BaseDirectory, "updater", "RetailPOS.Updater.exe");
+            var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var updaterDir = Path.Combine(AppContext.BaseDirectory, "updater");
+            var updaterExe = Path.Combine(updaterDir, "RetailPOS.Updater.exe");
             if (!File.Exists(updaterExe))
             {
                 MessageBox.Show($"Update downloaded and verified at:\n{packagePath}\n\nRun RetailPOS.Updater.exe to apply it.", "Update Ready", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
+            // Stage updater outside installDir so updater\ binaries themselves can be cleanly upgraded on Windows.
+            var launchUpdaterExe = updaterExe;
+            var launchWorkingDir = installDir;
+            try
+            {
+                var stagedUpdaterDir = Path.Combine(Path.GetTempPath(), $"xonit_updater_run_{Guid.NewGuid():N}");
+                Directory.CreateDirectory(stagedUpdaterDir);
+                foreach (var srcFile in Directory.EnumerateFiles(updaterDir, "*", SearchOption.AllDirectories))
+                {
+                    var rel = Path.GetRelativePath(updaterDir, srcFile);
+                    var destFile = Path.Combine(stagedUpdaterDir, rel);
+                    var parent = Path.GetDirectoryName(destFile);
+                    if (!string.IsNullOrWhiteSpace(parent)) Directory.CreateDirectory(parent);
+                    File.Copy(srcFile, destFile, overwrite: true);
+                }
+                var stagedExe = Path.Combine(stagedUpdaterDir, "RetailPOS.Updater.exe");
+                if (File.Exists(stagedExe))
+                    launchUpdaterExe = stagedExe;
+            }
+            catch { /* Fall back to in-place updaterExe if temp copy fails */ }
+
             var currentVer = typeof(AppServices).Assembly.GetName().Version?.ToString(3) ?? "unknown";
             Directory.CreateDirectory(_services.Paths.UpdatesDirectory);
             await File.WriteAllTextAsync(
                 Path.Combine(_services.Paths.UpdatesDirectory, "pending_update_from_version.txt"),
                 currentVer);
-
-            var installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             var needsElevation =
@@ -1526,10 +1548,10 @@ public sealed class SettingsView : UserControl
 
             var psi = new System.Diagnostics.ProcessStartInfo
             {
-                FileName = updaterExe,
+                FileName = launchUpdaterExe,
                 Arguments = $"\"{manifestPath}\" \"{packagePath}\" \"{pubKeyPath}\" \"{installDir}\" \"{_services.Paths.DatabasePath}\" --wait-for-exit --restart --parent-pid {Environment.ProcessId} --from-version {currentVer}",
                 UseShellExecute = true,
-                WorkingDirectory = installDir
+                WorkingDirectory = launchWorkingDir
             };
             if (needsElevation && OperatingSystem.IsWindows())
                 psi.Verb = "runas";

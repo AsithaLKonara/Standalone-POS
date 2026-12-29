@@ -69,8 +69,11 @@ public sealed class UpdateClientService : IDisposable
         }
         else
         {
-            _http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd("XONIT-RetailPOS/5.1");
+            // Infinite client timeout so large (100 MB+) downloads never abort at 10s;
+            // individual requests enforce their own CancellationTokenSource timeouts.
+            _http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            var ver = typeof(UpdateClientService).Assembly.GetName().Version?.ToString(3) ?? "5.4";
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd($"XONIT-RetailPOS/{ver}");
             _ownsClient = true;
         }
     }
@@ -96,7 +99,9 @@ public sealed class UpdateClientService : IDisposable
 
         try
         {
-            using var response = await _http.GetAsync(manifestUrl, cancellationToken).ConfigureAwait(false);
+            using var checkCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            checkCts.CancelAfter(TimeSpan.FromSeconds(15));
+            using var response = await _http.GetAsync(manifestUrl, checkCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return new UpdateCheckResult(false, true, currentVersion, null,
@@ -147,6 +152,8 @@ public sealed class UpdateClientService : IDisposable
         ArgumentNullException.ThrowIfNull(manifest);
 
         var packageUri = ValidateUpdateUri(manifest.PackageUrl, "package");
+        if (!string.Equals(manifest.Product, ExpectedProduct, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Manifest product mismatch: '{manifest.Product}'.");
         if (!IsValidStrictSemVer(manifest.LatestVersion))
             throw new InvalidOperationException("Manifest LatestVersion is not a valid strict SemVer string.");
         if (string.IsNullOrWhiteSpace(manifest.Sha256))
@@ -211,11 +218,18 @@ public sealed class UpdateClientService : IDisposable
 
             progress?.Report((bytesRead, totalBytes, "Verifying SHA-256 integrity..."));
             var actualSha = Convert.ToHexString(hashBytes).ToLowerInvariant();
-            if (!CryptographicOperations.FixedTimeEquals(
-                Encoding.ASCII.GetBytes(actualSha),
-                Encoding.ASCII.GetBytes(manifest.Sha256.Trim().ToLowerInvariant())))
+            var expectedSha = manifest.Sha256.Trim().ToLowerInvariant();
+            if (actualSha.Length != expectedSha.Length ||
+                !CryptographicOperations.FixedTimeEquals(
+                    Encoding.ASCII.GetBytes(actualSha),
+                    Encoding.ASCII.GetBytes(expectedSha)))
             {
-                throw new InvalidOperationException("Downloaded package failed SHA-256 integrity verification.");
+                var expShort = expectedSha.Length >= 12 ? expectedSha[..12] : expectedSha;
+                var sizeInfo = totalBytes.HasValue
+                    ? $"downloaded {bytesRead:N0} of {totalBytes.Value:N0} bytes"
+                    : $"downloaded {bytesRead:N0} bytes";
+                throw new InvalidOperationException(
+                    $"Downloaded package failed SHA-256 integrity verification ({sizeInfo}; got {actualSha[..12]}…, expected {expShort}…).");
             }
 
             progress?.Report((bytesRead, totalBytes, "Verifying RSA digital signature..."));

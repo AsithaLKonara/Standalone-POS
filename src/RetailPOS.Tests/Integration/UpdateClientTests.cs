@@ -106,9 +106,30 @@ public sealed class UpdateClientTests : IDisposable
             "Bad", "https://updates.xonitspace.com/bad.zip",
             new string('0', 64), "SIG");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             svc.DownloadAndVerifyPackageAsync(manifest, Path.Combine(_tempDir, "updates")));
+        Assert.Contains("SHA-256", ex.Message);
+        Assert.Contains("downloaded", ex.Message);
+        Assert.Contains("expected", ex.Message);
         Assert.False(File.Exists(Path.Combine(_tempDir, "updates", "5.3.0", "package.zip")));
+    }
+
+    [Fact]
+    public async Task DownloadPackage_RejectsProductMismatch()
+    {
+        await new DatabaseMigrationRunner(_factory).MigrateAsync();
+        using var http = new HttpClient(new StubHttpHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes("zip")) }));
+        var svc = new UpdateClientService(_factory, http);
+
+        var manifest = new UpdateManifestDto(
+            "OTHER-PRODUCT", "stable", "5.4.2", "5.0.0",
+            "Bad", "https://updates.xonitspace.com/bad.zip",
+            new string('a', 64), "SIG");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.DownloadAndVerifyPackageAsync(manifest, Path.Combine(_tempDir, "updates")));
+        Assert.Contains("product mismatch", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     public void Dispose()

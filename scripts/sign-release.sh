@@ -76,7 +76,22 @@ manifest_path = os.path.join(pub_dir, "integrity.manifest.json")
 with open(manifest_path, "w", encoding="utf-8") as out:
     json.dump({"Entries": entries, "SignatureBase64": sig_b64}, out, indent=2)
 
-print(f"  Signed {len(entries)} core file(s) -> {manifest_path}")
+# Self-verify signature before zipping
+with tempfile.NamedTemporaryFile(delete=False) as tf_pub, \
+     tempfile.NamedTemporaryFile(delete=False) as tf_can, \
+     tempfile.NamedTemporaryFile(delete=False) as tf_sig:
+    pub_pem = subprocess.check_output(["openssl", "pkey", "-in", priv_key, "-pubout"])
+    tf_pub.write(pub_pem)
+    tf_can.write(canonical)
+    tf_sig.write(sig_raw)
+    p_pub, p_can, p_sig = tf_pub.name, tf_can.name, tf_sig.name
+try:
+    subprocess.check_call(["openssl", "dgst", "-sha256", "-verify", p_pub, "-signature", p_sig, p_can])
+finally:
+    for p in (p_pub, p_can, p_sig):
+        os.remove(p)
+
+print(f"  Signed & verified {len(entries)} core file(s) -> {manifest_path}")
 PYEOF
 
 ZIP_PATH="$OUT_DIR/package.zip"
