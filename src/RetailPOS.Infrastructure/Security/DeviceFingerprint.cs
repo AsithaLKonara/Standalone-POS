@@ -91,9 +91,13 @@ public static class DeviceFingerprint
         if (OperatingSystem.IsWindows())
         {
             TryAdd(parts, "WIN-GUID", ReadWindowsMachineGuid());
-            TryAdd(parts, "SYS-UUID", RunCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_ComputerSystemProduct).UUID\""));
-            TryAdd(parts, "CPU-ID", RunCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_Processor | Select-Object -First 1).ProcessorId\""));
-            TryAdd(parts, "BOARD-SN", RunCommand("powershell", "-NoProfile -Command \"(Get-CimInstance Win32_BaseBoard).SerialNumber\""));
+
+            // Run all 3 WMI/CIM queries in a single PowerShell call so cold-boot HDD PCs
+            // don't hit per-call timeouts and produce a different partial Device Code after restart.
+            var (sysUuid, cpuId, boardSn) = ReadWindowsCimIdentifiers();
+            TryAdd(parts, "SYS-UUID", sysUuid);
+            TryAdd(parts, "CPU-ID", cpuId);
+            TryAdd(parts, "BOARD-SN", boardSn);
         }
         else if (OperatingSystem.IsMacOS())
         {
@@ -175,10 +179,37 @@ public static class DeviceFingerprint
         return null;
     }
 
-    private static string? RunCommand(string fileName, string arguments) =>
-        RunCommandAsync(fileName, arguments).GetAwaiter().GetResult();
+    private static (string? SysUuid, string? CpuId, string? BoardSn) ReadWindowsCimIdentifiers()
+    {
+        const string script =
+            "$u=(Get-CimInstance Win32_ComputerSystemProduct).UUID;" +
+            "$c=(Get-CimInstance Win32_Processor | Select-Object -First 1).ProcessorId;" +
+            "$b=(Get-CimInstance Win32_BaseBoard).SerialNumber;" +
+            "Write-Output \"UUID=$u\"; Write-Output \"CPU=$c\"; Write-Output \"BOARD=$b\"";
 
-    private static async Task<string?> RunCommandAsync(string fileName, string arguments)
+        var output = RunCommand("powershell", $"-NoProfile -NonInteractive -Command \"{script}\"", timeoutMs: 12000);
+        if (string.IsNullOrWhiteSpace(output))
+        {
+            // One retry on cold boot if WMI service was still starting up
+            output = RunCommand("powershell", $"-NoProfile -NonInteractive -Command \"{script}\"", timeoutMs: 15000);
+        }
+        if (string.IsNullOrWhiteSpace(output))
+            return (null, null, null);
+
+        string? sysUuid = null, cpuId = null, boardSn = null;
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (line.StartsWith("UUID=", StringComparison.OrdinalIgnoreCase)) sysUuid = line[5..].Trim();
+            else if (line.StartsWith("CPU=", StringComparison.OrdinalIgnoreCase)) cpuId = line[4..].Trim();
+            else if (line.StartsWith("BOARD=", StringComparison.OrdinalIgnoreCase)) boardSn = line[6..].Trim();
+        }
+        return (sysUuid, cpuId, boardSn);
+    }
+
+    private static string? RunCommand(string fileName, string arguments, int timeoutMs = 5000) =>
+        RunCommandAsync(fileName, arguments, timeoutMs).GetAwaiter().GetResult();
+
+    private static async Task<string?> RunCommandAsync(string fileName, string arguments, int timeoutMs = 5000)
     {
         using var proc = new Process
         {
@@ -200,7 +231,7 @@ public static class DeviceFingerprint
             if (!started)
                 return null;
 
-            using var cts = new CancellationTokenSource(3000);
+            using var cts = new CancellationTokenSource(timeoutMs);
             var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
             var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
 
