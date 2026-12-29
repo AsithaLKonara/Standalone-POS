@@ -159,17 +159,22 @@ public sealed class StickerPrinterSettingsPanel : UserControl
 
         var saveBtn = XonitTheme.CreatePrimaryButton("Save Sticker Settings", 40);
         saveBtn.Location = new Point(16, 444);
-        saveBtn.Width = 220;
+        saveBtn.Width = 178;
         saveBtn.Click += async (_, _) => await SaveAsync();
 
         var testBtn = XonitTheme.CreateSecondaryButton("Test Sticker Print", 40);
-        testBtn.Location = new Point(248, 444);
-        testBtn.Width = 176;
+        testBtn.Location = new Point(202, 444);
+        testBtn.Width = 136;
         testBtn.Click += async (_, _) => await TestPrintAsync();
 
-        var resetBtn = XonitTheme.CreateSecondaryButton("Reset Defaults", 40);
-        resetBtn.Location = new Point(436, 444);
-        resetBtn.Width = 104;
+        var te244Btn = XonitTheme.CreateSecondaryButton("TSC TE244 Preset", 40);
+        te244Btn.Location = new Point(346, 444);
+        te244Btn.Width = 122;
+        te244Btn.Click += (_, _) => ApplyTscTe244Preset();
+
+        var resetBtn = XonitTheme.CreateSecondaryButton("Reset", 40);
+        resetBtn.Location = new Point(476, 444);
+        resetBtn.Width = 64;
         resetBtn.Click += (_, _) => { ApplySettings(new BarcodeLabelSettings()); RefreshPreview(); };
 
         left.Controls.AddRange(new Control[]
@@ -194,7 +199,7 @@ public sealed class StickerPrinterSettingsPanel : UserControl
             XonitTheme.CreateFieldLabel("ROW GAP", 388, 320), _rowGapBox,
             XonitTheme.CreateFieldLabel("MARGIN LEFT", 16, 358), _mLeftBox,
             XonitTheme.CreateFieldLabel("RIGHT", 230, 358), _mRightBox,
-            hint, saveBtn, testBtn, resetBtn
+            hint, saveBtn, testBtn, te244Btn, resetBtn
         });
 
         // Right column: Live proportional preview
@@ -393,6 +398,31 @@ public sealed class StickerPrinterSettingsPanel : UserControl
             showSku: cfg.ShowSku,
             showBarcodeText: cfg.ShowBarcodeText);
         old?.Dispose();
+    }
+
+    private void ApplyTscTe244Preset()
+    {
+        PopulatePrinters();
+        var detected = _printerCombo.Items.Cast<object>()
+            .Select(i => i.ToString() ?? string.Empty)
+            .FirstOrDefault(s => s.Contains("TE244", StringComparison.OrdinalIgnoreCase) || s.Contains("TSC", StringComparison.OrdinalIgnoreCase));
+
+        _dpiCombo.SelectedIndex = 0; // TSC TE244 is native 203 DPI (8 dots/mm)
+        _darknessBox.Value = 8;      // Direct thermal; bump to 10 for ribbon transfer
+        _speedBox.Value = 4;         // Recommended crisp speed (max 6 ips)
+        _gapBox.Value = 2m;          // Standard 2 mm gap sensor
+        _offsetXBox.Value = 0m;
+        _offsetYBox.Value = 0m;
+        if (!string.IsNullOrWhiteSpace(detected))
+            _printerCombo.Text = detected;
+        RefreshPreview();
+        MessageBox.Show(
+            "Applied TSC TE244 profile (203 DPI, Darkness 8, Speed 4, Gap 2 mm).\n\n" +
+            (string.IsNullOrWhiteSpace(detected)
+                ? "Select 'win:TSC TE244' (or your TE244 USB port) in Sticker Printer above, then click Save Sticker Settings."
+                : $"Auto-selected installed printer: {detected}\nClick Save Sticker Settings to save.") +
+            "\n\nTip: Use Darkness 10 if printing with a thermal transfer ribbon, and set Labels/Row (e.g. 2 or 3) to match your sticker roll.",
+            "TSC TE244 Preset Applied", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     public async Task SaveAsync()
