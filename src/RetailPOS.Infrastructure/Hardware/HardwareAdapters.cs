@@ -43,17 +43,23 @@ public static class RawReceiptTransport
 
         if (IsRawDeviceTarget(trimmed))
         {
-            await using var fs = new FileStream(trimmed, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 4096, useAsync: true);
-            await fs.WriteAsync(data, cancellationToken).ConfigureAwait(false);
-            await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await Task.Run(() =>
+            {
+                using var fs = new FileStream(trimmed, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 4096, useAsync: false);
+                fs.Write(data, 0, data.Length);
+                fs.Flush();
+            }, cancellationToken).ConfigureAwait(false);
             return;
         }
 
         if (IsUncShareOnly(trimmed))
         {
-            await using var fs = new FileStream(trimmed, FileMode.Create, FileAccess.Write, FileShare.ReadWrite, 4096, useAsync: true);
-            await fs.WriteAsync(data, cancellationToken).ConfigureAwait(false);
-            await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await Task.Run(() =>
+            {
+                using var fs = new FileStream(trimmed, FileMode.Create, FileAccess.Write, FileShare.ReadWrite, 4096, useAsync: false);
+                fs.Write(data, 0, data.Length);
+                fs.Flush();
+            }, cancellationToken).ConfigureAwait(false);
             return;
         }
 
