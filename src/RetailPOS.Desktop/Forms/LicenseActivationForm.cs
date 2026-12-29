@@ -71,11 +71,22 @@ public sealed class LicenseActivationForm : Form
         copyBtn.Size = new Size(116, 32);
         copyBtn.Click += (_, _) =>
         {
-            Clipboard.SetText(_deviceCode);
-            if (_errorLabel is not null)
+            try
             {
-                _errorLabel.ForeColor = XonitTheme.Success;
-                _errorLabel.Text = "Device code copied to clipboard.";
+                Clipboard.SetText(_deviceCode);
+                if (_errorLabel is not null)
+                {
+                    _errorLabel.ForeColor = XonitTheme.Success;
+                    _errorLabel.Text = "Device code copied to clipboard.";
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_errorLabel is not null)
+                {
+                    _errorLabel.ForeColor = XonitTheme.Danger;
+                    _errorLabel.Text = $"Could not copy to clipboard: {ex.Message}";
+                }
             }
         };
 
@@ -130,13 +141,39 @@ public sealed class LicenseActivationForm : Form
 
     private async Task LoadFileAsync()
     {
+        const long maxLicenseFileBytes = 64 * 1024;
         using var ofd = new OpenFileDialog
         {
             Filter = "License Files (*.lic;*.json;*.txt)|*.lic;*.json;*.txt|All files (*.*)|*.*",
             Title = "Select XONIT License File"
         };
         if (ofd.ShowDialog(this) != DialogResult.OK) return;
-        _codeBox.Text = await File.ReadAllTextAsync(ofd.FileName);
+
+        try
+        {
+            var fileInfo = new FileInfo(ofd.FileName);
+            if (!fileInfo.Exists)
+            {
+                _errorLabel.ForeColor = XonitTheme.Danger;
+                _errorLabel.Text = "Selected license file does not exist.";
+                return;
+            }
+            if (fileInfo.Length > maxLicenseFileBytes)
+            {
+                _errorLabel.ForeColor = XonitTheme.Danger;
+                _errorLabel.Text = "License file is too large (maximum allowed size is 64 KB).";
+                return;
+            }
+
+            _codeBox.Text = await File.ReadAllTextAsync(ofd.FileName);
+            _errorLabel.ForeColor = XonitTheme.Danger;
+            _errorLabel.Text = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            _errorLabel.ForeColor = XonitTheme.Danger;
+            _errorLabel.Text = $"Failed to load license file: {ex.Message}";
+        }
     }
 
     private async Task ActivateAsync()

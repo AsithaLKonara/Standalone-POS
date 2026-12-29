@@ -309,7 +309,10 @@ public sealed class MainForm : Form, IMessageFilter
             if (expiryTotal > 0)
                 items.Add(("ERR", $"{expiryTotal} Expiry Alert(s)", $"{kpis.ExpiredBatchCount} expired, {kpis.CriticalExpiryCount} critical (<= 7 days).", () => { OpenInventoryWithMode(InventoryInitialMode.ExpiryAlerts); return Task.CompletedTask; }));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _services.Logger.Warning(ex, "Failed to collect stock and expiry notifications.");
+        }
 
         try
         {
@@ -317,7 +320,10 @@ public sealed class MainForm : Form, IMessageFilter
             if (!backup.IsHealthy)
                 items.Add(("ERR", "Backup Reminder", backup.Message, () => { Navigate("settings", "Settings"); return Task.CompletedTask; }));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _services.Logger.Warning(ex, "Failed to collect backup health notification.");
+        }
 
         try
         {
@@ -325,7 +331,10 @@ public sealed class MainForm : Form, IMessageFilter
             if (shift is null)
                 items.Add(("WARN", "No Active Shift Open", "Open a morning shift before completing daily sales.", () => CloseShiftFromHeaderAsync()));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _services.Logger.Warning(ex, "Failed to collect open shift notification.");
+        }
 
         try
         {
@@ -333,14 +342,16 @@ public sealed class MainForm : Form, IMessageFilter
             if (!lic.IsValid)
                 items.Add(("ERR", "License Attention Needed", lic.Error ?? "Activate your terminal license.", () => { Navigate("settings", "Settings"); return Task.CompletedTask; }));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _services.Logger.Warning(ex, "Failed to collect license validation notification.");
+        }
 
         return items;
     }
 
-    private async Task RefreshNotificationBadgeAsync()
+    private void UpdateNotificationBadge(IReadOnlyList<(string Severity, string Title, string Detail, Func<Task> OnOpen)> list)
     {
-        var list = await CollectNotificationsAsync();
         _notifCount = list.Count;
         var hasErr = list.Any(i => i.Severity == "ERR");
         if (_notifCount > 0)
@@ -360,11 +371,16 @@ public sealed class MainForm : Form, IMessageFilter
         _notifBtn.Invalidate();
     }
 
+    private async Task RefreshNotificationBadgeAsync()
+    {
+        var list = await CollectNotificationsAsync();
+        UpdateNotificationBadge(list);
+    }
+
     private async Task OpenNotificationsDropdownAsync()
     {
         var list = await CollectNotificationsAsync();
-        _notifCount = list.Count;
-        await RefreshNotificationBadgeAsync();
+        UpdateNotificationBadge(list);
 
         var menu = new ContextMenuStrip
         {

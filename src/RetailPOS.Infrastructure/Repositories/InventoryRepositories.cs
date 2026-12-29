@@ -5,6 +5,7 @@ using RetailPOS.Core.Entities;
 using RetailPOS.Core.Enums;
 using RetailPOS.Core.Exceptions;
 using RetailPOS.Core.Interfaces;
+using RetailPOS.Core.ValueObjects;
 using RetailPOS.Infrastructure.Database;
 
 namespace RetailPOS.Infrastructure.Repositories;
@@ -351,38 +352,84 @@ public sealed class InventoryRepository : IInventoryRepository
 
     public async Task<long> RecordPurchaseAsync(Purchase purchase, IReadOnlyList<PurchaseItem> items, long? userId, CancellationToken cancellationToken = default)
     {
+        if (purchase is null)
+            throw new ValidationException("Purchase is required.");
+        if (string.IsNullOrWhiteSpace(purchase.ReferenceNumber))
+            throw new ValidationException("Purchase reference number is required.");
+        if (items is null || items.Count == 0)
+            throw new ValidationException("Purchase must contain at least one item.");
+
+        long computedTotalCost = 0;
+        foreach (var item in items)
+        {
+            if (item.QuantityMilli <= 0)
+                throw new ValidationException("Purchase item quantity must be greater than zero.");
+            if (item.UnitCostMinor < 0)
+                throw new ValidationException("Purchase item unit cost cannot be negative.");
+            if (item.TotalCostMinor < 0)
+                throw new ValidationException("Purchase item total cost cannot be negative.");
+
+            computedTotalCost += item.TotalCostMinor > 0
+                ? item.TotalCostMinor
+                : Quantity.MultiplyPriceByQuantity(item.UnitCostMinor, item.QuantityMilli);
+        }
+
+        if (purchase.TotalCostMinor < 0)
+            throw new ValidationException("Purchase total cost cannot be negative.");
+
+        var referenceNumber = purchase.ReferenceNumber.Trim();
+        var invoiceNumber = $"INV-{referenceNumber}";
+        var totalCost = purchase.TotalCostMinor > 0 ? purchase.TotalCostMinor : computedTotalCost;
+        var nowUtc = DateTime.UtcNow;
+        var now = nowUtc.ToString("O");
+        var purchaseDateUtc = (purchase.PurchaseDateUtc == default ? nowUtc : purchase.PurchaseDateUtc).ToUniversalTime();
+        var purchaseDateStr = purchaseDateUtc.ToString("O");
+        var invoiceDateStr = purchaseDateUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
         await using var conn = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var now = DateTime.UtcNow.ToString("O");
             var purchaseId = await conn.ExecuteScalarAsync<long>(
                 """
-                INSERT INTO Purchases (ReferenceNumber, SupplierId, PurchaseDateUtc, TotalCostMinor, Notes, CreatedAtUtc)
-                VALUES (@ReferenceNumber, @SupplierId, @PurchaseDateUtc, @TotalCostMinor, @Notes, @CreatedAtUtc);
+                INSERT INTO Purchases (
+                    ReferenceNumber, SupplierId, PurchaseDateUtc, TotalCostMinor, Notes,
+                    Status, SupplierInvoiceNumber, PaidAmountMinor, PaymentStatus, CreatedAtUtc, UpdatedAtUtc
+                ) VALUES (
+                    @ReferenceNumber, @SupplierId, @PurchaseDateUtc, @TotalCostMinor, @Notes,
+                    @Status, @SupplierInvoiceNumber, 0, @PaymentStatus, @CreatedAtUtc, @UpdatedAtUtc
+                );
                 SELECT last_insert_rowid();
                 """,
                 new
                 {
-                    purchase.ReferenceNumber,
+                    ReferenceNumber = referenceNumber,
                     purchase.SupplierId,
-                    PurchaseDateUtc = (purchase.PurchaseDateUtc == default ? DateTime.UtcNow : purchase.PurchaseDateUtc).ToUniversalTime().ToString("O"),
-                    purchase.TotalCostMinor,
+                    PurchaseDateUtc = purchaseDateStr,
+                    TotalCostMinor = totalCost,
                     purchase.Notes,
-                    CreatedAtUtc = now
+                    Status = (int)PurchaseOrderStatus.Received,
+                    SupplierInvoiceNumber = invoiceNumber,
+                    PaymentStatus = (int)SupplierPaymentStatus.Unpaid,
+                    CreatedAtUtc = now,
+                    UpdatedAtUtc = now
                 },
                 transaction: tx).ConfigureAwait(false);
 
             foreach (var item in items)
             {
+                var lineTotal = item.TotalCostMinor > 0
+                    ? item.TotalCostMinor
+                    : Quantity.MultiplyPriceByQuantity(item.UnitCostMinor, item.QuantityMilli);
+
                 await conn.ExecuteAsync(
                     """
                     INSERT INTO PurchaseItems (
-                        PurchaseId, ProductId, QuantityMilli, UnitCostMinor, TotalCostMinor,
-                        BatchNumber, ManufacturingDate, ExpiryDate
+                        PurchaseId, ProductId, QuantityMilli, ReceivedQuantityMilli,
+                        UnitCostMinor, TotalCostMinor, BatchNumber, ManufacturingDate, ExpiryDate
                     ) VALUES (
-                        @PurchaseId, @ProductId, @QuantityMilli, @UnitCostMinor, @TotalCostMinor,
-                        @BatchNumber, @ManufacturingDate, @ExpiryDate
+                        @PurchaseId, @ProductId, @QuantityMilli, @ReceivedQuantityMilli,
+                        @UnitCostMinor, @TotalCostMinor, @BatchNumber, @ManufacturingDate, @ExpiryDate
                     );
                     """,
                     new
@@ -390,8 +437,9 @@ public sealed class InventoryRepository : IInventoryRepository
                         PurchaseId = purchaseId,
                         item.ProductId,
                         item.QuantityMilli,
+                        ReceivedQuantityMilli = item.QuantityMilli,
                         item.UnitCostMinor,
-                        item.TotalCostMinor,
+                        TotalCostMinor = lineTotal,
                         item.BatchNumber,
                         ManufacturingDate = item.ManufacturingDate?.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                         ExpiryDate = item.ExpiryDate?.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
@@ -399,7 +447,7 @@ public sealed class InventoryRepository : IInventoryRepository
                     transaction: tx).ConfigureAwait(false);
 
                 var batchNo = string.IsNullOrWhiteSpace(item.BatchNumber)
-                    ? $"{purchase.ReferenceNumber}-{item.ProductId}"
+                    ? $"{referenceNumber}-{item.ProductId}"
                     : item.BatchNumber.Trim();
 
                 var batchId = await conn.ExecuteScalarAsync<long>(
@@ -421,7 +469,7 @@ public sealed class InventoryRepository : IInventoryRepository
                         item.ProductId,
                         purchase.SupplierId,
                         PurchaseId = purchaseId,
-                        PurchaseReference = purchase.ReferenceNumber,
+                        PurchaseReference = referenceNumber,
                         item.QuantityMilli,
                         item.UnitCostMinor,
                         ManufacturingDate = item.ManufacturingDate?.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -447,12 +495,34 @@ public sealed class InventoryRepository : IInventoryRepository
                         MovementType = (int)StockMovementType.PurchaseReceipt,
                         item.QuantityMilli,
                         item.UnitCostMinor,
-                        ReferenceId = purchase.ReferenceNumber,
+                        ReferenceId = referenceNumber,
                         CreatedAtUtc = now,
                         CreatedByUserId = userId
                     },
                     transaction: tx).ConfigureAwait(false);
             }
+
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO SupplierInvoices (
+                    InvoiceNumber, SupplierId, PurchaseId, GoodsReceiptId,
+                    InvoiceDate, TotalAmountMinor, PaidAmountMinor, Status, CreatedAtUtc
+                ) VALUES (
+                    @InvoiceNumber, @SupplierId, @PurchaseId, NULL,
+                    @InvoiceDate, @TotalAmountMinor, 0, @Status, @CreatedAtUtc
+                );
+                """,
+                new
+                {
+                    InvoiceNumber = invoiceNumber,
+                    purchase.SupplierId,
+                    PurchaseId = purchaseId,
+                    InvoiceDate = invoiceDateStr,
+                    TotalAmountMinor = totalCost,
+                    Status = (int)SupplierPaymentStatus.Unpaid,
+                    CreatedAtUtc = now
+                },
+                transaction: tx).ConfigureAwait(false);
 
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             return purchaseId;

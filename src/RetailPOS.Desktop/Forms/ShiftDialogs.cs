@@ -294,7 +294,7 @@ public static class ShiftWorkflow
         sb.AppendLine("\n\n\n");
 
         var raw = Encoding.UTF8.GetBytes(sb.ToString());
-        await File.WriteAllBytesAsync(target, raw, cancellationToken);
+        await RawReceiptTransport.SendAsync(target, raw, cancellationToken);
     }
 
     public static string BuildDaySummaryHtml(DaySummaryReport report)

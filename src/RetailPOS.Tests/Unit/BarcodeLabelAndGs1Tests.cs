@@ -119,4 +119,19 @@ public sealed class BarcodeLabelAndGs1Tests
         var defaults = new BarcodeLabelSettings();
         Assert.False(defaults.ShowCutGuides);
     }
+
+    // -------------------------------------------------------------------------
+    // LBL-008: Preset35x25 and Preset60x40 Dimensions
+    // -------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(BarcodeLabelSettings.Preset35x25, 35, 25)]
+    [InlineData(BarcodeLabelSettings.Preset60x40, 60, 40)]
+    [InlineData(BarcodeLabelSettings.Preset50x25, 50, 25)]
+    public void Lbl008_GetPresetDimensions_ReturnsExpectedRollDimensions(string preset, decimal expectedWidthMm, decimal expectedHeightMm)
+    {
+        var (width, height) = BarcodeLabelSettings.GetPresetDimensions(preset);
+        Assert.Equal(expectedWidthMm, width);
+        Assert.Equal(expectedHeightMm, height);
+    }
 }

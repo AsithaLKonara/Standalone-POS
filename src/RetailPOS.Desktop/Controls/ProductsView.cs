@@ -1301,6 +1301,8 @@ public sealed class ProductsView : UserControl
             BarcodeLabelSettings.Preset50x30,
             BarcodeLabelSettings.Preset40x30,
             BarcodeLabelSettings.Preset38x25,
+            BarcodeLabelSettings.Preset35x25,
+            BarcodeLabelSettings.Preset60x40,
             BarcodeLabelSettings.PresetCustom
         });
         sizeCombo.SelectedItem = sizeCombo.Items.Contains(labelCfg.SizePreset) ? labelCfg.SizePreset : BarcodeLabelSettings.PresetCustom;
@@ -1657,6 +1659,7 @@ public sealed class ProductsView : UserControl
                 return;
 
             var generatedCount = 0;
+            var failures = new List<string>();
             foreach (var (rowIdx, p) in targets)
             {
                 try
@@ -1668,24 +1671,48 @@ public sealed class ProductsView : UserControl
                     grid.Rows[rowIdx].Cells["Sel"].Value = true;
                     generatedCount++;
                 }
-                catch { /* skip failed item and continue */ }
+                catch (Exception ex)
+                {
+                    _services.Logger.Warning(ex, "Failed to generate/save barcode for product {ProductId} ({Sku}).", p.ProductId, p.Sku);
+                    failures.Add($"{p.Sku} ({p.ProductName}): {ex.Message}");
+                }
             }
             if (grid.CurrentRow is not null) UpdatePreviewForRow(grid.CurrentRow.Index);
             await LoadProductsAsync();
-            MessageBox.Show($"Generated and saved {generatedCount} unique barcode(s) to database.", "Barcodes Generated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (failures.Count > 0)
+            {
+                var sample = string.Join("\n", failures.Take(5));
+                if (failures.Count > 5)
+                    sample += $"\n...and {failures.Count - 5} more.";
+                MessageBox.Show(
+                    $"Generated and saved {generatedCount} unique barcode(s) to database.\n\n{failures.Count} product(s) failed:\n{sample}",
+                    "Barcodes Generated with Warnings",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            else
+            {
+                MessageBox.Show($"Generated and saved {generatedCount} unique barcode(s) to database.", "Barcodes Generated", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         };
 
-        List<BatchLabelEntry> CollectSelected(out int skippedMissingBarcode)
+        List<BatchLabelEntry> CollectSelected(out int skippedMissingBarcode, out List<string> invalidCopyRows)
         {
+            grid.EndEdit();
             var list = new List<BatchLabelEntry>();
             skippedMissingBarcode = 0;
+            invalidCopyRows = new List<string>();
             for (var i = 0; i < grid.Rows.Count && i < loadedProducts.Count; i++)
             {
                 var row = grid.Rows[i];
                 if (row.Cells["Sel"].Value is not true) continue;
-                int.TryParse(row.Cells["Copies"].Value?.ToString(), out var copies);
-                if (copies <= 0) continue;
                 var p = loadedProducts[i];
+                var rawCopies = row.Cells["Copies"].Value?.ToString()?.Trim();
+                if (!int.TryParse(rawCopies, out var copies) || copies <= 0)
+                {
+                    invalidCopyRows.Add($"Row {i + 1} ({p.ProductName}): '{rawCopies ?? ""}'");
+                    continue;
+                }
                 if (string.IsNullOrWhiteSpace(p.PrimaryBarcode))
                 {
                     skippedMissingBarcode++;
@@ -1701,7 +1728,19 @@ public sealed class ProductsView : UserControl
         printBtn.Width = 224;
         printBtn.Click += async (_, _) =>
         {
-            var selected = CollectSelected(out var skippedMissingBarcode);
+            var selected = CollectSelected(out var skippedMissingBarcode, out var invalidCopyRows);
+            if (invalidCopyRows.Count > 0)
+            {
+                var sample = string.Join("\n", invalidCopyRows.Take(8));
+                if (invalidCopyRows.Count > 8)
+                    sample += $"\n...and {invalidCopyRows.Count - 8} more.";
+                MessageBox.Show(
+                    $"Invalid Qty (copies) on {invalidCopyRows.Count} selected row(s). Enter a whole number greater than 0:\n\n{sample}",
+                    "Invalid Copy Count",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
             if (skippedMissingBarcode > 0)
             {
                 var msg = selected.Count == 0

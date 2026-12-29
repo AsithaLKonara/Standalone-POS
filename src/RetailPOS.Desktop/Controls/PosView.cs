@@ -546,7 +546,7 @@ public sealed class PosView : UserControl
             await LoadCatalogProductsAsync();
             await RefreshLowStockBadgeAsync();
             await RefreshLowStockBadgeAsync();
-            TryRecoverUnfinishedCart();
+            await TryRecoverUnfinishedCartAsync();
             RefreshCart();
             if (string.Equals(await _services.Settings.GetValueAsync("display.auto_open"), "true", StringComparison.OrdinalIgnoreCase))
                 await ToggleCustomerDisplayAsync(openOnly: true);
@@ -1743,6 +1743,8 @@ public sealed class PosView : UserControl
         await _services.Sales.HoldCartAsync(new HeldCart { Label = label, CartJson = _cart.Serialize(), CashierUserId = _cashier.UserId });
         _cart.Clear();
         _productCategories.Clear();
+        _couponCode = string.Empty;
+        _couponBtn.Text = "Coupon";
         _selectedCustomer = null;
         _selectedProductId = null;
         UpdateCustomerButton();
@@ -1769,8 +1771,12 @@ public sealed class PosView : UserControl
             if (list.SelectedIndex < 0) return;
             var chosen = carts[list.SelectedIndex];
             _cart.LoadFromJson(chosen.CartJson);
+            _couponCode = string.Empty;
+            _couponBtn.Text = "Coupon";
+            _selectedProductId = null;
             _selectedCustomer = _cart.CustomerId.HasValue ? await _services.CustomerService.GetByIdAsync(_cart.CustomerId.Value) : null;
             UpdateCustomerButton();
+            await PopulateCartProductCategoriesAsync();
             await _services.Sales.DeleteHeldCartAsync(chosen.HeldCartId);
             SaveRecoverySnapshot();
             RefreshCart();
@@ -1843,6 +1849,24 @@ public sealed class PosView : UserControl
         _statusLabel.Text = "Customer display opened.";
     }
 
+    private async Task PopulateCartProductCategoriesAsync()
+    {
+        _productCategories.Clear();
+        foreach (var productId in _cart.Lines.Select(l => l.ProductId).Distinct())
+        {
+            try
+            {
+                var product = await _services.Products.GetByIdAsync(productId);
+                if (product is not null)
+                    _productCategories[productId] = product.CategoryId;
+            }
+            catch (Exception ex)
+            {
+                _services.Logger.Warning(ex, "Unable to resolve category for product {ProductId}.", productId);
+            }
+        }
+    }
+
     private void SaveRecoverySnapshot()
     {
         try
@@ -1850,10 +1874,10 @@ public sealed class PosView : UserControl
             if (_cart.Lines.Count == 0) { if (File.Exists(_recoveryFilePath)) File.Delete(_recoveryFilePath); }
             else File.WriteAllText(_recoveryFilePath, _cart.Serialize());
         }
-        catch { }
+        catch (Exception ex) { _services.Logger.Warning(ex, "Failed to save cart recovery snapshot."); }
     }
 
-    private void TryRecoverUnfinishedCart()
+    private async Task TryRecoverUnfinishedCartAsync()
     {
         try
         {
@@ -1861,10 +1885,28 @@ public sealed class PosView : UserControl
             var json = File.ReadAllText(_recoveryFilePath);
             if (string.IsNullOrWhiteSpace(json)) return;
             if (MessageBox.Show("An unfinished cart was found. Recover it?", "Recover Cart", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            {
                 _cart.LoadFromJson(json);
+                try
+                {
+                    _selectedCustomer = _cart.CustomerId.HasValue
+                        ? await _services.CustomerService.GetByIdAsync(_cart.CustomerId.Value)
+                        : null;
+                }
+                catch (Exception ex)
+                {
+                    _services.Logger.Warning(ex, "Unable to restore customer {CustomerId} on cart recovery.", _cart.CustomerId);
+                    _selectedCustomer = null;
+                }
+                UpdateCustomerButton();
+                await PopulateCartProductCategoriesAsync();
+                RefreshCart();
+            }
             else
+            {
                 File.Delete(_recoveryFilePath);
+            }
         }
-        catch { }
+        catch (Exception ex) { _services.Logger.Warning(ex, "Failed to recover unfinished cart."); }
     }
 }

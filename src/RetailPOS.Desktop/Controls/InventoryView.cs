@@ -24,6 +24,8 @@ public sealed class InventoryView : UserControl
     private readonly TextBox _scanSearchBox;
     private readonly Label _expiredValueLabel;
     private readonly Label _alertCountLabel;
+    private readonly Button _blockToggleBtn;
+    private readonly ToolStripMenuItem _blockToggleMenuItem;
     private IReadOnlyList<StockBatch> _batches = Array.Empty<StockBatch>();
 
     public InventoryView(AppServices services, User user, InventoryInitialMode initialMode = InventoryInitialMode.AllBatches)
@@ -76,10 +78,10 @@ public sealed class InventoryView : UserControl
         adjustBtn.Margin = new Padding(0, 0, 6, 6);
         adjustBtn.Click += async (_, _) => await OpenAdjustDialogAsync();
 
-        var blockBtn = XonitTheme.CreateSecondaryButton("Block Batch", 32);
-        blockBtn.Width = 98;
-        blockBtn.Margin = new Padding(0, 0, 6, 6);
-        blockBtn.Click += async (_, _) => await BlockSelectedBatchAsync();
+        _blockToggleBtn = XonitTheme.CreateSecondaryButton("Block Batch", 32);
+        _blockToggleBtn.Width = 112;
+        _blockToggleBtn.Margin = new Padding(0, 0, 6, 6);
+        _blockToggleBtn.Click += async (_, _) => await ToggleSelectedBatchBlockAsync();
 
         var custReturnBtn = XonitTheme.CreateSecondaryButton("Cust. Return", 32);
         custReturnBtn.Width = 104;
@@ -96,7 +98,7 @@ public sealed class InventoryView : UserControl
         countBtn.Margin = new Padding(0, 0, 6, 6);
         countBtn.Click += async (_, _) => await OpenStockCountDialogAsync();
 
-        actionFlow.Controls.AddRange(new Control[] { receiveBtn, lossBtn, adjustBtn, blockBtn, custReturnBtn, transferBtn, countBtn, refreshBtn });
+        actionFlow.Controls.AddRange(new Control[] { receiveBtn, lossBtn, adjustBtn, _blockToggleBtn, custReturnBtn, transferBtn, countBtn, refreshBtn });
 
         var filterFlow = new FlowLayoutPanel
         {
@@ -165,14 +167,17 @@ public sealed class InventoryView : UserControl
         _grid.Columns.Add("Status", "BATCH STATUS");
         XonitTheme.RightAlignColumns(_grid, "Remaining", "Cost", "Value");
 
+        _blockToggleMenuItem = new ToolStripMenuItem("Block Batch", null, async (_, _) => await ToggleSelectedBatchBlockAsync());
         var invCtx = new ContextMenuStrip();
         invCtx.Items.Add("Adjust Stock", null, async (_, _) => await OpenAdjustDialogAsync());
         invCtx.Items.Add("Record Loss", null, async (_, _) => await OpenLossDialogAsync());
-        invCtx.Items.Add("Block Batch", null, async (_, _) => await BlockSelectedBatchAsync());
+        invCtx.Items.Add(_blockToggleMenuItem);
         invCtx.Items.Add("Stock Count", null, async (_, _) => await OpenStockCountDialogAsync());
         invCtx.Items.Add(new ToolStripSeparator());
         invCtx.Items.Add("Refresh", null, async (_, _) => await LoadExpiryAlertsAsync());
         _grid.ContextMenuStrip = invCtx;
+        _grid.SelectionChanged += (_, _) => UpdateBlockButtonState();
+        UpdateBlockButtonState();
 
         gridCard.Controls.Add(_grid);
         XonitTheme.AttachEmptyState(_grid, "No stock batches match the current filter.");
@@ -256,18 +261,89 @@ public sealed class InventoryView : UserControl
             else if (status == ExpiryStatus.Normal) { cell.Style.ForeColor = XonitTheme.Success; cell.Style.BackColor = XonitTheme.SuccessSoft; }
         }
         _grid.ResumeLayout();
+        UpdateBlockButtonState();
 
         var summary = await _services.InventoryService.GetAlertSummaryAsync(DateTime.Today);
         _alertCountLabel.Text = (summary.ExpiredBatchCount + summary.CriticalExpiryCount + summary.WarningExpiryCount + summary.UpcomingExpiryCount).ToString();
         _expiredValueLabel.Text = Money.Format(summary.ExpiredStockValueMinor);
     }
 
-    private async Task BlockSelectedBatchAsync()
+    private void UpdateBlockButtonState()
+    {
+        var selected = GetSelected();
+        if (selected is null)
+        {
+            _blockToggleBtn.Text = "Block Batch";
+            _blockToggleBtn.Enabled = false;
+            ApplySecondaryBlockButtonStyle();
+
+            _blockToggleMenuItem.Text = "Block Batch";
+            _blockToggleMenuItem.Enabled = false;
+            return;
+        }
+
+        var isBlocked = selected.Status == BatchStatus.Blocked;
+        _blockToggleBtn.Text = isBlocked ? "Unblock Batch" : "Block Batch";
+        _blockToggleBtn.Enabled = true;
+        if (isBlocked)
+        {
+            _blockToggleBtn.BackColor = XonitTheme.SuccessSoft;
+            _blockToggleBtn.ForeColor = XonitTheme.SuccessText;
+            _blockToggleBtn.Font = XonitTheme.BodyBoldFont;
+            _blockToggleBtn.FlatAppearance.BorderColor = XonitTheme.Success;
+            _blockToggleBtn.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#DCFCE7");
+            _blockToggleBtn.FlatAppearance.MouseDownBackColor = ColorTranslator.FromHtml("#BBF7D0");
+        }
+        else
+        {
+            ApplySecondaryBlockButtonStyle();
+        }
+
+        _blockToggleMenuItem.Text = isBlocked ? "Unblock Batch" : "Block Batch";
+        _blockToggleMenuItem.Enabled = true;
+    }
+
+    private void ApplySecondaryBlockButtonStyle()
+    {
+        _blockToggleBtn.BackColor = XonitTheme.Surface;
+        _blockToggleBtn.ForeColor = XonitTheme.TextPrimary;
+        _blockToggleBtn.Font = XonitTheme.BodyFont;
+        _blockToggleBtn.FlatAppearance.BorderColor = XonitTheme.BorderStrong;
+        _blockToggleBtn.FlatAppearance.MouseOverBackColor = XonitTheme.SurfaceMuted;
+        _blockToggleBtn.FlatAppearance.MouseDownBackColor = XonitTheme.Border;
+    }
+
+    private async Task ToggleSelectedBatchBlockAsync()
     {
         var b = GetSelected();
         if (b is null) return;
-        await _services.InventoryService.BlockBatchAsync(b.BatchId);
-        await LoadExpiryAlertsAsync();
+
+        try
+        {
+            if (b.Status == BatchStatus.Blocked)
+            {
+                if (MessageBox.Show(
+                        $"Unblock batch '{b.BatchNumber}' and restore it to Active status?",
+                        "Confirm Unblock Batch",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question) != DialogResult.Yes)
+                {
+                    return;
+                }
+
+                await _services.InventoryService.UnblockBatchAsync(b.BatchId);
+            }
+            else
+            {
+                await _services.InventoryService.BlockBatchAsync(b.BatchId);
+            }
+
+            await LoadExpiryAlertsAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "Batch Status Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private async Task OpenLossDialogAsync()
