@@ -1,3 +1,4 @@
+using System.Security.Principal;
 using RetailPOS.Desktop.Forms;
 using RetailPOS.Infrastructure.Database;
 
@@ -24,7 +25,15 @@ internal static class Program
         var kioskMode = args.Any(a => string.Equals(a, "--kiosk", StringComparison.OrdinalIgnoreCase));
         ApplicationConfiguration.Initialize();
 
-        using var services = new AppServices(new AppDataPaths());
+        var appPaths = new AppDataPaths();
+        appPaths.EnsureDirectoriesExist();
+
+        // When launched elevated (e.g. "Run as Administrator"), repair NTFS ACLs recursively so
+        // standard Windows users can always write to retailpos.db / -wal / -shm (prevents SQLite Error 8).
+        if (IsRunningAsAdministrator())
+            AppDataPaths.TryRepairWindowsPermissions(appPaths.RootDirectory);
+
+        using var services = new AppServices(appPaths);
         try
         {
             services.EnsureDatabaseReadyAsync().GetAwaiter().GetResult();
@@ -72,6 +81,23 @@ internal static class Program
                 "Startup Error",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
+        }
+    }
+
+    private static bool IsRunningAsAdministrator()
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
         }
     }
 }

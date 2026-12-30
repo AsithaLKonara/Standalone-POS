@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace RetailPOS.Infrastructure.Database;
 
 /// <summary>
@@ -31,6 +33,53 @@ public sealed class AppDataPaths
         Directory.CreateDirectory(LogsDirectory);
         Directory.CreateDirectory(ConfigDirectory);
         Directory.CreateDirectory(UpdatesDirectory);
+    }
+
+    /// <summary>
+    /// Best-effort Windows ACL repair granting BUILTIN\Users (SID *S-1-5-32-545) Full Control
+    /// recursively so SQLite WAL never hits Error 8 (attempt to write a readonly database).
+    /// </summary>
+    public static bool TryRepairWindowsPermissions(string directoryPath)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(directoryPath))
+            return false;
+
+        try
+        {
+            if (!Directory.Exists(directoryPath))
+                return false;
+
+            var icaclsPath = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+            if (!File.Exists(icaclsPath))
+                return false;
+
+            var normalized = Path.GetFullPath(directoryPath).TrimEnd(Path.DirectorySeparatorChar);
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = icaclsPath,
+                Arguments = $"\"{normalized}\" /grant \"*S-1-5-32-545:(OI)(CI)F\" /T /C /Q",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+
+            if (process is null)
+                return false;
+
+            if (!process.WaitForExit(10_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return false;
+            }
+
+            return process.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string GetDefaultRootDirectory()

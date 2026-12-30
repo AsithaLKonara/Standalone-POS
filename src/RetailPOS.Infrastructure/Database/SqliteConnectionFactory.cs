@@ -45,14 +45,20 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 
     public async Task<SqliteConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
     {
+        return await OpenConnectionInternalAsync(allowRepairRetry: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<SqliteConnection> OpenConnectionInternalAsync(bool allowRepairRetry, CancellationToken cancellationToken)
+    {
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
+        var needsWalInit = Volatile.Read(ref _walInitialized) == 0;
         try
         {
             var busyTimeoutMs = Math.Max(1, _busyTimeoutSeconds) * 1000;
             await using var cmd = connection.CreateCommand();
-            if (Interlocked.Exchange(ref _walInitialized, 1) == 0)
+            if (needsWalInit)
             {
                 cmd.CommandText = $"""
                     PRAGMA foreign_keys = ON;
@@ -70,14 +76,31 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
                     """;
             }
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+            if (needsWalInit)
+                Interlocked.Exchange(ref _walInitialized, 1);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 8) // SQLITE_READONLY
         {
             await connection.DisposeAsync().ConfigureAwait(false);
+
+            if (allowRepairRetry)
+            {
+                SqliteConnection.ClearAllPools();
+                ClearReadOnlyAttributesIfPossible(DatabasePath);
+                var dbDir = Path.GetDirectoryName(DatabasePath);
+                if (!string.IsNullOrWhiteSpace(dbDir))
+                    AppDataPaths.TryRepairWindowsPermissions(dbDir);
+
+                return await OpenConnectionInternalAsync(allowRepairRetry: false, cancellationToken).ConfigureAwait(false);
+            }
+
+            var targetDir = Path.GetDirectoryName(DatabasePath) ?? @"C:\ProgramData\XONIT\RetailPOS\Database";
             throw new InvalidOperationException(
                 $"Database '{DatabasePath}' is read-only (SQLite Error 8). " +
-                "Ensure your Windows account has Modify/Write permission on C:\\ProgramData\\XONIT\\RetailPOS\\Database " +
-                "(or re-run the POS as Administrator once to repair permissions).",
+                $"Ensure your Windows account has Modify/Write permission on '{targetDir}' " +
+                "(re-run XONIT Retail POS as Administrator once to repair permissions automatically, " +
+                $"or run: icacls \"{targetDir}\" /grant \"*S-1-5-32-545:(OI)(CI)F\" /T /C).",
                 ex);
         }
 
@@ -86,7 +109,25 @@ public sealed class SqliteConnectionFactory : ISqliteConnectionFactory
 
     private static void ClearReadOnlyAttributesIfPossible(string dbPath)
     {
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        var dir = Path.GetDirectoryName(dbPath);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                {
+                    var dirAttrs = File.GetAttributes(dir);
+                    if ((dirAttrs & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(dir, dirAttrs & ~FileAttributes.ReadOnly);
+                }
+            }
+            catch
+            {
+                // Ignore if OS denies attribute modification.
+            }
+        }
+
+        foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
         {
             try
             {

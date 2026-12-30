@@ -131,6 +131,7 @@ public static class UpdateApplier
             {
                 Console.WriteLine($"[3/3] Installing XONIT Retail POS v{manifest.LatestVersion}...");
                 ExtractZipSafely(packagePath, installDir);
+                EnsureDatabasePermissionsForStandardUsers(dbPath);
                 succeeded = true;
                 return new UpdateApplyResult(0, $"SUCCESS: Updated to version {manifest.LatestVersion}.");
             }
@@ -139,6 +140,7 @@ public static class UpdateApplier
                 DeleteAddedEntries(installDir, preExistingFiles, preExistingDirs);
                 RestoreDirectoryRecursive(appBackupDir, installDir);
                 RestoreDatabaseWithWalSidecars(dbPath, dbBackupDir, backedUpDbFiles, installDir);
+                EnsureDatabasePermissionsForStandardUsers(dbPath);
                 return new UpdateApplyResult(5, $"ROLLED BACK: Update failed ({ex.Message}). Previous files and database were restored.", rollbackDir);
             }
         }
@@ -458,6 +460,76 @@ public static class UpdateApplier
                 catch
                 {
                 }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static void EnsureDatabasePermissionsForStandardUsers(string dbPath)
+    {
+        if (string.IsNullOrWhiteSpace(dbPath))
+            return;
+
+        var dbDir = Path.GetDirectoryName(dbPath);
+        foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
+        {
+            try
+            {
+                var path = dbPath + suffix;
+                if (!File.Exists(path)) continue;
+                var attrs = File.GetAttributes(path);
+                if ((attrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+            }
+            catch
+            {
+            }
+        }
+
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(dbDir) || !Directory.Exists(dbDir))
+            return;
+
+        try
+        {
+            var dirAttrs = File.GetAttributes(dbDir);
+            if ((dirAttrs & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(dbDir, dirAttrs & ~FileAttributes.ReadOnly);
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            var icaclsPath = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+            if (!File.Exists(icaclsPath))
+                return;
+
+            var targetDir = Path.GetFullPath(dbDir).TrimEnd(Path.DirectorySeparatorChar);
+            // If dbPath is inside C:\ProgramData\XONIT\RetailPOS\Database, repair the parent RetailPOS root recursively.
+            var parent = Path.GetDirectoryName(targetDir);
+            if (!string.IsNullOrWhiteSpace(parent) &&
+                string.Equals(Path.GetFileName(targetDir), "Database", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Path.GetFileName(parent), "RetailPOS", StringComparison.OrdinalIgnoreCase))
+            {
+                targetDir = parent.TrimEnd(Path.DirectorySeparatorChar);
+            }
+
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = icaclsPath,
+                Arguments = $"\"{targetDir}\" /grant \"*S-1-5-32-545:(OI)(CI)F\" /T /C /Q",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (process is not null && !process.WaitForExit(10_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
             }
         }
         catch
