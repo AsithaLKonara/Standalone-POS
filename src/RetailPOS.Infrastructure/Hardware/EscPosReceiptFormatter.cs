@@ -74,9 +74,7 @@ public static class EscPosReceiptFormatter
         {
             var line = receipt.Lines[idx];
             totalQtyMilli += line.QuantityMilli;
-            var nameHeader = !string.IsNullOrWhiteSpace(line.Sku) && width >= 44
-                ? $"{idx + 1}. {line.ProductName} [{line.Sku}]"
-                : $"{idx + 1}. {line.ProductName}";
+            var nameHeader = $"{idx + 1}. {line.ProductName}";
             sb.AppendLine(Truncate(nameHeader, width));
 
             var left = $"   {Quantity.Format(line.QuantityMilli)} {line.UnitCode} x {Money.FromMinorUnits(line.UnitPriceMinor):N2}";

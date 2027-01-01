@@ -59,6 +59,9 @@ public sealed class BillTemplateTests
         Assert.Contains("26DEC_SMRT_00042", text);
         Assert.Contains("Nimal Perera", text);
         Assert.Contains("987654321", text);
+        Assert.Contains("1. Ceylon Gold Tea 400g", text);
+        Assert.DoesNotContain("[TEA-01]", text);
+        Assert.DoesNotContain("TEA-01", text);
         Assert.Contains("YOU SAVED", text);
         Assert.Contains("Come back soon!", text);
         Assert.Contains("Exchange within 7 days", text);

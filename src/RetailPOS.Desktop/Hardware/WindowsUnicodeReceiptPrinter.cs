@@ -236,9 +236,7 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
         {
             var line = receipt.Lines[i];
             totalQtyMilli += line.QuantityMilli;
-            var title = !string.IsNullOrWhiteSpace(line.Sku) && !is58
-                ? $"{i + 1}. {line.ProductName}  [{line.Sku}]"
-                : $"{i + 1}. {line.ProductName}";
+            var title = $"{i + 1}. {line.ProductName}";
             DrawWrappedLeft(g, title, boldFont, brush, startX, width, ref y, dryRun);
 
             var qtyPrice = $"   {Quantity.Format(line.QuantityMilli)} {line.UnitCode} × {Money.FromMinorUnits(line.UnitPriceMinor):N2}";
@@ -387,7 +385,7 @@ public sealed class WindowsUnicodeReceiptPrinter : IReceiptPrinter
         {
             var l = receipt.Lines[i];
             totalQtyMilli += l.QuantityMilli;
-            sb.AppendLine($"<tr><td colspan=\"2\" class=\"b\">{i + 1}. {Enc(l.ProductName)}{(string.IsNullOrWhiteSpace(l.Sku) ? "" : $" <span class=\"muted\">[{Enc(l.Sku)}]</span>")}</td></tr>");
+            sb.AppendLine($"<tr><td colspan=\"2\" class=\"b\">{i + 1}. {Enc(l.ProductName)}</td></tr>");
             sb.AppendLine($"<tr><td class=\"muted\" style=\"padding-left:10px;\">{Quantity.Format(l.QuantityMilli)} {Enc(l.UnitCode)} × {Money.FromMinorUnits(l.UnitPriceMinor):N2}</td><td class=\"r\">{Money.FromMinorUnits(l.LineTotalMinor):N2}</td></tr>");
             if (l.DiscountMinor > 0)
                 sb.AppendLine($"<tr><td class=\"muted\" style=\"padding-left:10px;\">Item Discount</td><td class=\"r muted\">-{Money.FromMinorUnits(l.DiscountMinor):N2}</td></tr>");
